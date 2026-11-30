@@ -1,0 +1,51 @@
+Check A: card quote in the cited section
+  arxiv-2406.10279#samples: OK
+  arxiv-2406.10279#rate: OK
+  arxiv-2406.10279#repeat: OK
+  arxiv-2406.10279#distance: OK
+    sections read 3: 15774 chars ~3943 tokens; whole paper 93689 chars ~23422 tokens (html)
+  arxiv-2507.00788#design: OK
+  arxiv-2507.00788#n-all: OK
+  arxiv-2507.00788#n-rct: OK
+  arxiv-2507.00788#e1: OK
+  arxiv-2507.00788#lim1: OK
+    sections read 3: 7501 chars ~1875 tokens; whole paper 215962 chars ~53990 tokens (html)
+  arxiv-2601.14470#setting: OK
+  arxiv-2601.14470#review: OK
+  arxiv-2601.14470#model: OK
+    sections read 2: 5904 chars ~1476 tokens; whole paper 24274 chars ~6068 tokens (html)
+  arxiv-2602.14878#tools: OK
+  arxiv-2602.14878#smell: OK
+    sections read 2: 19922 chars ~4980 tokens; whole paper 186446 chars ~46611 tokens (html)
+  arxiv-2605.07135#workflows: OK
+  arxiv-2605.07135#exploitable: OK
+    sections read 2: 10185 chars ~2546 tokens; whole paper 91372 chars ~22843 tokens (html)
+  arxiv-2605.15184#questions: OK
+  arxiv-2605.15184#inline: OK
+  arxiv-2605.15184#programmatic: OK
+    sections read 2: 3842 chars ~960 tokens; whole paper 48221 chars ~12055 tokens (html)
+  arxiv-2605.17062#rate: OK
+  arxiv-2605.17062#universal: OK
+  arxiv-2605.17062#gen: OK
+  arxiv-2605.17062#lim-versions: OK
+    sections read 3: 9562 chars ~2390 tokens; whole paper 56650 chars ~14162 tokens (pdf)
+  total over 7 cards: cited sections ~18172 tokens, whole papers ~179153 tokens, mean per card ~2596 vs ~25593
+
+Check C: every number in a card field's value is in its own quote (the value is read off the quote)
+  arxiv-2406.10279#samples: FLAG value numbers not in its quote [14.0, 16.0]
+  arxiv-2601.14470#setting: FLAG value numbers not in its quote [5.0, 7.0, 8.0, 2025.0]
+  arxiv-2605.07135#exploitable: FLAG value numbers not in its quote [95.6, 519.0]
+  arxiv-2605.17062#lim-versions: FLAG value numbers not in its quote [127.0]
+  (fields not listed pass)
+
+Check B: every number in the claim is in the cited card fields
+  C1 Borg F10 [wrong N]: FLAG missing [151.0]
+  C1' Borg fixed [supported]: pass
+  C2 Churilov F13 [superseded version]: FLAG missing [4.6, 4.62, 6.1, 127.0]
+  C1'' Borg F10, both populations cited [wrong N]: FLAG population ['n-all'] is not the one the cited effects were measured on ['n-rct']
+  C3 Spracklen [supported]: pass
+  C4 Spracklen [supported]: pass
+  C5 Salim [supported]: pass
+  C6 Hasan [supported]: pass
+  C7 Wang [supported]: pass
+  C8 Sen F12 [abstract over-generalisation]: pass
