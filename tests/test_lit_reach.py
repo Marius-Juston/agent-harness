@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from devkit import fulltext, lit, oa
+from devkit import fulltext, lit, netsafe, oa
 from tests.test_fulltext import pdf_bytes
 from tests.test_lit import EPMC, OA, Clock, public
 
@@ -159,7 +159,8 @@ def test_a_refused_scheme_from_a_meta_tag_is_named_never_fetched(tmp_path):
 
 
 @pytest.mark.parametrize("target", ["http://127.0.0.1/3.pdf", "http://[::1]/3.pdf", "http://169.254.169.254/latest",
-                                    "http://localhost:8080/3.pdf", "https://intranet.example.org/3.pdf"])  # fmt: skip
+                                    "http://localhost:8080/3.pdf", "https://intranet.example.org/3.pdf",
+                                    "http://%31%32%37.0.0.1/3.pdf", "http://[64:ff9b::a9fe:a9fe]/latest"])  # fmt: skip
 def test_a_meta_tag_naming_a_private_host_is_named_never_fetched(tmp_path, target):
     """A landing page's citation_pdf_url is page content: one naming loopback, the LAN or a cloud metadata service
     (a literal address, localhost, or a name that resolves to one) is refused before any request (#746)."""
@@ -174,6 +175,18 @@ def test_a_meta_tag_naming_a_private_host_is_named_never_fetched(tmp_path, targe
     ft, why = c.full_text("10.1000/p")
     assert ft is None and f"{target}: refused host (private address)" in why
     assert page in calls and target not in calls
+
+
+def test_a_copy_whose_host_resolves_to_nothing_is_transient_not_a_cached_none(tmp_path):
+    """netsafe refuses a name that resolves to nothing (fail closed), and the fetch does so as status 0. full_text
+    counts that as transient, as it did a DNS failure before #746, so a host down in DNS today is asked again later."""
+    page, gone = "https://repo.example.org/item/8", "https://gone.example.org/8.pdf"
+    answers = {OA: (200, record("10.1000/g", oa_url=page)), gone: (0, netsafe.NO_ADDRESS),
+               page: (200, f'<meta name="citation_pdf_url" content="{gone}"><p>Abstract only.</p>')}  # fmt: skip
+    c, _ = client(tmp_path, answers, resolve=lambda host: [] if host == "gone.example.org" else public(host))
+    with pytest.raises(lit.SourceError, match=f"{gone}: unreachable after 2 tries"):
+        c.full_text("10.1000/g")
+    assert not list((tmp_path / "fulltext").glob("*.json"))
 
 
 def test_a_broken_pdf_behind_a_landing_page_is_named_unreadable(tmp_path):

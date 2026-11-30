@@ -17,6 +17,7 @@ import subprocess
 import threading
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -295,32 +296,39 @@ def test_redirects_to_non_http_schemes_are_refused(handler, target):
     assert handler(public).redirect_request(req, None, 302, "Found", {}, "https://example.org/b") is not None
 
 
-# Hosts a URL from a remote record or a page's meta tag must never reach (#746): loopback (by address, by name and
-# in the forms getaddrinfo also reads), the private ranges, link-local and the cloud metadata service, unspecified,
-# multicast, shared (CGNAT) and IPv4 mapped into IPv6.
-PRIVATE = ["http://127.0.0.1/x", "http://localhost/x", "http://LOCALHOST./x", "http://api.localhost/x",
-           "http://10.0.0.1/x", "http://172.16.0.1/x", "http://192.168.1.1/x", "http://169.254.169.254/latest",
-           "http://[::1]/x", "http://[fe80::1]/x", "http://[fc00::1]/x", "http://0.0.0.0/x", "http://[::]/x",
-           "http://224.0.0.1/x", "http://[ff02::1]/x", "http://100.64.0.1/x", "http://[::ffff:127.0.0.1]/x",
-           "https://user:pw@127.0.0.1:8443/x"]  # fmt: skip
+# Hosts, as a URL's authority names them, that a URL from a remote record or a page's meta tag must never reach (#746):
+# loopback by address, by name, in the numeric forms getaddrinfo reads, percent-encoded (urllib decodes the host
+# before it connects), fullwidth (IDNA folds it) and after userinfo; the private ranges; link-local and the cloud
+# metadata service; site-local; unspecified; multicast; shared (CGNAT); IPv4 inside IPv6 (mapped, compatible, 6to4,
+# NAT64). The first-request tests and the redirect tests all read this one table.
+PRIVATE_HOSTS = ["127.0.0.1", "localhost", "LOCALHOST.", "api.localhost", "2130706433", "0x7f.0.0.1", "127.1",
+                 "%31%32%37.0.0.1", "127.0.0.%31", "%6c%6f%63%61%6c%68%6f%73%74", "%6c%6fcalhost",
+                 "%31%36%39.254.169.254", "ｌｏｃａｌｈｏｓｔ",
+                 "１２７.0.0.1", "user:pw@127.0.0.1", "user@localhost", "10.0.0.1", "172.16.0.1",
+                 "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "[::1]", "[::]", "[fe80::1]",  # noqa: S104 - a host refused, no bind
+                 "[fe80::1%25eth0]", "[fc00::1]", "[fec0::1]", "[ff02::1]", "[::ffff:127.0.0.1]", "[::7f00:1]",
+                 "[2002:7f00:1::]", "[64:ff9b::a9fe:a9fe]", "[64:ff9b::a00:1]"]  # fmt: skip
+PUBLIC_HOSTS = ["8.8.8.8", "[2606:4700::1]", "[64:ff9b::808:808]", "[::ffff:8.8.8.8]", "example.org"]
+REFUSED = r"refused host \(private address\)"
 
 
 def unresolvable(host: str) -> list[str]:
     raise AssertionError(f"{host} needs no resolver")
 
 
-@pytest.mark.parametrize("url", PRIVATE)
-def test_a_private_host_is_refused_without_asking_a_resolver(url):
-    assert netsafe.bad_host(url, unresolvable) == "refused host (private address)"
-    assert netsafe.refused(url, unresolvable) == "refused host (private address)"
+@pytest.mark.parametrize("host", PRIVATE_HOSTS)
+def test_a_private_host_is_refused_without_asking_a_resolver(host):
+    for url in (f"http://{host}/x", f"https://{host}:8443/x?q=1"):
+        assert netsafe.bad_host(url, unresolvable) == "refused host (private address)", url
+        assert netsafe.refused(url, unresolvable) == "refused host (private address)", url
 
 
-@pytest.mark.parametrize("host", ["2130706433", "0x7f.0.0.1", "127.1"])
-def test_numeric_forms_of_loopback_are_refused_as_the_connection_would_read_them(host):
-    assert netsafe.bad_host(f"http://{host}/x") == "refused host (private address)"
+@pytest.mark.parametrize("host", PUBLIC_HOSTS)
+def test_a_public_host_passes(host):
+    assert netsafe.refused(f"https://{host}/x", public) is None
 
 
-def test_a_name_is_refused_when_any_address_it_resolves_to_is_private():
+def test_a_name_is_refused_when_any_address_it_resolves_to_is_private_or_when_it_resolves_to_none():
     seen: list[str] = []
 
     def resolve(host: str) -> list[str]:
@@ -331,7 +339,8 @@ def test_a_name_is_refused_when_any_address_it_resolves_to_is_private():
 
     assert netsafe.bad_host("https://meta.example.org/x", resolve) == "refused host (private address)"
     assert netsafe.bad_host("https://pub.example.org/x", resolve) is None
-    assert netsafe.bad_host("https://gone.example.org/x", resolve) is None  # resolves to nothing: the request fails
+    # the check must not pass what it could not read (the encoded hosts once failed open this way, #746 round 1)
+    assert netsafe.bad_host("https://gone.example.org/x", resolve) == "refused host (resolves to no address)"
     assert netsafe.bad_host("http://8.8.8.8/x", resolve) is None and seen == [
         f"{h}.example.org" for h in ("meta", "pub", "gone")
     ]
@@ -339,6 +348,11 @@ def test_a_name_is_refused_when_any_address_it_resolves_to_is_private():
     # an IPv6 zone is no part of the address; an answer ipaddress cannot read is refused rather than guessed at
     assert netsafe.bad_host("https://zoned.example.org/x", lambda h: ["fe80::1%eth0"]) is not None
     assert netsafe.bad_host("https://odd.example.org/x", lambda h: ["not an address"]) is not None
+
+
+@pytest.mark.parametrize("url", ["http://[%3a%3a1]/x", "http://a b/x", "http://127.0.0.1:port/x", "no-scheme"])
+def test_a_url_urllib_cannot_read_is_refused(url):
+    assert netsafe.bad_host(url, unresolvable) == "refused host (unreadable)"
 
 
 def test_a_name_no_resolver_knows_resolves_to_nothing():
@@ -356,28 +370,30 @@ def test_http_get_refuses_a_private_host_before_any_request(monkeypatch, fetch, 
 
 
 @pytest.mark.parametrize("handler", [netsafe.HttpOnlyRedirects, lit.KeepKeysOnHost])
-@pytest.mark.parametrize("target", ["http://127.0.0.1/x", "http://localhost:8080/x", "http://10.0.0.1/x",
-                                    "http://169.254.169.254/latest", "http://[::1]/x", "https://intranet.example.org/x"])  # fmt: skip
-def test_a_redirect_to_a_private_host_is_refused(handler, target):
-    def resolve(host: str) -> list[str]:
-        return ["10.1.2.3"] if host == "intranet.example.org" else public(host)
+@pytest.mark.parametrize("host", [*PRIVATE_HOSTS, "intranet.example.org"])
+def test_a_redirect_to_a_private_host_is_refused(handler, host):
+    def resolve(name: str) -> list[str]:
+        assert name == "intranet.example.org", f"{name} needs no resolver"
+        return ["10.1.2.3"]
 
     req = urllib.request.Request("https://example.org/a", headers={"User-Agent": "ua"})
-    with pytest.raises(urllib.error.URLError, match=r"redirect refused host \(private address\)"):
-        handler(resolve).redirect_request(req, None, 302, "Found", {}, target)
+    with pytest.raises(urllib.error.URLError, match=f"redirect {REFUSED}"):
+        handler(resolve).redirect_request(req, None, 302, "Found", {}, f"http://{host}/x")
 
 
-@pytest.mark.parametrize("handler", [netsafe.HttpOnlyRedirects, lit.KeepKeysOnHost])
-def test_a_live_redirect_to_a_private_host_is_refused(handler):
-    """Over a real socket: the test's server (opened directly, past http_get's own check) answers 302 to localhost;
-    the redirect handler refuses it and the private target is never asked."""
+@pytest.fixture(scope="module")
+def loopback_server():
+    """A server on 127.0.0.1 that records each path it is asked for and answers 302 to the Location named in the
+    query (`/start?to=<url>`), else 200: (port, the paths asked)."""
     hits: list[str] = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             hits.append(self.path)
-            self.send_response(302)
-            self.send_header("Location", f"http://localhost:{port}/private")
+            to = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("to")
+            self.send_response(302 if to else 200)
+            if to:
+                self.send_header("Location", urllib.parse.quote(to[0], safe=":/?=@[]%"))  # UTF-8, as a server sends it
             self.send_header("Content-Length", "0")
             self.end_headers()
 
@@ -385,14 +401,34 @@ def test_a_live_redirect_to_a_private_host_is_refused(handler):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    port = server.server_port
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        with pytest.raises(urllib.error.URLError, match=r"redirect refused host \(private address\)"):
-            urllib.request.build_opener(handler).open(f"http://127.0.0.1:{port}/start", timeout=5)
-    finally:
-        server.shutdown()
-    assert hits == ["/start"]
+    yield server.server_port, hits
+    server.shutdown()
+
+
+@pytest.mark.parametrize("host", PRIVATE_HOSTS)
+def test_a_live_request_to_a_private_host_is_refused_and_never_reaches_it(loopback_server, host):
+    """Over the real opener, nothing patched: every loopback form (port and all) is refused before a socket opens, so
+    the server, which they would all reach, is never asked."""
+    port, hits = loopback_server
+    hits.clear()
+    for fetch in (lambda u: netsafe.http_get(u, ua="ua"), lambda u: lit.http_get_bytes(u, {}, timeout=5)):
+        status, _, body = fetch(f"http://{host}:{port}/direct")
+        assert status == 0 and "refused host (private address)" in str(body)
+    assert hits == []
+
+
+@pytest.mark.parametrize("handler", [netsafe.HttpOnlyRedirects, lit.KeepKeysOnHost])
+@pytest.mark.parametrize("host", PRIVATE_HOSTS)
+def test_a_live_redirect_to_a_private_host_is_refused(loopback_server, handler, host):
+    """Over a real socket: the test's server (opened directly, past http_get's own check) answers 302 to the private
+    host on its own port; the redirect handler refuses it and the private target is never asked."""
+    port, hits = loopback_server
+    hits.clear()
+    start = f"/start?to={urllib.parse.quote(f'http://{host}:{port}/private', safe='')}"
+    with pytest.raises(urllib.error.URLError, match=f"redirect {REFUSED}"):
+        urllib.request.build_opener(handler).open(f"http://127.0.0.1:{port}{start}", timeout=5)
+    assert hits == [start]
 
 
 # an assignment or a setattr of the opt-in: production code may only define it

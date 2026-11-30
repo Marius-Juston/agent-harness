@@ -985,7 +985,10 @@ class Client:
         return None, "; ".join(tried) or "no open-access copy"
 
     def _refused(self, url: str) -> str | None:
-        return netsafe.refused(url, self.resolve)
+        """Why netsafe refuses `url`, but not for a name that resolves to nothing: it may resolve later, so it goes on
+        to the fetch, which refuses it too (status 0) and _fetch_bytes counts as transient: no 'none' is cached."""
+        why = netsafe.refused(url, self.resolve)
+        return None if why == netsafe.NO_ADDRESS else why
 
     def _by_title(self, paper: Paper, transient: list[str]) -> Paper:
         """`paper` filled from an OpenAlex work of exactly its title that has a DOI or an arXiv id, when one exists."""
