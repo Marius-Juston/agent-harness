@@ -220,8 +220,15 @@ def _main_checkout() -> Path:
 
 
 def _projects() -> set[str]:
-    """This checkout and, from a worktree, the main checkout."""
-    return {str(root()), str(_main_checkout())}
+    """Every checkout whose install record loads here: this one, the main one and each live worktree (#715). A record
+    naming any of them loads in all of them (#705, VERIFIED); a removed worktree's (`prunable`) loads nowhere."""
+    listing = git("worktree", "list", "--porcelain", cwd=root(), check=False)
+    live = {
+        m.group(1)
+        for block in listing.split("\n\n")
+        if (m := re.search(r"^worktree (.+)$", block, re.M)) and not re.search(r"^prunable", block, re.M)
+    }
+    return {str(root()), str(_main_checkout())} | live
 
 
 def _installed() -> list[dict]:
