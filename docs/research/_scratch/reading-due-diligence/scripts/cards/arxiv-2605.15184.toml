@@ -1,0 +1,26 @@
+paper = "arXiv:2605.15184"
+title = "Is Grep All You Need? How Agent Harnesses Reshape Agentic Search"
+version = "unknown"
+read = { date = "2026-11-30", copy = "arxiv-html", sections = ["3.1", "4.1.3"] }
+
+[f.questions]
+kind = "population"
+value = "116-question subset of LongMemEval (conversation memory)"
+at = "3.1"
+quote = "We evaluate on a 116-question representative subset of the LongMemEval benchmark"
+
+[f.inline]
+kind = "effect"
+population = "questions"
+given = "inline tool results"
+value = "grep ahead of vector; Codex GPT-5.4 inline grep 93.1% vs inline vector 75.9%"
+at = "4.1.3"
+quote = "Codex with GPT-5.4 ties the strongest Chronos inline grep (93.1%) while its inline vector accuracy is 75.9%"
+
+[f.programmatic]
+kind = "effect"
+population = "questions"
+given = "programmatic (file-based) tool results"
+value = "vector beats grep on five of ten harness-model pairs"
+at = "4.1.3"
+quote = "programmatic vector exceeds programmatic grep on five of ten harness"
