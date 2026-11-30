@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 
 from devkit import cli, lit, research
 from devkit.board import bm25, terms
-from devkit.fulltext import FullText
+from devkit.fulltext import FORMAT, FullText
 from devkit.paths import root
 
 NOTE = """# Research: flaky tests
@@ -99,7 +99,7 @@ def test_paper_units_skip_back_matter():
 
 
 def test_search_ranks_notes_and_papers_and_caps_hits(tmp_path):
-    paper = {"t": 0, "url": "https://arxiv.org/abs/2501.00001", "kind": "html"}
+    paper = {"t": 0, "format": FORMAT, "url": "https://arxiv.org/abs/2501.00001", "kind": "html"}
     paper["sections"] = [["4 Results", "Quarantine of flaky tests. " * 3]]
     notes, lit_dir = write_tree(tmp_path, [paper, {"t": 0, "none": "404"}, "not a record", {"url": "no kind"}])
     (lit_dir / "fulltext" / "broken.json").write_text("{")

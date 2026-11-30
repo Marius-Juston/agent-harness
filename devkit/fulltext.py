@@ -4,6 +4,10 @@
 `dev lit read` prints a paper's outline or one section, so an agent reads the part a claim rests on rather than the
 abstract or the whole paper. Formats: arXiv's HTML rendering (LaTeXML) or any HTML page, Europe PMC's JATS XML,
 PDF (pypdf), and plain text extracted from a PDF (CORE's `fullText`). Pure: lit.Client.full_text does the fetching and caching.
+
+Numbers must survive (#698): LaTeXML math reads as its LaTeX (`alttext`), so 1.0·10^20 is `1.0\\cdot 10^{20}`, not
+'1.0⋅1020'; a table row is one line with its cells joined by ` | ` and empty cells kept, so a number keeps its column;
+a footnote mark reads `[^4]` and its text `[footnote 4: ...]`, never a digit glued to the number before it.
 """
 
 import io
@@ -17,6 +21,8 @@ from html.parser import HTMLParser
 
 # Kinds whose sections come from heading-looking lines of extracted text, so a section boundary is a guess.
 APPROXIMATE = frozenset({"pdf", "text"})
+FORMAT = 2  # bump when parsing changes what a cached full text holds: older cache records are then read again (#698)
+MARKUP = frozenset({"html", "xml"})  # the kinds FORMAT 2 changed; a cached PDF or text record still reads
 MIN_WORDS = 1000  # fewer words is a landing page or an abstract, not a paper
 # A PDF is untrusted input: refused above PDF_MAX_BYTES, parsed in a subprocess limited to PDF_MEMORY and killed
 # after PDF_SECONDS, and only its first MAX_PAGES pages are read. A refusal or a kill counts as no full text.
@@ -91,6 +97,8 @@ def from_record(rec: dict) -> FullText | None:
     cached 'none'. Raises KeyError or TypeError on a record of another shape. Records from before `levels` read."""
     if "none" in rec:
         return None
+    if rec.get("format", 1) != FORMAT and rec["kind"] in MARKUP:
+        raise KeyError("format")  # markup parsed by another parser version: read the paper again
     return FullText(rec["url"], rec["kind"], [tuple(s) for s in rec["sections"]], rec.get("levels") or [])
 
 
@@ -111,12 +119,13 @@ def _fold(s: str) -> str:
 
 # ---- verbatim matching ----
 
-TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "­": None}) | {ord(c): "-" for c in "‐‑‒–—−"}
+DASHES = {ord(c): "-" for c in "‐‑‒–—−"}
+TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "­": None, "|": None}) | DASHES
 GAP = re.compile(r"\s*(?:\.\.\.|…|\[[^\]]*\])\s*")  # an ellipsis or an editorial [insertion] in a quote
 
 
 def normalise(s: str) -> str:
-    """Compatibility forms (ligatures), one quote and dash style, a hyphen between letters dropped (line-break
+    """Compatibility forms (ligatures), one quote and dash style, table cell bars dropped, a hyphen between letters dropped (line-break
     hyphenation, 'well-known' = 'wellknown'), case folded, format characters (LaTeXML's zero-width spaces) and
     whitespace dropped: PDF and HTML text of the same sentence then compare equal. Digits keep their hyphens and the
     space between them, so '3-5%' and '3 5' never read as '35'."""
@@ -161,6 +170,8 @@ def contains(text: str, quote: str) -> bool:
 
 BLOCK = {"p", "div", "li", "td", "th", "tr", "br", "section", "figcaption", "caption", "table", "blockquote", "dd"}
 SKIP = {"script", "style", "nav", "header", "footer", "head", "annotation", "annotation-xml", "button", "form"}
+CELL = " | "  # between a table row's cells; normalise() drops it, so a quote of a row's words still matches
+LAYOUT_TABLE = re.compile(r"\bltx_eqn|\bltx_equation")  # LaTeXML lays a displayed equation out as a table
 JATS_SECTIONS = {"sec", "abstract", "ref-list", "app", "ack"}
 
 
@@ -176,15 +187,61 @@ class _Sections(HTMLParser):
         self.stack: list[str] = []
         self.skip = 0
         self.heading: list[str] | None = None
+        self.closers: list[str] = []  # text each open element writes when it closes, parallel to `stack`
+        self.cells: list[int | None] = []  # per open table: cells so far in its current row; None for a layout table
+        self.rows: list[int] = []  # per open table: rows so far
+        self.open_cells = 0  # data cells open now: a table inside one keeps its rows on the cell's line, joined by /
+        self.note = 0  # open footnote bodies (LaTeXML ltx_note_outer)
 
     def handle_starttag(self, tag, attrs):
         if tag in ("br", "img", "hr", "meta", "link", "input"):
             self._text(" ")
             return
+        a = dict(attrs)
+        cls = a.get("class") or ""
+        if tag in ("td", "th", "tr") and self.stack and self.stack[-1] in ("td", "th"):
+            self.handle_endtag(self.stack[-1])  # HTML lets a cell end where the next cell or row starts
+        if tag == "tr" and self.stack and self.stack[-1] == "tr":
+            self.handle_endtag("tr")
         parent = self.stack[-1] if self.stack else ""
         self.stack.append(tag)
+        self.closers.append("")
         if tag in JATS_SECTIONS:
             self.depth += 1
+        if tag == "math" and a.get("alttext") and not self.skip:  # its LaTeX, not the MathML tokens
+            self._text(a["alttext"])
+            self.skip += 1
+            self.closers[-1] = "\0skip"
+        elif tag == "table":
+            self.cells.append(None if LAYOUT_TABLE.search(cls) else 0)
+            self.rows.append(0)
+        elif tag == "tr" and self.cells and self.cells[-1] is not None:
+            self.cells[-1] = 0
+            if self.open_cells:  # a table inside a cell: its rows stay on the outer row's line
+                self._text(" / " if self.rows[-1] else "")
+            else:
+                self._text("\n")
+                self.closers[-1] = "\n"
+            self.rows[-1] += 1
+        elif tag in ("td", "th") and self.cells and self.cells[-1] is not None:
+            if self.cells[-1]:
+                self._text(CELL)
+            self.cells[-1] += 1
+            self.open_cells += 1
+            spans = [f"{a.get(k)} {w}" for k, w in (("colspan", "columns"), ("rowspan", "rows"))
+                     if (a.get(k) or "").isdigit() and int(a[k]) > 1]  # fmt: skip
+            self.closers[-1] = "\0cell" + "".join(f" [spans {x}]" for x in spans)
+        elif "ltx_note_mark" in cls:  # [^4] in the text; the copy repeated inside the note body is dropped
+            self._text("[^" if not self.note else "")
+            self.closers[-1] = "]" if not self.note else "\0skip"
+            if self.note:
+                self.skip += 1
+        elif "ltx_note_outer" in cls:
+            self.note += 1
+            self._text(" [footnote ")
+            self.closers[-1] = "\0note"
+        elif "ltx_tag_note" in cls:
+            self.closers[-1] = ": "
         if tag in SKIP:
             self.skip += 1
         elif re.fullmatch(r"h[1-6]", tag) or (tag == "title" and parent in JATS_SECTIONS):
@@ -199,7 +256,21 @@ class _Sections(HTMLParser):
         if tag not in self.stack:
             return
         while self.stack:
-            top = self.stack.pop()
+            top, closer = self.stack.pop(), self.closers.pop()
+            if closer.startswith("\0cell"):
+                self.open_cells -= 1
+                self._text(closer[len("\0cell") :])
+            elif closer == "\0skip":
+                self.skip -= 1
+            elif closer == "\0note":
+                self.note -= 1
+                self._text("] ")
+            elif closer:
+                self._text(closer)
+            if top == "table" and self.cells:
+                self.cells.pop()
+                self.rows.pop()
+                self._text("" if self.open_cells else "\n")
             if top in JATS_SECTIONS:
                 self.depth -= 1
             if top in SKIP:
@@ -217,7 +288,7 @@ class _Sections(HTMLParser):
             self._text(" ")
 
     def handle_data(self, data):
-        self._text(data)
+        self._text(data.replace("\n", " "))  # source line breaks are layout; rows and tables write their own
 
     def _text(self, s: str) -> None:
         if self.skip:
@@ -225,11 +296,16 @@ class _Sections(HTMLParser):
         (self.heading if self.heading is not None else self.sections[-1][1]).append(s)
 
 
+def _lines(text: str) -> str:
+    """Whitespace collapsed within each line; the line breaks that tables wrote are kept, empty lines dropped."""
+    return "\n".join(ln for ln in (" ".join(x.split()) for x in text.split("\n")) if ln)
+
+
 def from_markup(body: str, url: str, kind: str = "html") -> FullText:
     p = _Sections()
     p.feed(body)
     p.close()
-    kept = [(h, " ".join("".join(t).split()), n) for (h, t), n in zip(p.sections, p.levels, strict=True)]
+    kept = [(h, _lines("".join(t)), n) for (h, t), n in zip(p.sections, p.levels, strict=True)]
     kept = [x for x in kept if x[0] or x[1]]
     return FullText(url, kind, [(h, t) for h, t, _ in kept], [n for _, _, n in kept])
 
