@@ -232,9 +232,10 @@ def test_a_page_cut_at_the_cap_says_so_and_a_quote_missing_from_it_is_a_note(tmp
     assert problems == notes == []
 
 
-def test_an_unsendable_url_is_none_naming_the_url_not_the_secrets_file(tmp_path):
+@pytest.mark.parametrize("tail", ["/ü", "/a b", "/a\tb"])
+def test_an_unsendable_url_is_none_naming_the_url_not_the_secrets_file(tmp_path, tail):
     calls = []
-    ft, why = citecheck.page_text(client(tmp_path, lambda u, h: calls.append(u) or (200, {}, BODY)), DOCS + "/ü b")
+    ft, why = citecheck.page_text(client(tmp_path, lambda u, h: calls.append(u) or (200, {}, BODY)), DOCS + tail)
     assert ft is None and "percent-encode" in why and "secrets" not in why and calls == []
 
 
