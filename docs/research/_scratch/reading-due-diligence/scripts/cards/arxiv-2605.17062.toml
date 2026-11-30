@@ -1,0 +1,32 @@
+paper = "arXiv:2605.17062"
+title = "The Range Shrinks, the Threat Remains: Re-evaluating LLM Package Hallucinations on the 2026 Frontier-Model Cohort"
+version = "v4 (its §7 table compares 'Versions 1-3' with 'Version 4')"
+read = { date = "2026-11-30", copy = "arxiv-pdf", sections = ["1", "5.1", "7"] }
+
+[f.rate]
+kind = "effect"
+population = "gen"
+given = "share of package mentions, live registry revalidation"
+value = "per-model hallucination rate 3.63% (Claude Haiku 4.5) to 5.02% (GPT-5.4-mini)"
+at = "5.1"
+quote = "Per-model mention-level rates range from 3.63% (Claude Haiku 4.5) to 5.02% (GPT-5.4-mini)"
+
+[f.universal]
+kind = "effect"
+population = "gen"
+given = "names hallucinated by all five models"
+value = "104 names (88 PyPI, 16 npm)"
+at = "1"
+quote = "104 package names (88 PyPI, 16 npm) are hallucinated by all five models"
+
+[f.gen]
+kind = "population"
+value = "five frontier LLMs released October 2025 to March 2026, 199,840 generations"
+at = "1"
+quote = "on five frontier LLMs released between October 2025 and March 2026 (199,840 generations)"
+
+[f.lim-versions]
+kind = "limitation"
+value = "earlier versions' 4.62-6.10% and 127 names are withdrawn: not reproducible"
+at = "7"
+quote = "The exact rates of earlier versions (4.62–6.10%) are not reproducible even with the earlier method"

@@ -1,0 +1,62 @@
+FAIL note.md:18: https://arxiv.org/abs/2509.22202: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:18: https://arxiv.org/abs/2608.22652: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:68: https://arxiv.org/abs/2406.10279: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:68: https://arxiv.org/abs/2605.17062: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:68: https://arxiv.org/abs/2509.22202: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:94: https://arxiv.org/abs/2508.09791: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:126: https://arxiv.org/abs/2503.01763: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:126: https://arxiv.org/abs/2309.08541: the quote has no locator (§3.2, Table 2, p. 7 or abstract)
+FAIL note.md:130: https://arxiv.org/abs/2310.06816: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:138: https://arxiv.org/abs/2005.12574: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:140: https://arxiv.org/abs/2204.04562: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:142: https://arxiv.org/abs/2210.14884: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:142: https://arxiv.org/abs/2504.14026: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:143: https://arxiv.org/abs/2412.13459: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:150: https://arxiv.org/abs/2406.10279: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:150: https://arxiv.org/abs/2608.22652: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:152: https://arxiv.org/abs/2501.19012: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:153: https://arxiv.org/abs/1906.08058: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:154: https://arxiv.org/abs/2408.05128: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:154: https://arxiv.org/abs/2308.05942: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:155: https://arxiv.org/abs/2605.06279: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:157: https://arxiv.org/abs/2609.35357: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:167: https://arxiv.org/abs/2608.20614: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:176: https://arxiv.org/abs/2602.14878: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:252: https://arxiv.org/abs/2212.10511: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:252: https://doi.org/10.1109/icse-seip66354.2025.00027: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:253: https://arxiv.org/abs/2306.13063: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:277: https://doi.org/10.1109/ase56229.2023.00135: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:335: https://arxiv.org/abs/2509.22202: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:335: https://arxiv.org/abs/2608.22652: SOURCED claim on a paper has no verbatim quote
+FAIL note.md:18: https://arxiv.org/abs/2509.22202: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:18: https://arxiv.org/abs/2608.22652: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:68: https://arxiv.org/abs/2406.10279: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:68: https://arxiv.org/abs/2605.17062: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:68: https://arxiv.org/abs/2509.22202: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:94: https://arxiv.org/abs/2508.09791: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:126: https://arxiv.org/abs/2503.01763: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:126: https://arxiv.org/abs/2309.08541: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:130: https://arxiv.org/abs/2310.06816: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:138: https://arxiv.org/abs/2005.12574: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:140: https://arxiv.org/abs/2204.04562: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:142: https://arxiv.org/abs/2210.14884: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:142: https://arxiv.org/abs/2504.14026: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:143: https://arxiv.org/abs/2412.13459: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:150: https://arxiv.org/abs/2406.10279: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:150: https://arxiv.org/abs/2608.22652: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:152: https://arxiv.org/abs/2501.19012: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:153: https://arxiv.org/abs/1906.08058: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:154: https://arxiv.org/abs/2408.05128: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:154: https://arxiv.org/abs/2308.05942: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:155: https://arxiv.org/abs/2605.06279: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:157: https://arxiv.org/abs/2609.35357: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:167: https://arxiv.org/abs/2608.20614: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:176: https://arxiv.org/abs/2602.14878: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:252: https://arxiv.org/abs/2212.10511: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:252: https://doi.org/10.1109/icse-seip66354.2025.00027: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:253: https://arxiv.org/abs/2306.13063: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:277: https://doi.org/10.1109/ase56229.2023.00135: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:335: https://arxiv.org/abs/2509.22202: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+FAIL note.md:335: https://arxiv.org/abs/2608.22652: no `against:` line (one search for contrary findings or failed replications): against: "<query>" → <result>
+note note.md: 30 claims, 1 quoted, 1 abstract-only, 0 in full text (SOURCED paper claims)
+RESULT: 77 citations in 1 note(s), 60 problem(s)

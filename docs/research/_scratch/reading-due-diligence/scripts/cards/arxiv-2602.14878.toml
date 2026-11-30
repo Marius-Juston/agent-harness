@@ -1,0 +1,18 @@
+paper = "arXiv:2602.14878"
+title = "Model Context Protocol (MCP) Tool Descriptions Are Smelly! Towards Improving AI Agent Efficiency with Augmented MCP Tool Descriptions"
+version = "unknown"
+read = { date = "2026-11-30", copy = "arxiv-html", sections = ["1", "5.1"] }
+
+[f.tools]
+kind = "population"
+value = "856 tools on 103 MCP servers"
+at = "1"
+quote = "On a dataset of 103 major MCP servers comprising 856 tools"
+
+[f.smell]
+kind = "effect"
+population = "tools"
+given = "FM-based scanner with the authors' rubric"
+value = "97.1% of tool descriptions have at least one smell"
+at = "5.1"
+quote = "with 97.1% containing at least one description smell"

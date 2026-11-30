@@ -1,0 +1,24 @@
+paper = "arXiv:2601.14470"
+title = "Tokenomics: Quantifying Where Tokens Are Used in Agentic Software Engineering"
+version = "unknown"
+read = { date = "2026-11-30", copy = "arxiv-html", sections = ["2.2", "3.1"] }
+
+[f.setting]
+kind = "population"
+value = "30 ChatDev tasks, GPT-5 (gpt-5-2025-08-07)"
+at = "3.1"
+quote = "The Code Review phase is the largest consumer, responsible for an average of 59.4% of tokens across all 30 tasks"
+
+[f.review]
+kind = "effect"
+population = "setting"
+given = "share of all tokens by phase, mean over tasks"
+value = "Code Review 59.4% of tokens"
+at = "3.1"
+quote = "The Code Review phase is the largest consumer, responsible for an average of 59.4% of tokens across all 30 tasks"
+
+[f.model]
+kind = "design"
+value = "GPT-5 reasoning model as every agent's backbone"
+at = "2.2"
+quote = "The GPT-5 reasoning model was selected as the backbone for all agents"
