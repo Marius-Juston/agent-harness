@@ -464,3 +464,83 @@ def test_any_span_of_cells_quoted_with_its_bars_holds_and_never_across_an_empty_
         return
     assert eprint.holds(src, env, " | ".join(span))
     assert eprint.holds(src, env, " ".join(filled)) == ("" not in span[span.index(filled[0]) : span.index(filled[-1])])
+
+
+# ---- review round 1 (#721) ----
+
+
+def table(*rows: str) -> tuple[eprint.Source, eprint.Env]:
+    body = " \\\\\n".join(rows)
+    src = eprint.parse(
+        f"\\begin{{document}}\\begin{{table}}\\caption{{T}}\\begin{{tabular}}{{l}}{body} \\\\"
+        "\\end{tabular}\\end{table}\\end{document}",
+        URL,
+    )
+    env = src.find("Table 1")
+    assert env is not None
+    return src, env
+
+
+def test_two_adjacent_cells_never_glue_into_a_number_in_neither():
+    """Blocking, round 1: cells 1 and 0.5 passed the quote 10.5, and 2 and 4.1 passed 24.1."""
+    src, env = table("Big model & 1 & 0.5 & 28.4", "Small model & 2 & 4.1 & 25.0")
+    assert eprint.holds(src, env, "Big model 1 0.5 28.4") and eprint.holds(src, env, "Small model | 2 | 4.1")
+    assert not eprint.holds(src, env, "Big model 10.5 28.4")
+    assert not eprint.holds(src, env, "Small model 24.1 25.0")
+    c = claim("Big model 10.5 28.4", "Table 1")
+    problems, _, _ = citecheck.check_quotes([c], lambda _id: (HTML, ""), sources=lambda _id: (src, ""))
+    assert len(problems) == 1 and "10.5 not in the cells of Table 1" in problems[0]
+
+
+@settings(max_examples=300, deadline=None)
+@given(values=st.lists(VALUE, min_size=3, max_size=7), data=st.data())
+def test_a_quote_of_numeric_cells_holds_only_with_each_number_as_written(values, data):
+    """Two neighbours concatenated, or any one number changed (a later one too), never hold."""
+    src, env = table("Row & " + " & ".join(values))
+    assert eprint.holds(src, env, "Row " + " ".join(values))
+    k = data.draw(st.integers(0, len(values) - 2))
+    glued = [*values[:k], values[k] + values[k + 1], *values[k + 2 :]]
+    assert not eprint.holds(src, env, "Row " + " ".join(glued))
+    j = data.draw(st.integers(0, len(values) - 1))
+    changed = [*values[:j], values[j] + "7", *values[j + 1 :]]
+    assert not eprint.holds(src, env, "Row " + " ".join(changed))
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["{" * 500 + "x" + "}" * 500, "\\begin{itemize}" * 1000 + "x" + "\\end{itemize}" * 1000],
+    ids=["braces", "environments"],
+)
+def test_deep_nesting_is_an_unreadable_source_that_falls_back_and_is_not_cached(tmp_path, body):
+    """Blocking, round 1: a RecursionError escaped cite-check and dev lit read, and the parse was cached for 7 days."""
+    doc = f"\\documentclass{{article}}\\begin{{document}}\\section{{A}}{body}\\end{{document}}"
+    with pytest.raises(eprint.Unreadable):
+        eprint.parse(doc, URL)
+    net = Net({URL: (200, tar_gz({"m.tex": doc.encode()}))})
+    src, why = eprint.source(client(tmp_path, net), ID)
+    assert src is None and "does not parse" in why and not list((tmp_path / "eprint").glob("*.json"))
+    problems, notes, _ = check("Deep Att plus PosUnk 39.2 1.0\\cdot 10^{20}", "Table 2", lambda _id: (src, why))
+    assert problems == [] and "does not parse" in notes[0] and "fallback" in notes[0]
+    code, out = eprint.read(client(tmp_path, net), ID)
+    assert code == 1 and "does not parse" in out
+
+
+def test_a_paper_that_includes_a_pdf_page_beside_its_latex_is_not_a_wrapper(tmp_path):
+    doc = b"\\begin{document}\\section{Intro}\\includepdf{extra.pdf}\\end{document}"
+    src, why = eprint.source(client(tmp_path, Net({URL: (200, tar_gz({"m.tex": doc}))})), ID)
+    assert src is not None and why == ""
+    bare = b"\\begin{document}\\includepdf{paper.pdf} Some text\\end{document}"
+    src, why = eprint.source(client(tmp_path / "b", Net({URL: (200, tar_gz({"m.tex": bare}))})), ID)
+    assert src is None and "wraps a PDF" in why
+
+
+def test_a_cached_source_is_read_again_after_the_cache_days(tmp_path):
+    net, clock = Net({URL: (200, paper())}), [1_000_000.0]
+    c = lit.Client(tmp_path, get=lambda u, h: (404, {}, ""), get_bytes=net, clock=lambda: clock[0], env={})
+    eprint.source(c, ID)
+    clock[0] += lit.CACHE_DAYS * 86400 - 1
+    eprint.source(c, ID)
+    assert net.calls == [URL]
+    clock[0] += 2
+    eprint.source(c, ID)
+    assert net.calls == [URL, URL]

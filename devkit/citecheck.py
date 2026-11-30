@@ -621,13 +621,13 @@ def _in_cells(c: Claim, src: "eprint.Source | None", why: str, notes: list[str])
         lacks = f"the LaTeX source ({src.url}) numbers no {c.locator!r}; {listed}" if src else why
         notes.append(f"{fallback} (fallback: {lacks})")
         return None
+    if missing := eprint.missing_numbers(src, env, c.quote):  # whatever the cells' order says
+        return [f"{c.where()}: {', '.join(missing)} not in the cells of {env.name()} in the LaTeX source ({src.url})"]
     if eprint.holds(src, env, c.quote):
         return []
     if not eprint.NUMBERS.search(c.quote):
         notes.append(f"{fallback} (fallback: a quote without a number, not in its cells as written)")
         return None
-    if missing := eprint.missing_numbers(src, env, c.quote):
-        return [f"{c.where()}: {', '.join(missing)} not in the cells of {env.name()} in the LaTeX source ({src.url})"]
     return [
         f"{c.where()}: the quote's numbers are in {env.name()} of the LaTeX source ({src.url}), but not in the quoted "
         f"cells: a number in another column? Quote an empty cell between two as ` | `: {c.quote[:80]!r}"

@@ -323,7 +323,7 @@ def _repl(conv: latex2text.LatexNodes2Text, body: str) -> str:
 
 
 def _text(conv: latex2text.LatexNodes2Text, latex: str) -> str:
-    with contextlib.suppress(latexwalker.LatexWalkerError, IndexError, KeyError, ValueError, TypeError):
+    with contextlib.suppress(latexwalker.LatexWalkerError, IndexError, KeyError, ValueError, TypeError, RecursionError):
         return conv.latex_to_text(latex, tolerant_parsing=True)
     return latex
 
@@ -342,7 +342,7 @@ class _Walk:
         self.sub_eq: list = []  # [number, lines so far] inside subequations
 
     def text(self, nodes: list) -> str:
-        with contextlib.suppress(IndexError, KeyError, ValueError, TypeError, AttributeError):
+        with contextlib.suppress(IndexError, KeyError, ValueError, TypeError, AttributeError, RecursionError):
             return " ".join(self.conv.nodelist_to_text([n for n in nodes if n is not None]).split())
         return ""
 
@@ -488,22 +488,27 @@ def _split(nodes: list, at: Callable) -> list[list]:
 TRIM = re.compile(r"(\\cmidrule(?:\[[^\]]*\])?)(\([a-z]*\))")  # booktabs' (lr) trim: no argument the parser knows
 
 
+class Unreadable(Exception):
+    """The LaTeX does not parse: nesting deeper than the parser's recursion allows, or a parser error."""
+
+
 def parse(doc: str, url: str, main: str = "main.tex", nfiles: int = 1) -> Source:
-    """The Source of one resolved document (document())."""
-    user = _user_macros(doc)
-    walk_db, conv = _contexts(user)
-    # the parser reads (lr) blanked out, at the same length, so every position still points into `doc`
-    parsed = TRIM.sub(lambda m: m.group(1) + " " * len(m.group(2)), doc)
-    start = doc.find(BEGIN_DOC)
-    end = doc.find(END_DOC, max(start, 0))
-    w = _Walk(doc, conv)
+    """The Source of one resolved document (document()). Raises Unreadable when it does not parse: the source is
+    untrusted, and 500 nested braces exhaust the recursion of a parser that reads it."""
     try:
+        user = _user_macros(doc)
+        walk_db, conv = _contexts(user)
+        # the parser reads (lr) blanked out, at the same length, so every position still points into `doc`
+        parsed = TRIM.sub(lambda m: m.group(1) + " " * len(m.group(2)), doc)
+        start = doc.find(BEGIN_DOC)
+        end = doc.find(END_DOC, max(start, 0))
+        w = _Walk(doc, conv)
         nodes, _, _ = latexwalker.LatexWalker(parsed, latex_context=walk_db, tolerant_parsing=True).get_latex_nodes(
             pos=max(start, 0), stop_upon_end_environment="document" if start >= 0 else None
         )
-    except latexwalker.LatexWalkerError:
-        nodes = []
-    w.visit(nodes)
+        w.visit(nodes)
+    except (RecursionError, latexwalker.LatexWalkerError) as exc:
+        raise Unreadable(f"the LaTeX does not parse ({type(exc).__name__})") from None
     body_end = end if end >= 0 else len(doc)
     cuts = [(0, max(start, 0), "", 0), *w.heads, (body_end, 0, "", 0)]
     sections, levels = [], []
@@ -537,13 +542,20 @@ def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:
         rec = json.loads(path.read_text())
         if c.clock() - rec["t"] >= lit.CACHE_DAYS * 86400:
             rec = None
+    fresh = rec is None
     if rec is None:
         rec = {"t": c.clock(), **_fetch(c, url)}
+    if "none" in rec:
+        src, why = None, rec["none"]
+    else:
+        try:
+            src, why = parse(rec["text"], url, rec["main"], rec["nfiles"]), ""
+        except Unreadable as exc:
+            return None, f"{url}: {exc}"  # never cached: a later parser may read it
+    if fresh:
         path.parent.mkdir(parents=True, exist_ok=True)
         netsafe.atomic_write(path, json.dumps(rec))
-    if "none" in rec:
-        return None, rec["none"]
-    return parse(rec["text"], url, rec["main"], rec["nfiles"]), ""
+    return src, why
 
 
 def _fetch(c: lit.Client, url: str) -> dict:
@@ -592,15 +604,23 @@ def _key(cells: list[str]) -> str:
 
 def _pattern(piece: str) -> str:
     """A regex for one normalised quote piece: an explicit cell boundary matches one boundary, and between two other
-    characters one boundary may sit (a quote of adjacent cells need not mark them), never an empty cell. The space
-    normalise() keeps between two numbers stands for a space or one boundary."""
+    characters one boundary may sit (a quote of adjacent cells need not mark them), never an empty cell, and never
+    inside a number: cells 1 and 0.5 are not the quoted 10.5. The space normalise() keeps between two numbers stands
+    for a space or one boundary."""
+
+    def numeric(i: int) -> bool:
+        ch = piece[i]
+        near = piece[i - 1 : i] + piece[i + 1 : i + 2]
+        return ch.isdigit() or (ch in ".," and any(x.isdigit() for x in near))
+
     out = []
     for i, ch in enumerate(piece):
         if ch == " ":
             out.append(f"[ {SEP}]")
             continue
         out.append(re.escape(ch))
-        if ch != SEP and i + 1 < len(piece) and piece[i + 1] not in (SEP, " "):
+        nxt = i + 1 < len(piece) and piece[i + 1] not in (SEP, " ")
+        if ch != SEP and nxt and not (numeric(i) and numeric(i + 1)):
             out.append(f"{SEP}?")
     return "".join(out)
 
@@ -621,9 +641,10 @@ def holds(src: Source, env: Env, quote: str) -> bool:
 
 
 def missing_numbers(src: Source, env: Env, quote: str) -> list[str]:
-    """The quote's numbers that are in no cell of `env`."""
+    """The quote's numbers that are in no cell of `env` (an elision's [39] or [^4] is not the quote's)."""
     have = {n for row in env.rows for x in row for n in NUMBERS.findall(x)}
-    return [n for n in NUMBERS.findall(src.plain(_escape(quote))) if n not in have]
+    said = " ".join(src.plain(_escape(p)) for p in fulltext.GAP.split(quote))
+    return [n for n in NUMBERS.findall(said) if n not in have]
 
 
 def _escape(s: str) -> str:
