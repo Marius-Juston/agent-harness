@@ -21,7 +21,7 @@ from pathlib import Path
 SCHEMES = {"http", "https"}
 DTD = re.compile(r"<!(DOCTYPE|ENTITY)", re.I)
 # Tests that serve on 127.0.0.1 set this (pytest's monkeypatch); production code never does (a test greps devkit/).
-PRIVATE_HOSTS_OK = False
+PRIVATE_HOSTS_OK: bool = False
 
 Resolve = Callable[[str], list[str]]  # host -> the addresses it resolves to ([] when it does not)
 

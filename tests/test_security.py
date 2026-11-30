@@ -359,36 +359,36 @@ def test_a_redirect_to_a_private_host_is_refused(handler, target):
         handler(resolve).redirect_request(req, None, 302, "Found", {}, target)
 
 
-def test_a_live_redirect_to_a_private_host_is_refused(monkeypatch):
-    """Through the real opener: the test's server, let past the first check as if it were public, answers 302 to
-    127.0.0.1; the redirect is refused and the private target is never asked."""
+@pytest.mark.parametrize("handler", [netsafe.HttpOnlyRedirects, lit.KeepKeysOnHost])
+def test_a_live_redirect_to_a_private_host_is_refused(handler):
+    """Over a real socket: the test's server (opened directly, past http_get's own check) answers 302 to localhost;
+    the redirect handler refuses it and the private target is never asked."""
     hits: list[str] = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             hits.append(self.path)
             self.send_response(302)
-            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/private")
+            self.send_header("Location", f"http://localhost:{port}/private")
             self.send_header("Content-Length", "0")
             self.end_headers()
 
-        def log_message(self, *args):
+        def log_message(self, format, *args):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_port
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    real = netsafe.bad_host
-    origin = f"http://localhost:{server.server_port}/start"  # passed as if public; only the redirect is checked
-    monkeypatch.setattr(netsafe, "bad_host", lambda url, resolve=None: None if url == origin else real(url, resolve))
     try:
-        status, _, body = netsafe.http_get(origin, ua="ua")
+        with pytest.raises(urllib.error.URLError, match=r"redirect refused host \(private address\)"):
+            urllib.request.build_opener(handler).open(f"http://127.0.0.1:{port}/start", timeout=5)
     finally:
         server.shutdown()
-    assert status == 0 and "redirect refused host (private address)" in body and hits == ["/start"]
+    assert hits == ["/start"]
 
 
 # an assignment or a setattr of the opt-in: production code may only define it
-OPT_IN = re.compile(r"""PRIVATE_HOSTS_OK\s*=[^=]|["']PRIVATE_HOSTS_OK["']""")
+OPT_IN = re.compile(r"""PRIVATE_HOSTS_OK\s*(:[^=]*)?=[^=]|["']PRIVATE_HOSTS_OK["']""")
 
 
 def test_production_code_never_opts_in_to_private_hosts():
@@ -400,7 +400,7 @@ def test_production_code_never_opts_in_to_private_hosts():
         for line in p.read_text().splitlines()
         if OPT_IN.search(line)
     ]
-    assert sets == ["devkit/netsafe.py: PRIVATE_HOSTS_OK = False"]
+    assert sets == ["devkit/netsafe.py: PRIVATE_HOSTS_OK: bool = False"]
     assert OPT_IN.search('monkeypatch.setattr(netsafe, "PRIVATE_HOSTS_OK", True)')
     assert OPT_IN.search("netsafe.PRIVATE_HOSTS_OK = True") and not OPT_IN.search("if PRIVATE_HOSTS_OK == x:")
 
