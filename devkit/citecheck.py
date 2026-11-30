@@ -20,7 +20,8 @@ Then each SOURCED claim resting on a paper must quote it verbatim with a locator
 section of the paper's full text (check_quotes, #512); a note line per file counts its abstract-only claims. A quote
 located at a table, equation or algorithm is held to that environment's cells in the arXiv e-print's LaTeX, column by
 column, when the paper has one (devkit.eprint, #699). Each such claim also records one search for contrary findings
-or failed replications on an `against:` line (#592).
+or failed replications on an `against:` line (#592). A SOURCED quote on a docs or web page is checked against the
+page's raw HTML, not a model's extract of it (check_pages, #703).
 """
 
 import concurrent.futures
@@ -253,10 +254,13 @@ def check_notes(
     texts: "TextSource | None" = None,
     changed: "dict[Path, set[int]] | None" = None,
     sources: "LatexSource | None" = None,
+    pages: "PageSource | None" = None,
 ) -> tuple[int, list[str], list[str]]:
     """(links checked, problems, notes) for the given markdown files, then each SOURCED paper claim's quote against
     the full text from `texts` (default: dev lit's cached reader), and a claim at a table, equation or algorithm
-    against the LaTeX source from `sources` (default: the e-print when `texts` is the default, else none). Under CI
+    against the LaTeX source from `sources` (default: the e-print when `texts` is the default, else none), and each
+    SOURCED quote on a docs or web page against the page from `pages` (default: page_text when `texts` is the default,
+    else none; #703). Under CI
     or offline_ok, a link or full text that stayed unreachable after its retry is a note, so one rate-limited site
     cannot fail the run. The quote rules are strict only for claims on the lines in `changed` (path -> line numbers
     the branch added or changed); a claim on an untouched line gets notes, so editing one line of an old note does
@@ -329,14 +333,20 @@ def check_notes(
         elif rec.get("note"):
             notes.append(f"{where}: {rec['note']}")
     found = [c for p in paths for c in claims(p, p.read_text(encoding="utf-8"))]
-    if found:
+    on_pages = [c for p in paths for c in claims(p, p.read_text(encoding="utf-8"), pages=True)]
 
-        def strict(c: Claim) -> bool:
-            return changed is None or bool(c.lines() & changed.get(c.path, set()))
+    def strict(c: Claim) -> bool:
+        return changed is None or bool(c.lines() & changed.get(c.path, set()))
 
-        if texts is None:
-            c = lit.client()
-            texts, sources = c.full_text, sources or functools.partial(eprint.source, c)
+    if (found or on_pages) and texts is None:
+        client = lit.client()
+        texts, sources = client.full_text, sources or functools.partial(eprint.source, client)
+        pages = pages or functools.partial(page_text, client)
+    if on_pages and pages is not None:
+        more, said = check_pages(on_pages, pages, lenient, strict)
+        problems += more
+        notes += said
+    if found and texts is not None:
         more, said, counts = check_quotes(found, texts, lenient, strict, sources)
         problems += more
         notes += said
@@ -366,7 +376,8 @@ AGAINST_SHAPE = re.compile(r"(?:\"[^\"\n]{3,}\"|`[^`\n]{3,}`)\s*(?:→|->)\s*\S"
 AGAINST_FORM = 'against: "<query>" → <result>'
 UNTOUCHED = "(an untouched line: a note; `--all` fails it)"
 LABEL = re.compile(r"\b(VERIFIED|SOURCED|BELIEVED|ASSUMED)\b")
-QUOTE = re.compile(r"[\"“]([^\"“”\n]{12,}?)[\"”]")
+QUOTE = re.compile(r"[\"“]([^\"“”\n]*)[\"”]")  # each pair of marks; a short one ("alpha") is skipped, not straddled
+QUOTE_MIN_CHARS = 12
 QUOTED = re.compile(r"[\"“][^\"“”\n]*[\"”]")
 QUOTE_MIN_WORDS = 3
 NUMERIC = re.compile(r"\d")
@@ -459,12 +470,23 @@ def _segment(masked: str, group: tuple[int, int], at: int) -> tuple[int, int]:
 
 
 def _blank(m: re.Match) -> str:
-    """Code removed without moving the line numbers after it."""
-    return "\n" * m.group(0).count("\n")
+    """Code removed without moving the line numbers after it; an inline span becomes an ellipsis, so a quote holding
+    code reads as elided there ("The … type counts"), never as words run together."""
+    return "\n" * n if (n := m.group(0).count("\n")) else "…"
 
 
-def claims(path: Path, text: str) -> list[Claim]:
-    """The SOURCED claims of a note that rest on a paper, with their quote, locator, tags and `against:` line."""
+def _quote_sized(q: str) -> bool:
+    return len(q) >= QUOTE_MIN_CHARS and len(q.split()) >= QUOTE_MIN_WORDS
+
+
+def _paper(url: str) -> bool:
+    return bool(ARXIV.search(url) or DOI.search(url))
+
+
+def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
+    """The SOURCED claims of a note that rest on a paper, with their quote, locator, tags and `against:` line; with
+    `pages`, those that rest on a docs or web page instead (#703): a link inside a parenthesised citation with its own
+    SOURCED label and no paper beside it (a repository linked next to a paper is not where the paper's quote was read)."""
     found: list[Claim] = []
     text = re.sub(r"`(abstract-only|single-source)`", r"\1", FENCE.sub(_blank, text))  # tags are code; keep them
     against: dict[int, tuple[str, bool]] = {}  # line -> (text, whether it is a table cell)
@@ -476,7 +498,7 @@ def claims(path: Path, text: str) -> list[Claim]:
 
     text = AGAINST.sub(record, text)
     for line, last, block in _blocks(CODE.sub(_blank, text)):
-        links = [m for m in LINK.finditer(block) if ARXIV.search(m.group(2)) or DOI.search(m.group(2))]
+        links = [m for m in LINK.finditer(block) if pages or _paper(m.group(2))]
         masked = _mask(block)
         groups = _groups(masked)
         labels = set(LABEL.findall(LINK.sub(" ", block)))
@@ -492,14 +514,16 @@ def claims(path: Path, text: str) -> list[Claim]:
                 s, e = prev_end, links[i + 1].start() if i + 1 < len(links) else len(block)
                 before, prev_end = "", e
             seg = LINK.sub(" ", block[s:e])
-            label = (LABEL.findall(seg) or (list(labels) if len(labels) == 1 else [""]))[0]
-            if label != "SOURCED":
-                continue
+            label = (LABEL.findall(seg) or (list(labels) if len(labels) == 1 and not pages else [""]))[0]
             url = m.group(2).rstrip(".,;")
+            if label != "SOURCED" or (
+                pages and (not group or any(_paper(x.group(2)) for x in LINK.finditer(block[s:e])))
+            ):
+                continue
             ax, doi = ARXIV.search(url), DOI.search(url)
             ident = ax.group(1) if ax else urllib.parse.unquote(doi.group(1)) if doi else url
-            inside = [q for q in QUOTE.findall(seg) if len(q.split()) >= QUOTE_MIN_WORDS]
-            outside = [q for q in QUOTE.findall(before) if len(q.split()) >= QUOTE_MIN_WORDS]
+            inside = [q for q in QUOTE.findall(seg) if _quote_sized(q)]
+            outside = [q for q in QUOTE.findall(before) if _quote_sized(q)]
             quote = inside[0] if inside else outside[-1] if outside else ""
             loc = fulltext.LOCATOR.findall(QUOTED.sub(" ", seg))
             tags = frozenset(t for t in ("abstract-only", "single-source") if t in seg)
@@ -655,3 +679,89 @@ def _placed(c: Claim, ft: fulltext.FullText, notes: list[str]) -> list[str]:
             return [msg]
         notes.append(msg + " (PDF section bounds are approximate)")
     return []
+
+
+# ---- quotes against a docs or web page (#703) ----
+# WebFetch hands an agent a small model's extracts of a page, not the page, so a quote read through it can be a
+# paraphrase. A SOURCED quote on a docs or web page is checked against the page's own HTML: fetched through dev lit's
+# response cache and its shared full-text rate bucket, its prose parsed by devkit.fulltext (scripts, styles, navigation
+# and headers skipped). Quotes stay optional for pages; one that is given must be in the page.
+
+PageSource = Callable[[str], "tuple[fulltext.FullText | None, str]"]  # url -> (page text or None, why); may raise
+PAGE_MIN_WORDS = 100  # fewer words of prose: a page its scripts render (an empty shell), or not the page that was read
+PAGE_CAP = 2_000_000  # bytes lit.http_get reads of one answer: a body this long was cut, and its end is missing
+
+
+def page_text(client: lit.Client, url: str) -> tuple[fulltext.FullText | None, str]:
+    """(the page at `url` as text, or None and why) from its raw HTML: one request per page and CACHE_DAYS through
+    lit.Client.fetch, which takes a token from the machine-wide 'fulltext' bucket. A refusal (4xx) or a PDF is None;
+    a page cut at PAGE_CAP comes with why it is partial. Raises lit.SourceError when the answer was transient."""
+    url = urllib.parse.urldefrag(url).url  # a fragment names a place on the page, not another page
+    try:
+        body = client.fetch("fulltext", url)
+    except lit.SourceError as exc:
+        if re.search(lit.TRANSIENT, str(exc)):
+            raise
+        return None, str(exc).removeprefix("fulltext: ")
+    except ValueError as exc:  # a URL urllib cannot send
+        return None, f"unsendable URL ({type(exc).__name__})"
+    if body.lstrip().startswith("%PDF"):
+        return None, "a PDF, not a page: cite the section of a paper's DOI or arXiv id instead"
+    cut = f"the page was cut at {PAGE_CAP // 1_000_000} MB" if len(body.encode()) >= PAGE_CAP else ""
+    return fulltext.from_markup(body, url), cut
+
+
+def check_pages(
+    found: list[Claim], pages: PageSource, lenient: bool = False, strict: Callable[[Claim], bool] = lambda c: True
+) -> tuple[list[str], list[str]]:
+    """(problems, notes) for page claims' quotes against their pages' text. A quote passes when any page its citation
+    names holds it. A page that returned under PAGE_MIN_WORDS words without the quote, or that could not be read (a
+    refusal, a PDF) or only in part, is a note: nothing was checked. A transient failure is a problem, or a note when `lenient`."""
+    problems, notes = [], []
+    seen: dict[str, tuple[fulltext.FullText | None, str, str]] = {}
+    groups: dict[tuple[Path, int, str], list[Claim]] = {}
+    for c in found:
+        if not fulltext.too_short(c.quote):
+            groups.setdefault((c.path, c.line, c.quote), []).append(c)
+    for cited in groups.values():
+        said: list[tuple[str, bool]] = []  # (message, is a problem)
+        for c in cited:
+            if c.url not in seen:
+                try:
+                    seen[c.url] = (*pages(c.url), "")
+                except (lit.SourceError, OSError) as exc:
+                    seen[c.url] = (None, "", f"page not reachable now ({exc})")
+            ft, why, transient = seen[c.url]
+            if ft is not None and fulltext.contains(ft.whole(), c.quote):
+                said = []
+                break
+            if transient:
+                said.append((f"{c.where()}: {transient}", not lenient))
+            elif ft is None:
+                said.append((f"{c.where()}: the page could not be read ({why}): quote unchecked", False))
+            elif why:  # read only in part: the quote may be in the missing end
+                said.append((f"{c.where()}: {why} and the quote is not in the part read: quote unchecked", False))
+            elif (words := len(ft.whole().split())) < PAGE_MIN_WORDS:
+                said.append(
+                    (
+                        f"{c.where()}: the page's HTML holds {words} words of prose (rendered by its scripts?): "
+                        f"quote unchecked; quote a page that serves its text, or drop the quote",
+                        False,
+                    )
+                )
+            else:
+                said.append(
+                    (
+                        f"{c.where()}: quote not in the page's text (its raw HTML, not a model's extract): "
+                        f"{c.quote[:80]!r}",
+                        True,
+                    )
+                )
+        for msg, bad in said:
+            if not bad:
+                notes.append(msg)
+            elif strict(cited[0]):
+                problems.append(msg)
+            else:
+                notes.append(f"{msg} {UNTOUCHED}")
+    return problems, notes
