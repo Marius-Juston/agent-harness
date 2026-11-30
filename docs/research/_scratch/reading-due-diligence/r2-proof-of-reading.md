@@ -292,7 +292,7 @@ are claims that escape every quote rule. Examples:
 - a "93.5% precision" claim with only the link;
 - a reward-hacking "23.6% to 5.3%" claim with an `abstract` locator but no label in its parenthesis.
 
-Seven are a parser bug. `(Author 2026, [Title](url), Tables 2 and 4; SOURCED)` splits at `;`, so the label falls into
+Seven are a parser bug. `(Author 2026, <title link>, Tables 2 and 4; SOURCED)` splits at `;`, so the label falls into
 a segment of its own. A minimal test gives 0 claims with `; SOURCED`, 1 with `, SOURCED` and 0 with no label (VERIFIED,
 `uv run python -c` over three one-line notes).
 
@@ -306,7 +306,7 @@ Of the 453 SOURCED labels:
 ### 4.3 A classifier gap
 
 `Claim.kind()` reads `Claim.context`, which is the quote plus the text before the citation's parenthesis. When the link
-opens the sentence and the claim follows it (`[Title](url) (Sen et al., 2026): on 116 … SOURCED (abstract)`), the
+opens the sentence and the claim follows it (`<title link> (Sen et al., 2026): on 116 … SOURCED (abstract)`), the
 context is empty, so the claim is "plain" and the abstract rule never fires. 14 of 135 parsed claims have an empty
 context; 9 of them locate the abstract, and all 14 lines hold a number (VERIFIED, [backfill.py](scripts/backfill.py)).
 r1's grep over-generalisation is one of them.

@@ -11,9 +11,9 @@ Round files: [QUESTION.md](_scratch/reading-due-diligence/QUESTION.md), [r1-read
 Researchers cite papers they have read only as an abstract. In 38 researcher runs, 61 of 256 newly cited papers (24 %,
 Wilson 95 % [19, 29]) had any full-text read in the same run, 47 % at most if every id-less PDF read is credited, and
 2 of 36 in this repository; a full-text-read paper got a median of 2 sections. Auditors re-read less: 28 of 35 runs read
-no single section (VERIFIED, §2). The gate does not see most of this. On main, cite-check parses 135 SOURCED paper
+no single section (VERIFIED, §2). The gate does not see most of this. On main, cite-check parses 135 sourced paper
 claims out of 309 arXiv/DOI links, only 7 have a quote it found in the full text, and only 4 pass every strict rule:
-the #512 quote rule is strict only on touched lines, a `; SOURCED` split and an empty classifier context let claims
+the #512 quote rule is strict only on touched lines, a label split off at `;` and an empty classifier context let claims
 through, and 80 body links carry no label at all, 66 of them next to a number (VERIFIED, §2.3). Of 15 merged claims
 sampled and checked in the full text, 4 are not fully supported (27 %, [11, 52]): a wrong N from mixing study phases, a
 statistic answering a different conditional, an abstract generalisation the results reverse for half the cases, and
@@ -86,7 +86,7 @@ post-#702 auditor.
 
 ### 2.3 Merged notes: what the gate sees
 
-| Over the 135 SOURCED paper claims cite-check parses on main (22 notes) | Count |
+| Over the 135 sourced paper claims cite-check parses on main (22 notes) | Count |
 |---|---|
 | Verbatim quote present | 30 (22 %) |
 | Locator is `abstract` | 62 (46 %), 35 of them numeric |
@@ -103,7 +103,8 @@ only notes. Strict `--all` gives 260 problems; 236 of them (91 %) are missing fo
 Why 135 claims for 309 arXiv/DOI link occurrences (VERIFIED, [link_gap.py](_scratch/reading-due-diligence/scripts/link_gap.py)):
 90 are bibliography entries (correctly skipped), 4 are labelled VERIFIED or BELIEVED, and **80 are body links with no
 label in their segment, 66 preceded by a number**: claims that escape every quote rule. Seven of them are a parser bug:
-`(Author 2026, [Title](url), Tables 2 and 4; SOURCED)` splits at `;` and the label lands in a segment of its own.
+a citation parenthesis whose locator is followed by `;` and then the label splits at the `;`, and the label lands in a
+segment of its own.
 Separately, `Claim.kind()` reads only the text before the citation's parenthesis; when the link opens the sentence that
 text is empty, so 14 parsed claims, all holding a number and 9 located at the abstract, are classed "plain" and the
 numeric-on-abstract rule never fires (VERIFIED, [backfill.py](_scratch/reading-due-diligence/scripts/backfill.py)).
@@ -226,15 +227,15 @@ research notes from scientific papers end to end, so transfer to this harness is
 | Mechanism | Closes | Evidence (§) | Cost | Leaves open |
 |---|---|---|---|---|
 | cite-check coverage fixes (#725) | F5-F9 on 80 unlabelled links and 14 misclassified claims; forces the read behind F10, F12, F13 | VERIFIED, §2.3 | code only; 2 one-line fixes | F11, F14 |
-| Strict quote-in-section rule (exists, #512) applied by backfill | F5-F8, F13 (v3 phrases absent from v4 text) | SOURCED §3.3 (92 % of judge misses); VERIFIED §2.4 | about 280 k tokens of tool output for 135 claims (§4.2) | a true quote used for the wrong claim (F10, F11) |
+| Strict quote-in-section rule (exists, #512) applied by backfill | F5-F8, F13 (v3 phrases absent from v4 text) | literature §3.3 (92 % of judge misses); VERIFIED §2.4 | about 280 k tokens of tool output for 135 claims (§4.2) | a true quote used for the wrong claim (F10, F11) |
 | Version note (#701) | F13 | VERIFIED §2.4 | 0 extra API calls | none for F13 |
 | Auditor that re-reads the body section, wrong numbers Blocking (#726) | F4, F10-F12 | VERIFIED pilot §4.3: 7/9, 0/12 false alarms | $0.93-1.48 a run; 39 tool calls, 6.4 min on 21 claims | coverage: unread papers, one-section reads |
-| Field checklist in the researcher (#727) | F1, F3, F14 (omission) | SOURCED §3.4 (+14.8 recall); instructions alone weak (§3.5) | prompt words | self-attested |
-| Extraction cards + blind reader (#728) | F10, F13 by check B; F11, F12, F14 only through the blind reader | VERIFIED prototype 2/4, 0/6 false (§4.4); SOURCED §3.4 | $0.02-0.07 a card + $0.015-0.04 a blind read | self-attested card; 6-8 % of agreed fields wrong |
-| LLM entailment judge | flags on-topic miscitations | SOURCED §3.3: 37 % catch at an easy threshold; flags disagree 60-80 % | a 3B local model suffices | not a gate |
+| Field checklist in the researcher (#727) | F1, F3, F14 (omission) | literature §3.4 (+14.8 recall); instructions alone weak (§3.5) | prompt words | self-attested |
+| Extraction cards + blind reader (#728) | F10, F13 by check B; F11, F12, F14 only through the blind reader | VERIFIED prototype 2/4, 0/6 false (§4.4); literature §3.4 | $0.02-0.07 a card + $0.015-0.04 a blind read | self-attested card; 6-8 % of agreed fields wrong |
+| LLM entailment judge | flags on-topic miscitations | literature §3.3: 37 % catch at an easy threshold; flags disagree 60-80 % | a 3B local model suffices | not a gate |
 | Read receipts (#729) | F2, F3 as evidence of a fetch; checkable text for 21 of 58 quotes on unfetchable papers | VERIFIED replay §4.2: 0 of r1's 4 errors | ~0.01 s a call, 0 context; 89 % of new claims refused under a hard rule | use of what was read (F10-F12) |
 | Structured PDF parsers / vision page reads | wrong cells and math on PDF-only papers (#698) | via r3 §A; two hand probes | docling ~0.5 GB torch; vision 3-4.6 k tokens a page | rate unknown (#730) |
-| Debate, "be accurate" prompts | nothing measured | SOURCED §3.3, §3.5 | many calls; free | backfire |
+| Debate, "be accurate" prompts | nothing measured | literature §3.3, §3.5 | many calls; free | backfire |
 
 ### 4.2 Read receipts and the backfill (G1)
 
@@ -310,8 +311,8 @@ copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-c
 No parser joins devkit's core (r3 §A5, BELIEVED from VERIFIED licence and install data): every candidate that reads
 tables and math well costs torch (docling, about 0.5 GB), weights free only under $5M revenue (marker), a non-OSI or
 copyleft licence (MinerU, pymupdf4llm), a Java server (GROBID) or a dormant project (Nougat). Leaderboards decide less
-than they seem: ranks across OmniDocBench page types correlate at mean Kendall τ 0.475 (SOURCED via
-[r3-tools-and-against.md](_scratch/reading-due-diligence/r3-tools-and-against.md) §A2). The order #698 set stands:
+than they seem: ranks across OmniDocBench page types correlate at mean Kendall τ 0.475
+(SOURCED via [r3-tools-and-against.md](_scratch/reading-due-diligence/r3-tools-and-against.md) §A2). The order #698 set stands:
 LaTeX source (`dev lit read --source`, #699), then arXiv HTML, then the rendered page for PDF-only papers (#700, about
 3-4.6 k tokens a page). Two hand probes showed the rendered page reads a PPO formula and a Transformer table that pypdf
 garbles (BELIEVED, two probes). A vision read leaves no text for cite-check to match, so its proof is a re-read by the
@@ -336,7 +337,7 @@ auditor. The share of cited papers that are PDF-only is unknown (#730).
   deeper (BELIEVED).
 - **Unresolved: cap the load-bearing claims per note?** r3 argued for at most 5 recommendation-driving paper claims per
   note, each read in full and re-read by the auditor. No evidence on this harness supports a number; cite-check already
-  treats every SOURCED paper claim as load-bearing. Left open until #726's rerun gives a per-claim audit cost at scale.
+  treats every sourced paper claim as load-bearing. Left open until #726's rerun gives a per-claim audit cost at scale.
 - **Unresolved: position bias on current reasoning models** (Lost in the Middle vs arXiv 2610.22807, abstract only).
 - **Post-rationalisation size**: 55-57 % raw vs 2.9-14.8 % controlled; the controlled figure is used (§3.5).
 
@@ -377,7 +378,7 @@ prompt changes with no new reading cost.
 8. **Tables, math and PDF-only papers: finish the in-flight work, add no parser.** #718 (agent docs name `dev lit read
    --source`), #719, #720, #723 and #731 (precision of #699's source check), #700 (rendered page for PDF-only papers),
    #706 (full-text reach: 16 % of sampled papers read with tables and math intact today), #712 (refused copies), #703
-   (web and docs quotes against the raw page; 127 SOURCED labels attach to web pages or docs). #730 measures how many
+   (web and docs quotes against the raw page; 127 sourced claims attach to web pages or docs). #730 measures how many
    cited papers are PDF-only and whether docling earns an opt-in run. #736: a quote under an unnumbered paragraph
    heading fails its numbered parent's locator (found writing this note: §5.3 of arXiv 2607.11192 has 0 words in the
    HTML outline), so a researcher who cites the paper's own numbering is refused.
