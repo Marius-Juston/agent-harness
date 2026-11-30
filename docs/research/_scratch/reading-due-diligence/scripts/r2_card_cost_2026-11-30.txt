@@ -1,0 +1,10 @@
+researcher, card from cited sections (min 960 tok): $0.021
+researcher, card from cited sections (mean 2596 tok): $0.039
+researcher, card from cited sections (max 4980 tok): $0.066
+researcher, card from the whole paper (25593 tok): $0.292
+blind checker, re-read + open answers (min): $0.015
+blind checker, re-read + open answers (mean): $0.026
+blind checker, re-read + open answers (max): $0.043
+one rendered PDF page (3068 tok) read once more: $0.034
+one rendered PDF page (4568 tok) read once more: $0.050
+card tokens drafted: 538

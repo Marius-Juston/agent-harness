@@ -1,0 +1,34 @@
+paper = "arXiv:2406.10279"
+title = "We Have a Package for You! A Comprehensive Analysis of Package Hallucinations by Code Generating LLMs"
+version = "unknown"
+read = { date = "2026-11-30", copy = "arxiv-html", sections = ["4.2", "5.1", "5.3", "5.4"] }
+
+[f.samples]
+kind = "population"
+value = "16 Python and 14 JavaScript tests, 576,000 code samples"
+at = "5.1"
+quote = "producing a combined 576,000 code samples using both the Stack Overflow and LLM-generated datasets"
+
+[f.rate]
+kind = "effect"
+population = "samples"
+given = "GPT-series (commercial) vs open-source models, share of packages hallucinated"
+value = "5.2% commercial (GPT series) vs 21.7% open-source"
+at = "5.1"
+quote = "with a hallucination rate of 5.2% compared to 21.7%"
+
+[f.repeat]
+kind = "effect"
+population = "samples"
+given = "a prompt that produced a hallucination, re-queried 10 times"
+value = "43% repeated in all 10 queries; 39% never repeated"
+at = "5.3"
+quote = "43% of hallucinated packages were repeated in all 10 queries, while 39% did not repeat at all across the 10 queries"
+
+[f.distance]
+kind = "effect"
+population = "samples"
+given = "hallucinated names vs nearest real package"
+value = "13.4% (10,263 of 76,489) within Levenshtein distance 1 or 2"
+at = "5.4"
+quote = "only 13.4% (10,263 of 76,489) have a Levenshtein distance of 1 or 2"
