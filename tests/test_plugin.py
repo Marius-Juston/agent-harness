@@ -491,7 +491,7 @@ def test_the_auditor_checks_quote_locator_and_sources_and_re_reads_the_cited_sec
     """#413: each recommendation-driving claim needs a verbatim quote, a locator and two independent sources or a
     `single-source` tag. #512: the auditor re-reads the cited section of the paper, never only its abstract."""
     _, body = frontmatter.read(PLUGIN / "agents/research-auditor.md")
-    sample = body.split("2. Sample the claims", 1)[1].split("\n3. ", 1)[0]
+    sample = body.split("\n2. ", 1)[1].split("\n3. ", 1)[0]
     check = next(x for x in sample.splitlines() if "verbatim quote" in x)
     assert "a locator" in check and "two independent sources" in check and "`single-source`" in check
     read = next(x for x in sample.splitlines() if "re-read" in x)

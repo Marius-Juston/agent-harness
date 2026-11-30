@@ -83,6 +83,14 @@ def test_only_another_projects_install_warns_in_one_line_naming_setup(tmp_path):
     assert out["hookSpecificOutput"] == {"hookEventName": "SessionStart", "additionalContext": line}
 
 
+def test_a_plugin_enabled_only_in_local_settings_is_not_blamed_on_settings_json(tmp_path):
+    """#714: the warning names the project's settings, not settings.json, since settings.local.json may enable it."""
+    project = _project(tmp_path / "proj", {"astral@astral-sh": True})
+    (project / ".claude/settings.local.json").write_text(json.dumps({"enabledPlugins": {PLUGIN: True}}))
+    line = json.loads(_run(project, tmp_path / "cfg", {}).stdout)["systemMessage"]
+    assert f"{PLUGIN} enabled in this project's settings but not installed" in line and "settings.json" not in line
+
+
 def test_no_install_record_at_all_warns(tmp_path):
     project = _project(tmp_path / "proj")
     assert PLUGIN in _run(project, tmp_path / "cfg", None).stdout
