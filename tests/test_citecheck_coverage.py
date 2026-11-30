@@ -2,6 +2,7 @@
 classified from its own words wherever the link sits, and an unlabelled arXiv/DOI link beside a number in body text
 is reported. Fixture notes and papers, no network."""
 
+import json
 from pathlib import Path
 
 from hypothesis import given, settings
@@ -25,6 +26,8 @@ def found(text: str) -> list[citecheck.Claim]:
 def check(tmp_path, monkeypatch, text: str, changed=None) -> tuple[list[str], list[str]]:
     monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
     monkeypatch.setattr(citecheck, "arxiv_titles", lambda ids: dict.fromkeys(ids, "Evaluating Citation Faithfulness"))
+    crossref = json.dumps({"message": {"title": ["Agentless"]}})
+    monkeypatch.setattr(citecheck, "_get", lambda url, timeout=20: (200, {}, crossref if "crossref" in url else ""))
     note = tmp_path / "n.md"
     note.write_text(text)
     _, problems, notes = citecheck.check_notes(
