@@ -3,6 +3,7 @@ Claude Code gives plugin components (code.claude.com/docs/en/plugins/components)
 
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -518,6 +519,72 @@ def test_the_research_skill_says_what_reconsider_means_within_two_audits():
     assert "told it is the last round, so its Blocking findings mean 'reconsider'" in audit
     assert "On 'reconsider', the researcher drops failed claims or relabels them BELIEVED" in audit
     assert "the lead asks the owner before integrating a changed Recommendation" in audit
+
+
+# #727: a numeric claim is written from quotes of the values it depends on. Li et al. 2026's +14.8 recall came from a
+# prompt naming the specific outcomes to extract, over a baseline that already was a generic field list
+# (reading-due-diligence.md §3.4), so the targets come from the claim, never from a fixed list of kinds. They are open
+# questions: a verifier agrees with yes/no questions whether right or wrong (§3.3, Dhuliawala et al. 2024).
+# 'Avoid inaccuracy' prompts raised overgeneralisation (§3.5), so neither text asks for accuracy.
+BASELINE_KINDS = ("design", "population", "limitation", "interval", "effect size", "study type")
+
+
+@pytest.mark.parametrize(
+    ("rel", "derived"),
+    [
+        ("agents/researcher.md", "derive from the claim you mean to write the values it depends on"),
+        ("skills/research/SKILL.md", "the researcher derives each numeric claim's own questions"),
+    ],
+)
+def test_a_numeric_claim_reads_for_its_own_open_questions_and_is_written_from_their_quotes(rel, derived):
+    _, body = frontmatter.read(PLUGIN / rel)
+    text = " ".join(body.split())
+    at = text.find("as open questions")
+    start = text.rfind(". ", 0, at) if at >= 0 else 0
+    end = text.find(" the claim", text.find("then write", max(at, 0)))
+    rule = text[start : end + len(" the claim")] if at >= 0 and end >= 0 else ""
+    assert derived in rule and re.search(r"(not a|no) fixed field list", rule)
+    question = re.search(r"\"([^\"]+\?)\"|: ([^\"]+\?)", rule)  # one worked example, asked as an open question
+    assert question and not re.match(
+        r"(is|are|does|do|did|was|were|has|have|can) ", next(filter(None, question.groups()))
+    )
+    assert sum(kind in rule for kind in BASELINE_KINDS) <= 1, "a fixed list of field kinds is the baseline"
+    assert re.search(r"[Qq]uotes? each answer, then writes? the claim", rule)  # the quote first, then the claim
+    assert "yes/no" not in body and "accura" not in body.lower()
+
+
+def _invocations(text: str) -> list[list[str]]:
+    """Each backticked `uv run dev ...` invocation that names a placeholder (`<n>`, `<slug>`): a command an agent copies
+    and fills in, not a bare command name. Placeholders get a sample value; the shell part (`<<'EOF'`, a pipe) is cut."""
+    out = []
+    for cmd in re.findall(r"`uv run dev ([^`]+)`", text):
+        if "<" not in cmd.split(" <<")[0] or "..." in cmd.replace('"..."', "") or "|" in cmd.split(" ", 2)[1]:
+            continue
+        cmd = re.split(r" <<| \| | 2>", cmd)[0]
+        cmd = re.sub(r"<(n|pr)>", "1", cmd)
+        out.append(shlex.split(re.sub(r"<[^>]+>", "x", cmd)))
+    return out
+
+
+def test_every_dev_invocation_in_the_plugin_texts_parses(capsys):
+    """#727 review: a trim cut `research new <slug> --title "..." --issue <n>` to a form argparse rejects (--title is
+    required). Every filled-in invocation an agent can copy must parse with devkit's own parser."""
+    from devkit import cli
+
+    parser, bad = cli.build(), []
+    for f in sorted(PLUGIN.rglob("*.md")):
+        for args in _invocations(f.read_text()):
+            try:
+                parser.parse_args(args)
+            except SystemExit as e:
+                if e.code:
+                    bad.append(f"{f.relative_to(PLUGIN)}: {' '.join(args)}")
+    assert not bad, bad
+
+
+def test_the_invocation_probe_sees_a_missing_required_flag():
+    args = _invocations("`uv run dev research new <slug>` and `uv run dev pr <n> --summary - <<'EOF'`")
+    assert args == [["research", "new", "x"], ["pr", "1", "--summary", "-"]]
 
 
 def test_the_architect_starts_from_dev_arch_before_any_deep_analysis():

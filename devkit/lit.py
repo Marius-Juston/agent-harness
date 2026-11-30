@@ -46,6 +46,7 @@ import re
 import stat
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -923,22 +924,24 @@ class Client:
         return papers, [f"{len(papers)} of {count} {CHASE[direction][1]} of {target}, most cited first"]
 
     def full_text(self, ident: str) -> tuple[fulltext.FullText | None, str]:
-        """(the paper's full text as sections, or None and why there is none) for an arXiv id or a DOI: arXiv's HTML,
-        else its PDF; for another DOI the arXiv copy its record names, else the open-access link `get` prints (Europe
-        PMC's XML for a PMC article), else the open-access locators' copies (_candidates). The parsed text, and a definite 'none' (no open-access copy, 404, 403),
-        is cached CACHE_DAYS beside the responses, apart for each set of locator keys (a 'none' found without one is
-        asked again once it is set). Raises SourceError when the answer was transient (retry later)."""
+        """(the paper's full text as sections, or None and why there is none) for an arXiv id, a DOI, or a W-id or S2 id
+        (whose record without either is matched by exact title to an OpenAlex work with one, #706): arXiv's HTML, else
+        its PDF; for another DOI Europe PMC's PMC copy (JATS XML), the open-access link `get` prints, then the other
+        locators' copies (_candidates); a short landing page's meta tags are followed once (oa.read_copy). The parsed
+        text, and a definite 'none' (no open-access copy, 404, 403), is cached CACHE_DAYS beside the responses, apart
+        for each set of locator keys (a 'none' found without one, or by an older oa.READER, is asked again). Raises
+        SourceError when the answer was transient (retry later)."""
         key = (m.group(1) if (m := ARXIV_ID.match(ident)) else _arxiv_from_doi(ident)) or ident.lower()
         key += "".join(f"|{name}" for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if self.env.get(name))
         path = self.dir / "fulltext" / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".json")
         with contextlib.suppress(FileNotFoundError, json.JSONDecodeError, KeyError):
             rec = json.loads(path.read_text())
-            if self.clock() - rec["t"] < CACHE_DAYS * 86400:
+            if self.clock() - rec["t"] < CACHE_DAYS * 86400 and rec.get("reader", oa.READER) == oa.READER:
                 return fulltext.from_record(rec), rec.get("none", "")
         ft, why = self._read_full_text(ident)
         path.parent.mkdir(parents=True, exist_ok=True)
         rec = (
-            {"t": self.clock(), "none": why}
+            {"t": self.clock(), "none": why, "reader": oa.READER}
             if ft is None
             else {"t": self.clock(), "format": fulltext.FORMAT, **dataclasses.asdict(ft)}
         )
@@ -949,64 +952,68 @@ class Client:
         m = ARXIV_ID.match(ident)
         ax, oa_link, tried = m.group(1) if m else _arxiv_from_doi(ident), "", []
         doi = (d.group(1) if (d := DOI_ID.match(ident.strip())) else "") if not m else ""
+        transient: list[str] = []
         if not ax:
             paper, notes = self.lookup(ident)
             if paper is None and any(re.search(TRANSIENT, n) for n in notes):
                 raise SourceError(f"no record for {ident} ({'; '.join(notes)})")
             if paper is None:  # every source answered and none knows it: definite
                 return None, f"no record for {ident}"
+            if not (doi or paper.ids.get("doi") or paper.ids.get("arxiv")) and paper.title:
+                paper = self._by_title(paper, transient)
             ax, oa_link, doi = paper.ids.get("arxiv", ""), paper.oa_url, doi or paper.ids.get("doi", "")
         urls = [("arxiv", f"https://arxiv.org/html/{ax}"), ("arxiv", f"https://arxiv.org/pdf/{ax}")] if ax else []
         if not ax and oa_link:
             urls.append(oa.text_source(oa_link))
-        transient: list[str] = []
         seen: set[str] = set()
-        for src, url, text in self._candidates(urls, "" if ax else doi, transient):
-            if url in seen:
-                continue
-            seen.add(url)
-            if text:
-                ft: fulltext.FullText | None = fulltext.from_text(text, url)
-            else:
-                if why := netsafe.bad_scheme(url):
-                    tried.append(f"{url}: {why}")
-                    continue
-                status, body = self._fetch_bytes(src, url)
-                if status != 200:
-                    tried.append(f"{url}: HTTP {status}")
-                    continue
-                if body.startswith(b"%PDF"):
-                    ft = fulltext.from_pdf(body, url)
-                else:
-                    kind = "xml" if src == "europepmc" else "html"
-                    ft = fulltext.from_markup(body.decode("utf-8", "replace"), url, kind)
-            if ft is None:
-                tried.append(f"{url}: unreadable PDF (broken, over {fulltext.PDF_MAX_BYTES} bytes or over "
-                             f"{fulltext.PDF_SECONDS:.0f} s to parse)")  # fmt: skip
-            elif ft.words() >= fulltext.MIN_WORDS:
-                return ft, ""
-            else:
-                tried.append(f"{url}: {ft.words()} words of text, not a full paper")
+        for copy in self._candidates(urls, "" if ax else doi, transient):
+            links = [copy]
+            for _ in range(2):  # the copy, then once the copies its landing page's meta tags name
+                found: list[oa.Copy] = []
+                for src, url, text in links:
+                    if url not in seen:
+                        seen.add(url)
+                        ft, why, more = oa.read_copy(self._fetch_bytes, src, url, text)
+                        if ft:
+                            return ft, ""
+                        tried.append(why)
+                        found += more
+                links = found
         if transient:  # a locator that may know a copy did not answer: retry later rather than cache 'none'
             raise SourceError("; ".join(tried + transient))
         return None, "; ".join(tried) or "no open-access copy"
 
+    def _by_title(self, paper: Paper, transient: list[str]) -> Paper:
+        """`paper` filled from an OpenAlex work of exactly its title that has a DOI or an arXiv id, when one exists."""
+        try:
+            works = parse_openalex(self.fetch("openalex", oa.title_url(paper.title, OA_GET_SELECT)))
+        except SourceError as exc:  # 'not found' or another 4xx: no such work, so no copy to find by title
+            if re.search(TRANSIENT, str(exc)):
+                transient.append(str(exc))
+            return paper
+        except ValueError as exc:
+            transient.append(f"openalex: unreadable answer ({type(exc).__name__})")
+            return paper
+        match = next((w for w in works if _same_title(w, paper) and (w.ids["doi"] or w.ids["arxiv"])), None)
+        return fill(paper, match) if match else paper
+
     def _candidates(
         self, urls: list[tuple[str, str]], doi: str, transient: list[str]
     ) -> Iterator[tuple[str, str, str]]:
-        """(bucket, URL, text already in hand or '') to try in turn: `urls`, then for a DOI each open-access locator's,
-        asked only once the ones before it gave no full text: Europe PMC's PMC copy (PubMed's open full texts),
-        Unpaywall's locations (only with a contact email), CORE's repository copies. A locator that failed
-        transiently is named in `transient`; one that answered 'not found' or another 4xx is skipped quietly."""
-        for src, url in urls:
-            yield src, url, ""
-        if not doi:
-            return
+        """(bucket, URL, text already in hand or '') to try in turn, each open-access locator asked only once the ones
+        before it gave no full text: for a DOI Europe PMC's PMC copy (PubMed's open full texts, JATS XML, so before a
+        PDF link, #706), then `urls`, then Unpaywall's locations (only with a contact email) and CORE's repository
+        copies. A locator that failed transiently is named in `transient`; one that answered 'not found' or another
+        4xx is skipped quietly."""
         epmc = search_url("europepmc", f'DOI:"{doi}"', 1)
-        locators = oa.locators(doi, self.env, epmc, lambda b: [p.oa_url for p in parse_europepmc(b) if p.oa_url])
-        for src, url, parse in locators:
+        locs = oa.locators(doi, self.env, epmc, lambda b: [p.oa_url for p in parse_europepmc(b) if p.oa_url])
+        locators = locs if doi else []
+        for src, url, parse in [*locators[:1], *((s, u, None) for s, u in urls), *locators[1:]]:
+            if parse is None:
+                yield src, url, ""
+                continue
             try:
-                found = parse(self.fetch(src, url))
+                copies = parse(self.fetch(src, url))
             except SourceError as exc:
                 if re.search(TRANSIENT, str(exc)):
                     transient.append(str(exc))
@@ -1014,7 +1021,7 @@ class Client:
             except (ValueError, AttributeError, TypeError) as exc:
                 transient.append(f"{src}: unreadable answer ({type(exc).__name__})")
                 continue
-            yield from found
+            yield from copies
 
     def _fetch_bytes(self, src: str, url: str) -> tuple[int, bytes]:
         """(status, body) of a definite answer, through the shared bucket; a transient one twice raises SourceError."""
@@ -1052,7 +1059,7 @@ def fill(q: Paper, p: Paper) -> Paper:
 
 
 def _same_title(a: Paper, b: Paper) -> bool:
-    ta, tb = (re.sub(r"[^a-z0-9]", "", x.title.lower()) for x in (a, b))
+    ta, tb = (re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", x.title).lower()) for x in (a, b))
     return bool(ta) and ta == tb and (a.year is None or b.year is None or abs(a.year - b.year) <= 1)
 
 

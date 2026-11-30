@@ -1,0 +1,36 @@
+paper = "arXiv:2507.00788"
+title = "Echoes of AI: Investigating the Downstream Effects of AI Assistants on Software Maintainability"
+version = "unknown (dev lit read does not print the arXiv version it fetched)"
+read = { date = "2026-11-30", copy = "arxiv-html", sections = ["Abstract", "4.1.2", "6.4"] }
+
+[f.design]
+kind = "design"
+value = "two-phase preregistered controlled experiment; only Phase 2 is randomised"
+at = "Abstract"
+quote = "In Phase 2, a randomized controlled trial, new participants evolved these solutions without AI assistance"
+
+[f.n-all]
+kind = "population"
+value = "151 participants across both phases, 95% professional developers"
+at = "Abstract"
+quote = "controlled experiment involving 151 participants, 95% of whom were professional developers"
+
+[f.n-rct]
+kind = "population"
+value = "75 Phase 2 (RCT) participants with valid solutions, of 225 assigned"
+at = "4.1.2"
+quote = "75 out of 225 (33.3%) assigned participants submitted valid Task 2 solutions"
+
+[f.e1]
+kind = "effect"
+population = "n-rct"
+given = "Phase 2: developers evolve, without AI, code written with vs without AI"
+value = "no significant difference in completion time or code quality"
+at = "Abstract"
+quote = "Phase 2 revealed no significant differences in subsequent evolution with respect to completion time or code quality"
+
+[f.lim1]
+kind = "limitation"
+value = "80% power only for large standardized mean differences: rules out large effects, not small or moderate ones"
+at = "6.4"
+quote = "our realized sample size of 75 Phase 2 participants yields 80% power only for relatively large standardized mean differences"

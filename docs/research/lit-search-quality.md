@@ -1,6 +1,6 @@
 # Research: recall of dev lit search, WebSearch and the arxiv MCP on the papers merged notes cite
 
-Status: v1.2 (2026-11-30: section 10, how tables, equations and algorithms read, #698); v1.1 (2026-10-13; research-auditor fixes from PR #214 applied). Issue: #192. Serves #194 (`dev lit search --also`, PR #202) and the discovery lines of the researcher instructions and the research skill.
+Status: v1.3 (2026-11-30: section 11, full-text reach before and after #706); v1.2 (2026-11-30: section 10, how tables, equations and algorithms read, #698); v1.1 (2026-10-13; research-auditor fixes from PR #214 applied). Issue: #192. Serves #194 (`dev lit search --also`, PR #202) and the discovery lines of the researcher instructions and the research skill.
 Labels: VERIFIED = measured here (script named; the private inputs and all raw answers are kept outside git, backed up in `<git-common-dir>/devkit/bench/lit-recall-private-2026-10-13/` (point `LITRECALL_PRIVATE` there to re-score), their SHA-256 in [runs_manifest.json](_scratch/lit-recall/scripts/data/runs_manifest.json) and PROTOCOL amendment 1); SOURCED = cited and fetched; BELIEVED = judgment; ASSUMED = unchecked premise.
 Search coverage: `uv run dev lit status` on 2026-10-13 showed OpenAlex (with a key), Crossref and Europe PMC up for every run. Semantic Scholar was DOWN all session (HTTP 429, keyless pool, "daily budget spent"). arXiv was throttled intermittently (times EDT): 429s at the first arxiv MCP test and during gold resolution (before 11:00), DOWN at the 11:02 status check, answering the status probes logged around the L0, L2 and L4 TUNE runs (about 11:10-11:23, [status.log](_scratch/lit-recall/scripts/data/runs/status.log) "arxiv answered"), stalling L1 from about 11:24 to 11:38 (shared cooldown streak 9, about 512 s per hold), not answering at the TEST L0 run (11:41, status.log) or for X until about 11:45, then answering X through 11:54. L0 never reached its arXiv fallback (OpenAlex plus Crossref or Europe PMC always filled 20), so L0 is OpenAlex plus that fallback, with no Semantic Scholar results. Also used: Claude Code's WebSearch, the arxiv MCP server 0.8.2, DataCite (for 15 arXiv ids), the GitHub API and PyPI JSON.
 Companions: [software-discovery.md](software-discovery.md) (the #169 benchmark this one copies, and the `dev lit` surface choice). Round files: [_scratch/lit-recall/](_scratch/lit-recall/QUESTION.md), with the [PROTOCOL](_scratch/lit-recall/PROTOCOL.md) and its amendments 1-6, and the scripts and public data in [scripts/](_scratch/lit-recall/scripts/score.py).
@@ -160,6 +160,29 @@ Recommendation (#698): researchers take tables, equations, algorithms and number
 - #702: the auditor checks every table, figure, algorithm and numeric claim.
 - #703: docs quotes checked against the raw page.
 
+## 11. Full-text reach: how many found papers `dev lit read` can read (#706)
+The question is how many of the papers `dev lit search` returns an agent can then read, and how well. The baseline was measured on 2026-11-30, before #706. It took the top 12 results for 16 queries over 13 fields, 191 papers, with all locator keys set. It read 16% with tables and math intact, 36% as PDF or page text only, and 45% as abstract only (VERIFIED, [measure.py](_scratch/fulltext-reach/measure.py), [summarise.py](_scratch/fulltext-reach/summarise.py)). Grades: *structured* means arXiv LaTeXML HTML, JATS XML, or LaTeX source on arXiv. *Prose* means a PDF or a page's text. *Abstract* means no full text was reached.
+
+#706 changed three things:
+- a landing page too short to be the paper is followed once to the copy its `citation_pdf_url` or `citation_fulltext_html_url` meta tag names;
+- for a DOI, Europe PMC's PMC copy (JATS XML) is asked for before the record's own link;
+- a record with neither DOI nor arXiv id is matched by exact title to an OpenAlex work that has one.
+
+The same script was re-run on the same day with the same queries, at `nice -n 10` and through `dev lit`'s shared buckets. The response cache was shared, so the searches mostly gave the same papers. The full texts were read into a fresh cache. One change was in the method itself: the re-run asks a result with neither DOI nor arXiv id by its OpenAlex W-id or S2 id, where the baseline recorded it unasked. The per-paper JSON lines are not committed because their titles fail `tests/test_scrub.py`. They are kept in the main checkout's gitignored `.scratch/fulltext-reach/` (`reach.jsonl`, `after.jsonl`).
+
+On the 184 papers both runs returned (VERIFIED, `summarise.py after.jsonl reach.jsonl`; 7 baseline papers dropped out of the searches and 8 new ones came in):
+
+| run | structured | prose | abstract | transient |
+|---|---|---|---|---|
+| before (#706 baseline) | 30 (16%) | 67 (36%) | 82 (45%) | 5 (3%) |
+| after (#706, devkit at 7775780) | 51 (28%) | 54 (29%) | 74 (40%) | 5 (3%) |
+
+- **Europe PMC before the PDF link moved 21 papers from prose to structured (VERIFIED).** Each of them is now read as Europe PMC's JATS XML instead of the publisher's PDF or page. The journals are from Nature Portfolio, Frontiers, BMC, PLOS, OUP and Wolters Kluwer. Medicine went from 0 of 23 papers read as JATS to 9 of 24. Across all 192 papers, 29 are now read from Europe PMC, against 6 before.
+- **Following the meta tags reached 3 papers that were abstract only (VERIFIED).** They are a TUM mediaTUM record behind a doi.org 202, a journal's download page, and a Utrecht DSpace handle for an Elsevier paper. Each came through the PDF its landing page names. The Utrecht copy is probably the accepted manuscript (BELIEVED, not read against the published version).
+- **Results without a DOI: 4 of 10 are now read as PDF. Asking by their W-id did this, not the title match (VERIFIED).** In each case the OpenAlex record's own open-access link was a direct PDF. The exact-title lookup found a DOI for 1 of the 10, and that copy answered HTTP 403. `dev lit read` already accepted a W-id before #706, but its help names only DOIs and arXiv ids, so an agent would not pass one (#739).
+- **Still abstract only: 80 of 192 (VERIFIED).** No open-access copy is known for 48. For 20, a copy answered HTTP 403 (#712 decides how that is reported). For 9, the page is still too short to be the paper: Zenodo and OSF pages that render by script, a handle.net interstitial, and a journal PDF of 466 words (#738). The other 3 have other reasons. Five papers stayed transient. One of those was a Europe PMC HTTP 500 that the baseline never asked for.
+- Two runs on one day do not separate the effect of #706 from run-to-run noise. The three moves above are each traced to their URL change (`summarise.py` prints the before and after source of every changed paper), so the gains are attributed, not inferred (BELIEVED).
+
 ## Sources
 - LitSearch: A Retrieval Benchmark for Scientific Literature Search. EMNLP 2024. https://doi.org/10.18653/v1/2024.emnlp-main.840 (abstract, via `dev lit get`)
 - Which academic search systems are suitable for systematic reviews or meta-analyses? Evaluating retrieval qualities of Google Scholar, PubMed, and 26 other resources. Research Synthesis Methods, 2019 (online). https://doi.org/10.1002/jrsm.1378 (abstract)
@@ -171,6 +194,7 @@ Recommendation (#698): researchers take tables, equations, algorithms and number
 - Protocol and data: [PROTOCOL.md](_scratch/lit-recall/PROTOCOL.md), [results_test.json](_scratch/lit-recall/scripts/data/results_test.json) and [split.json](_scratch/lit-recall/scripts/data/split.json), whose SHA-256 is recorded in the protocol.
 
 ## Follow-ups
+- [ ] #712, #738, #739 (section 11): copies that refuse scripts, landing pages still too short, and `dev lit read` by W-id. DONE WHEN each issue's DONE WHEN holds.
 - [ ] #699, #700, #701, #702, #703 (section 10): reading fidelity of tables, equations, algorithms, figures and versions. DONE WHEN each issue's DONE WHEN holds.
 - [ ] #212: trace how a full research round gets its sources: the share of a note's cited works first reached by first-pass search, by later sub-question search, and by citation chasing. DONE WHEN the merged notes of at least 3 research rounds are traced from their scratch files and `dev lit refs` output, with the share per path reported.
 - [ ] #213: confirm L0 + arxiv MCP in a pre-registered rerun, with OpenAlex semantic search as a candidate arm. Allow tool-specific query syntax, use a fresh set of at least 8 merged notes, run L1/L3 (`dev lit` with arXiv) while arXiv answers, and run with Semantic Scholar up or keyed. DONE WHEN the union, L1 and L3 are each scored once against L0 with paired note-level intervals, and rule 10 is re-applied in this note.

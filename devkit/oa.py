@@ -1,7 +1,9 @@
-"""Open-access locators for a DOI's full text (#9): where `dev lit read` and cite-check look once a paper's record
-names no readable copy. Europe PMC by DOI for a PMC copy (PubMed's open full texts, as JATS XML), Unpaywall's
-locations (only with a contact email) and CORE's repository copies, asked in that order and only while the ones
-before gave no full text. Pure: lit.Client fetches through its shared buckets, backoff and cache.
+"""Open-access locators for a DOI's full text (#9): where `dev lit read` and cite-check look for a readable copy.
+Europe PMC by DOI for a PMC copy (PubMed's open full texts, as JATS XML; asked before the record's own link, which is
+often a PDF, #706), Unpaywall's locations (only with a contact email) and CORE's repository copies, asked in that
+order and only while the ones before gave no full text. A repository or journal landing page too short to be the
+paper is followed once to the copies its Highwire meta tags name (read_copy, #706). Pure: lit.Client fetches through
+its shared buckets, backoff and cache.
 
 Rates, one machine-wide bucket each. Unpaywall's REST API (api.unpaywall.org/v2/<doi>?email=<contact>) asks for an
 email on every call and is "limited to 100,000 calls per day" (unpaywall.org/api/v2, as quoted by a web search
@@ -16,9 +18,10 @@ import re
 import urllib.parse
 from collections.abc import Callable
 
-from devkit import config, fulltext
+from devkit import config, fulltext, netsafe
 
 LOCATOR_RATES = {"unpaywall": (1.0, 1.0), "core": (0.1, 1.0)}
+READER = 2  # bump when full_text may reach a copy it once found none for: a cached 'none' of an older one is re-read
 CONTACT_ENV = "UNPAYWALL_EMAIL"  # else [tool.devkit] contact_email; never a default, so no address ships in the repo
 CORE_KEY_ENV = "CORE_API_KEY"
 PMC_PAGE = re.compile(
@@ -72,6 +75,43 @@ def text_source(url: str) -> tuple[str, str]:
     if urllib.parse.urlsplit(url).hostname in ("arxiv.org", "export.arxiv.org"):
         return "arxiv", url
     return "fulltext", url
+
+
+def title_url(title: str, select: str) -> str:
+    """OpenAlex's works whose title holds `title` as a phrase (#706): for a record with no DOI or arXiv id, a
+    duplicate that has one (lit keeps only a work of exactly that title)."""
+    phrase = '"' + " ".join(title.replace('"', " ").split()) + '"'
+    return f"https://api.openalex.org/works?search.title={urllib.parse.quote(phrase, safe='')}&per_page=5&{select}"
+
+
+def read_copy(
+    fetch: Callable[[str, str], tuple[int, bytes]], src: str, url: str, text: str
+) -> tuple[fulltext.FullText | None, str, list[Copy]]:
+    """(the full text of one candidate copy, else None and why not, and for a landing page the copies its meta tags
+    name, to try next). `text` already in hand is read as is; else `url` is fetched through `fetch(bucket, url)`
+    (lit's shared buckets) unless netsafe refuses its scheme. A PDF, Europe PMC's XML or a page under
+    fulltext.MIN_WORDS is not a paper."""
+    links: list[Copy] = []
+    if text:
+        ft: fulltext.FullText | None = fulltext.from_text(text, url)
+    elif why := netsafe.bad_scheme(url):
+        return None, f"{url}: {why}", []
+    else:
+        status, body = fetch(src, url)
+        if status != 200:
+            return None, f"{url}: HTTP {status}", []
+        if body.startswith(b"%PDF"):
+            ft = fulltext.from_pdf(body, url)
+        else:
+            markup, kind = body.decode("utf-8", "replace"), "xml" if src == "europepmc" else "html"
+            ft = fulltext.from_markup(markup, url, kind)
+            links = [(*text_source(u), "") for u in fulltext.meta_links(markup, url)] if kind == "html" else []
+    if ft is None:
+        why = f"over {fulltext.PDF_MAX_BYTES} bytes or over {fulltext.PDF_SECONDS:.0f} s to parse"
+        return None, f"{url}: unreadable PDF (broken, {why})", []
+    if ft.words() >= fulltext.MIN_WORDS:
+        return ft, "", []
+    return None, f"{url}: {ft.words()} words of text, not a full paper", links
 
 
 def locators(

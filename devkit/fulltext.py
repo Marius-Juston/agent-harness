@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+import urllib.parse
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
@@ -24,6 +25,8 @@ APPROXIMATE = frozenset({"pdf", "text"})
 FORMAT = 2  # bump when parsing changes what a cached full text holds: older cache records are then read again (#698)
 MARKUP = frozenset({"html", "xml"})  # the kinds FORMAT 2 changed; a cached PDF or text record still reads
 MIN_WORDS = 1000  # fewer words is a landing page or an abstract, not a paper
+FULLTEXT_META = ("citation_pdf_url", "citation_fulltext_html_url")  # a landing page's links to the paper, best first
+MAX_META_LINKS = 3  # of them followed from one landing page
 # A PDF is untrusted input: refused above PDF_MAX_BYTES, parsed in a subprocess limited to PDF_MEMORY and killed
 # after PDF_SECONDS, and only its first MAX_PAGES pages are read. A refusal or a kill counts as no full text.
 PDF_MAX_BYTES = 50_000_000
@@ -311,6 +314,32 @@ def from_markup(body: str, url: str, kind: str = "html") -> FullText:
     kept = [(h, _lines("".join(t)), n) for (h, t), n in zip(p.sections, p.levels, strict=True)]
     kept = [x for x in kept if x[0] or x[1]]
     return FullText(url, kind, [(h, t) for h, t, _ in kept], [n for _, _, n in kept])
+
+
+class _Meta(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.found: dict[str, list[str]] = {}
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if (
+            tag == "meta"
+            and (name := (a.get("name") or "").lower()) in FULLTEXT_META
+            and (a.get("content") or "").strip()
+        ):
+            self.found.setdefault(name, []).append((a["content"] or "").strip())
+
+
+def meta_links(body: str, url: str) -> list[str]:
+    """The full-text URLs a landing page's Highwire meta tags name (citation_pdf_url, then citation_fulltext_html_url,
+    as repositories and journal platforms write them for Google Scholar, #706), resolved against `url`, deduped,
+    without `url` itself and at most MAX_META_LINKS."""
+    p = _Meta()
+    p.feed(body)
+    p.close()
+    links = [urllib.parse.urljoin(url, u) for name in FULLTEXT_META for u in p.found.get(name, [])]
+    return [u for u in dict.fromkeys(links) if u.split("#")[0] != url.split("#")[0]][:MAX_META_LINKS]
 
 
 PDF_HEAD = re.compile(
