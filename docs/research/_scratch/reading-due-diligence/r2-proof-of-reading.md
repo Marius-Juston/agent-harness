@@ -299,7 +299,9 @@ a segment of its own. A minimal test gives 0 claims with `; SOURCED`, 1 with `, 
 Of the 453 SOURCED labels:
 - 133 sit in a segment with an arXiv/DOI link.
 - 127 attach to web pages or docs.
-- 46 attach to GitHub repositories.
+- 46 attach to GitHub repositories. Correction at synthesis: the substring test also counted `docs.github.com` and
+  other GitHub subdomains. With the host compared exactly (the CodeQL fix in link_gap.py), 20 of the 46 move to web
+  pages or docs: 26 repositories and 147 web pages or docs (VERIFIED, same script, same tree).
 - 3 attach to papers on other hosts (ACL Anthology, OpenReview, publisher PDFs), which the quote rule never sees.
 - 144 have no link in their segment: a file, a round, a legend, or a link elsewhere in the block (VERIFIED).
 

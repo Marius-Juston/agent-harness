@@ -15,22 +15,24 @@ no single section (VERIFIED, §2). The gate does not see most of this. On main, 
 claims out of 309 arXiv/DOI links, only 7 have a quote it found in the full text, and only 4 pass every strict rule:
 the #512 quote rule is strict only on touched lines, a label split off at `;` and an empty classifier context let claims
 through, and 80 body links carry no label at all, 66 of them next to a number (VERIFIED, §2.3). Of 15 merged claims
-sampled and checked in the full text, 4 are not fully supported (27 %, [11, 52]): a wrong N from mixing study phases, a
-statistic answering a different conditional, an abstract generalisation the results reverse for half the cases, and
-numbers a newer paper version withdraws; none is invented (BELIEVED, one rater). The literature agrees on the failure
+sampled and checked in the full text, 4 are not fully supported (27 %, [11, 52]; 3 if the arguable grep case is
+counted supported): a wrong N from mixing study phases, a statistic answering a different conditional, an abstract
+generalisation the results reverse for half the programmatic cases, and numbers a newer paper version withdraws; none
+is invented (BELIEVED, one rater). The literature agrees on the failure
 and its fixes: misattribution is a real source cited for what it does not say; a deterministic quote-in-section check
-catches what LLM judges miss (in 92 % of one judge's misses the quote was absent from the cited page); LLM entailment
-judges are flaggers, not gates (60-80 % of one verifier's flags are called supported by another); per-paper extraction
-checked by a second reader has the best effect evidence (9.0 % vs 11.0 % items in error, N = 9,341), and its residual
-errors are omissions; instructions and self-attested checklists alone do not move behaviour (§3). A blind pilot of the
+catches what LLM judges miss (in 92 % of one judge's misses on hard, quote-bearing legal citations the quote was absent
+from the cited page); LLM entailment judges are flaggers, not gates (60-80 % of one verifier's flags are called
+supported by another); per-paper extraction checked by a second reader has the best effect evidence (9.0 % vs 11.0 %
+items in error, N = 9,341, the gain in minor errors), its residual errors are omissions, and what raised recall most
+was naming the specific outcomes to extract (+14.8), not a generic field list; instructions and self-attested checklists alone do not move behaviour (§3). A blind pilot of the
 current auditor on a note with 9 planted errors caught 7 (78 %, [45, 94]) with 0 of 12 false alarms, but only 5 at
 Blocking severity, and both misses were coverage, a paper never fetched and a claim held after one section (§4.3). So
 **the gap is behaviour and gate coverage, not tooling**. Ranked (§6): (1) make cite-check see every paper claim (#725,
 code only); (2) make the auditor block on a wrong number, N, population, condition or version and hold a numeric claim
 only after reading its body section, re-measured by a planted-error rerun on 2 notes (#726); (3) pin arXiv versions
 (#701, 0 extra API calls); (4) backfill the 135 claims with the strict rule after (1), about 280 k tokens
-(#556-#567, #597-#599, #732); (5) a named-field reading checklist in the researcher, judged by the re-measured read share
-(#727); (6) extraction cards with a blind second reader, adopted only if they beat the auditor on the pilot (#728);
+(#556-#567, #597-#599, #732); (5) the researcher names, before reading, the exact values the claim needs (outcome-specific extraction),
+judged against a generic named-field baseline and by the re-measured read share (#727); (6) extraction cards with a blind second reader, adopted only if they beat the auditor on the pilot (#728);
 (7) read receipts last, as a note (#729). No PDF parser joins devkit's core (#730 measures whether one should).
 
 ## 1. Question and scope
@@ -69,10 +71,14 @@ WebFetch of a PDF or arXiv HTML page, or `pdftotext` (VERIFIED, [transcripts.py]
 - Channels over all 68 runs: 390 WebFetch calls to non-PDF pages, 117 abstract calls, 96 `dev lit get`, 129 passage
   searches, 59 section reads, 53 `pdftotext`, 48 PDF fetches, 33 outlines; 24 of 68 runs made no full-text call
   (VERIFIED). A WebFetch of a PDF returns a small model's answer, median 931 characters, so it never backs a section
-  read (VERIFIED, [cost.py](_scratch/reading-due-diligence/scripts/cost.py)).
+  read (VERIFIED, [cost.py](_scratch/reading-due-diligence/scripts/cost.py)). For 4 of the 61 full-text-read papers
+  that WebFetch answer was the only full-text read; without them the share is 57 of 256 (22 % [18, 28]) (VERIFIED,
+  [transcripts.py](_scratch/reading-due-diligence/scripts/transcripts.py), [synthesis_numbers.py](_scratch/reading-due-diligence/scripts/synthesis_numbers.py)).
+  Passage searches also count as full-text reads here though they return about 4 kB around a hit, so the 24 % is
+  generous about what "read" means.
 - Caveat: a paper read in an earlier run (round mode, the lead) counts as not read; the after-#512 slice is 6 runs,
-  mostly in projects that pin older harness versions (ASSUMED). So 24 % is a lower bound and 47 % an upper bound for
-  in-run reads, not for "ever read".
+  mostly in projects that pin older harness versions (ASSUMED). So the 24 % undercounts papers read in an earlier run
+  and overcounts real section reads (above); 47 % is an upper bound for in-run reads, not for "ever read".
 - Section locators are mostly unearned: in a claim-level replay, 0 of 18 claims located at a section, table or page had
   that section served before writing; only 20 of 186 claims (11 %) followed a read that served the paper's own text
   (VERIFIED, [receipts_replay.py](_scratch/reading-due-diligence/scripts/receipts_replay.py)).
@@ -125,6 +131,9 @@ limitation or effect size the paper states (45 % [21, 72]). 4 are not fully supp
   against: "code comment inconsistency co-evolution empirical" → a line of comment-inconsistency detectors (titles only, not read); none reports the note's conditional
 - **Abstract generalisation reversed in the results** (semantic-code-search.md:113, grep "generally more accurate"): grep wins only with inline results, "Programmatic delivery reshuffles the comparison: programmatic vector exceeds programmatic grep on five of ten harness" (SOURCED, [Is Grep All You Need? How Agent Harnesses Reshape Agentic Search](https://arxiv.org/abs/2605.15184), Sen et al. 2026, §4.1.3) `single-source`
   against: "programmatic" → in the paper's full text, the 5-of-10 reversal above; inline grep 83.6-93.1 % against vector 62.9-83.6 % supports the inline half
+  This verdict is arguable: grep wins 15 of the 20 pairs (10 of 10 inline, 5 of 10 programmatic), and the merged line
+  already says the tool-result style mattered as much as the retriever. Counted as supported, the sample gives 3 of 15
+  (20 % [7, 45]) instead of 4 of 15 (BELIEVED, one rater).
 - **Superseded version** (software-discovery.md:68, "4.62% to 6.10%", "127"): the current version withdraws both numbers, "The universal set fell from the 127 names reported earlier to 104" (SOURCED, [The Range Shrinks, the Threat Remains: Re-evaluating LLM Package Hallucinations on the 2026 Frontier-Model Cohort](https://arxiv.org/abs/2605.17062), Churilov 2026, §7) `single-source`
   against: "4.62" → in the current full text, only in §7's list of withdrawn earlier values
 
@@ -160,7 +169,7 @@ research notes from scientific papers end to end, so transfer to this harness is
 
 ### 3.1 How often LLM research agents misattribute
 
-- Errors concentrate where several sources are synthesised: in three open-source deep-research systems, agents that compress one document had 0.9-14.9 % faithfulness or citation mistakes and synthesising agents 46.6-70.8 %, "The clear exceptions are the searcher components that compress one document at a time" (SOURCED, [Who is the Agent to Blame? Localizing Faithfulness and Citation Mistakes in Agentic Deep Research](https://arxiv.org/abs/2608.24306), Hirsch et al. 2026, §5.2) `single-source`
+- Errors concentrate where several sources are synthesised: in three open-source deep-research systems, agents that compress one document had 0.9-14.9 % faithfulness or citation mistakes, while the researcher agents that synthesise several had 46.6-70.8 % (in the same table orchestrators ran 16.8-92.5 %, the reporter 61.6 % and one multi-document searcher 62.0 %), "The clear exceptions are the searcher components that compress one document at a time" (SOURCED, [Who is the Agent to Blame? Localizing Faithfulness and Citation Mistakes in Agentic Deep Research](https://arxiv.org/abs/2608.24306), Hirsch et al. 2026, §5.2) `single-source`
   against: "deep research agent citation errors single document summarization multi-document synthesis" → no contrary result in the first 6; one paper measures the per-agent split
 - Retrieval nearly removes fabricated references: a URL check with a correction loop took broken citations from 4.9-16.0 % to 0.1-0.8 %, "All three models achieve near-zero confirmed-broken citations in their final responses" (SOURCED, [Detecting and Correcting Reference Hallucinations in Commercial LLMs and Deep Research Agents](https://arxiv.org/abs/2604.03173), Rao, Wong and Callison-Burch 2026, §5.1) `single-source`
   against: "citation URL hallucination deep research link validity" → no contrary result; existence says nothing about support, which is the failure F10-F13 show
@@ -180,27 +189,27 @@ research notes from scientific papers end to end, so transfer to this harness is
 
 ### 3.3 Verification: string checks, judges, verifiers
 
-- **A deterministic quote-in-section check catches what LLM judges miss.** On about 2,750 legal citations whose pinpoint page was changed, 14 verifier configurations caught 36.5-82.7 % of wrong pages, and in 92 % of GPT-5's misses the quote was simply absent: "Among GPT-5 false negatives on these examples, the quoted text does not appear anywhere on the cited page" (SOURCED, [Is this Citation on Point?](https://arxiv.org/abs/2608.12571), Verma 2026, §6.1) `single-source`
+- **A deterministic quote-in-section check catches what LLM judges miss.** Built from about 2,750 source legal citations (about 2,000 court-opinion and 750 brief citations, §3.1) with pinpoint pages changed within the same case, 14 verifier configurations caught 36.5-82.7 % of wrong pages, and among GPT-5's misses on the hard examples that carry a verbatim quote, 92 % had that quote absent from the cited page: "Among GPT-5 false negatives on these examples, the quoted text does not appear anywhere on the cited page" (SOURCED, [Is this Citation on Point?](https://arxiv.org/abs/2608.12571), Verma 2026, §6.1) `single-source`
   against: "LLM fails to detect fabricated quotation citation verification" → no contrary result; legal text, not scientific papers
-- **LLM entailment judges separate well but disagree on what to flag.** Five verifiers reached ROC-AUC 0.87-0.90 on SciFact, the unsupported rate on the same outputs ranged from about 3 % to 14-18 % by verifier alone (§5.3), and "60 to 80% of the citations one verifier flags, another calls supported" (SOURCED, [Evaluating and Guarding Citation Faithfulness in Agentic Scientific Synthesis](https://arxiv.org/abs/2607.20527), Goo et al. 2026, §5.4) `single-source`
+- **LLM entailment judges separate well but disagree on what to flag.** The three verifiers with continuous scores reached ROC-AUC 0.87-0.90 on SciFact (two more are binary), the unsupported rate on the same outputs ranged from about 3 % to 14-18 % by verifier alone (§5.3), and "60 to 80% of the citations one verifier flags, another calls supported" (SOURCED, [Evaluating and Guarding Citation Faithfulness in Agentic Scientific Synthesis](https://arxiv.org/abs/2607.20527), Goo et al. 2026, §5.4) `single-source`
   against: "LLM attribution verifier agreement with human labels citation support" → no contrary result on separation; HALLMARK 2026 (abstract) reports the same order-of-magnitude spread in false-positive rates
 - **The hard case is the on-topic miscitation**, what a skimming researcher produces; a threshold calibrated on easy distractors caught 37 % of them: "Genuinely mis-cited claims are harder, because the cited passage is on topic but does not support the specific claim" (SOURCED, [Evaluating and Guarding Citation Faithfulness in Agentic Scientific Synthesis](https://arxiv.org/abs/2607.20527), Goo et al. 2026, §5.5) `single-source`
   against: "LLM judge citation factual support false negative strictness" → a rubric-judge benchmark (Leung et al. 2026, §5.3) finds synthetic edits rejected 86-100 % of the time; synthetic edits are easier than natural miscitations, so it is an optimistic bound
 - **Fine-grained numbers are where judges fail.** Zero-shot GPT-4 reached 77.5-84.3 macro-F1 out of distribution on AttributionBench, 66 % of sampled evaluator errors were insensitivity to fine-grained information (§5), and "simply scaling up and fine-tuning models on ID data isn’t the solution to producing a strong attribution evaluator model for practical use" (SOURCED, [AttributionBench: How Hard is Automatic Attribution Evaluation?](https://arxiv.org/abs/2402.15089), Li et al. 2024, Findings of ACL, §4.1) `single-source`
   against: "LLM attribution evaluation accuracy 2026 frontier models" → no newer benchmark read; 2024 models, today's error is probably lower (ASSUMED)
-- **A verifier that sees the claim confirms it; open questions beat yes/no.** Factored chain-of-verification raised biography FactScore from 55.9 to 71.4, and "we find the model tends to agree with facts in a yes/no question format whether they are right or wrong" (SOURCED, [Chain-of-Verification Reduces Hallucination in Large Language Models](https://arxiv.org/abs/2309.11495), Dhuliawala et al. 2024, ACL Findings, §4.3) `single-source`
+- **A verifier that sees the claim confirms it; open questions beat yes/no.** Chain-of-verification in its factor+revise form raised biography FactScore from 55.9 to 71.4, the factored variant (verifier blind to the draft) beat the joint one (63.7 vs 60.8), and "we find the model tends to agree with facts in a yes/no question format whether they are right or wrong" (SOURCED, [Chain-of-Verification Reduces Hallucination in Large Language Models](https://arxiv.org/abs/2309.11495), Dhuliawala et al. 2024, ACL Findings, §4.3) `single-source`
   against: "chain-of-verification no improvement retrieval-augmented hallucination" → no failed replication found; closed-book tasks only, never tested on cited reading
 - **Debate** did not reliably beat a single agent across seven QA benchmarks (SOURCED via [r2-literature-mechanisms.md](_scratch/reading-due-diligence/r2-literature-mechanisms.md) §3.7, Smit et al. 2024, ICML; contrary: Du et al. 2024 claim gains, results not read).
 
 ### 3.4 Per-paper extraction
 
-- **Human-verified LLM extraction beats human-only, slightly.** In six ongoing AHRQ reviews (63 studies, 9,341 items, blinded adjudication), items in error were 9.0 % (95 % CI 8.4-9.6) with Claude plus one human verifier against 11.0 % (10.4-11.7) for two humans, at a median 84 vs 125 minutes per study; "errors were identified by the adjudicated reference standard in 1,731 cases" (SOURCED, [Artificial Intelligence–Assisted Data Extraction With a Large Language Model: A Study Within Reviews](https://doi.org/10.7326/annals-25-00739), Gartlehner et al. 2025, Annals of Internal Medicine, Table 3; read in the medRxiv preprint) `single-source`
+- **Human-verified LLM extraction beats human-only, slightly.** In six ongoing AHRQ reviews (63 studies, 9,341 items, blinded adjudication), items in error were 9.0 % (95 % CI 8.4-9.6) with Claude plus one human verifier against 11.0 % (10.4-11.7) for two humans, at a median 84 vs 125 minutes per study; the gain is in minor errors, since major errors were 2.5 % vs 2.7 % (difference -0.2 points, CI -0.7 to 0.3, VERIFIED arithmetic in [r2_effects.py](_scratch/reading-due-diligence/scripts/r2_effects.py)); "errors were identified by the adjudicated reference standard in 1,731 cases" (SOURCED, [Artificial Intelligence–Assisted Data Extraction With a Large Language Model: A Study Within Reviews](https://doi.org/10.7326/annals-25-00739), Gartlehner et al. 2025, Annals of Internal Medicine, Table 3; read in the medRxiv preprint) `single-source`
   against: "large language model data extraction systematic review error rate compared with human extractors" → no contrary result in the first 6; a 2024 BMJ EBM paper warns validation studies overstate real-world accuracy, which is why this prospective study is the one used
 - **Omission is the dominant LLM extraction error**: 87.8 % of errors in a 58-trial benchmark "were missing fields. This strongly indicates that current methods and LLM combinations are still challenged" (SOURCED, [What Level of Automation is Good Enough? A Benchmark of Large Language Models for Meta-Analysis Data Extraction](https://arxiv.org/abs/2507.15152), Li, Mathrani and Susnjak 2026, Research Synthesis Methods, §3.3.1)
   against: "large language model data extraction omission missed data dominant error type" → Fan et al. 2026 (abstract-only) rank misallocation first (57.1 %) and omission second (23.2 %): the order depends on the taxonomy, and both are lost context, not invention
 - The prospective study agrees, with fabrication at 0.8 % vs 0.5 % of items: "The most common errors for both approaches were missed data" (SOURCED, [AI-Assisted Data Extraction with a Large Language Model: A Study Within Reviews](https://doi.org/10.1101/2025.03.20.25324350), Gartlehner et al. 2025, medRxiv, §Results)
   against: "LLM data extraction error types missed misallocated fabricated" → Lee et al. 2026 (Table 6) also rank missed or omitted data first in both arms
-- **What helps is specific, not self-review**: self-reflection gained +1.8 recall and +0.1 precision (same section), while "Customised EXT delivered the biggest recall increase, with an average gain of 14.8% across data categories and models" (SOURCED, [What Level of Automation is Good Enough? A Benchmark of Large Language Models for Meta-Analysis Data Extraction](https://arxiv.org/abs/2507.15152), Li, Mathrani and Susnjak 2026, §3.1.1) `single-source`
+- **What helps is naming the targets, not self-review or a generic field list**: the baseline prompt (EXT, Step 2a, Appendix A) is already a generic named-field schema (design, sample size per group, participants, outcomes with statistics, source section), self-reflection on top of it gained +1.8 recall and +0.1 precision (same section), and the variant that tells the model which outcomes to find for each meta-analysis (Step 2d, Appendix B.3) gained most, "Customised EXT delivered the biggest recall increase, with an average gain of 14.8% across data categories and models" (SOURCED, [What Level of Automation is Good Enough? A Benchmark of Large Language Models for Meta-Analysis Data Extraction](https://arxiv.org/abs/2507.15152), Li, Mathrani and Susnjak 2026, §3.1.1) `single-source`
   against: "self-reflection self-correction LLM information extraction recall improvement" → LA-RL (arXiv 2607.23420, abstract only) also reports that free-form self-reflection rarely corrects structured extraction
 - **Agreement is not proof**: two different models agreed on 342 of 384 fields and 27 of those (7.9 %) were still wrong (VERIFIED arithmetic in [r2_effects.py](_scratch/reading-due-diligence/scripts/r2_effects.py)), though "When considering both models together, at least one model generated a fully correct extraction for 365" fields (SOURCED, [Automated data extraction for systematic reviews using GPT‐5.2 and Google Gemini Pro 3: A dual‐large language model approach in orthopaedic research](https://doi.org/10.1002/ksa.70412), Vivekanantha et al. 2026, KSSTA, Table 1) `single-source`
   against: "two large language models concordance data extraction errors both wrong" → Khan et al. 2025 (next line) find 6 % of blind agreements wrong, the same order; N = 8 studies
@@ -226,12 +235,12 @@ research notes from scientific papers end to end, so transfer to this harness is
 
 | Mechanism | Closes | Evidence (§) | Cost | Leaves open |
 |---|---|---|---|---|
-| cite-check coverage fixes (#725) | F5-F9 on 80 unlabelled links and 14 misclassified claims; forces the read behind F10, F12, F13 | VERIFIED, §2.3 | code only; 2 one-line fixes | F11, F14 |
+| cite-check coverage fixes (#725) | F5-F9 on 80 unlabelled links and 14 misclassified claims; forces a body-section quote on numeric claims, which catches F13 | VERIFIED, §2.3 | code only; 2 one-line fixes | F10, F11, F14, and F12 when the generalisation is quoted verbatim: left to #726 and #728 |
 | Strict quote-in-section rule (exists, #512) applied by backfill | F5-F8, F13 (v3 phrases absent from v4 text) | literature §3.3 (92 % of judge misses); VERIFIED §2.4 | about 280 k tokens of tool output for 135 claims (§4.2) | a true quote used for the wrong claim (F10, F11) |
 | Version note (#701) | F13 | VERIFIED §2.4 | 0 extra API calls | none for F13 |
 | Auditor that re-reads the body section, wrong numbers Blocking (#726) | F4, F10-F12 | VERIFIED pilot §4.3: 7/9, 0/12 false alarms | $0.93-1.48 a run; 39 tool calls, 6.4 min on 21 claims | coverage: unread papers, one-section reads |
-| Field checklist in the researcher (#727) | F1, F3, F14 (omission) | literature §3.4 (+14.8 recall); instructions alone weak (§3.5) | prompt words | self-attested |
-| Extraction cards + blind reader (#728) | F10, F13 by check B; F11, F12, F14 only through the blind reader | VERIFIED prototype 2/4, 0/6 false (§4.4); literature §3.4 | $0.02-0.07 a card + $0.015-0.04 a blind read | self-attested card; 6-8 % of agreed fields wrong |
+| Outcome-specific reading in the researcher (#727): name the exact values the claim needs before reading | F1, F3, F14 (omission) | literature §3.4: +14.8 recall from naming the outcomes over a generic named-field baseline; instructions alone weak (§3.5) | prompt words | self-attested; transfer from clinical extraction ASSUMED |
+| Extraction cards + blind reader (#728) | F10, F13 by check B; F11, F12, F14 only through the blind reader | prototype 2/4, 0/6 false, written by a rater who knew the errors, so not a rate (§4.4); literature §3.4 | estimated $0.02-0.07 a card + $0.015-0.04 a blind read (ASSUMED parameters) | self-attested card; 6-8 % of agreed fields wrong |
 | LLM entailment judge | flags on-topic miscitations | literature §3.3: 37 % catch at an easy threshold; flags disagree 60-80 % | a 3B local model suffices | not a gate |
 | Read receipts (#729) | F2, F3 as evidence of a fetch; checkable text for 21 of 58 quotes on unfetchable papers | VERIFIED replay §4.2: 0 of r1's 4 errors | ~0.01 s a call, 0 context; 89 % of new claims refused under a hard rule | use of what was read (F10-F12) |
 | Structured PDF parsers / vision page reads | wrong cells and math on PDF-only papers (#698) | via r3 §A; two hand probes | docling ~0.5 GB torch; vision 3-4.6 k tokens a page | rate unknown (#730) |
@@ -298,9 +307,13 @@ were prototyped with devkit's own matcher on 7 cards for r1's sample (VERIFIED, 
   the superseded version (2 of r1's 4), passed 6 of 6 supported claims, and cannot see the conditional or the
   over-generalisation.
 
-A card read from its cited sections costs about 2.6 k input tokens (0.96-5.0 k) against 25.6 k for the whole paper:
-$0.02-0.07 of researcher spend and $0.015-0.04 for a blind re-read at Opus 5.5 list prices (VERIFIED,
-[r2_card_cost.py](_scratch/reading-due-diligence/scripts/r2_card_cost.py)). In 3 of the 7 extraction papers read, the
+These are not catch rates: the rater who wrote the 7 cards already knew r1's errors and chose which fields each claim
+cites, so the result shows the checks work as specified, nothing more (BELIEVED, r2-extraction-cards.md §3.4).
+
+A card read from its cited sections takes about 2.6 k input tokens (0.96-5.0 k) against 25.6 k for the whole paper
+(VERIFIED sizes). In dollars that is an estimate on ASSUMED parameters (sections kept in context 30 turns, drafting
+at about twice the card's size, 400-token blind answers): $0.02-0.07 of researcher spend and $0.015-0.04 for a blind
+re-read at Opus 5.5 list prices ([r2_card_cost.py](_scratch/reading-due-diligence/scripts/r2_card_cost.py)). In 3 of the 7 extraction papers read, the
 text and a table disagree with each other, which a cell-level field exposes (VERIFIED, r2-extraction-cards.md §1). The
 objection stands: the writer fills the card, possibly after the claim (§3.5); only a blind reader, given field names
 and locators but no values, tests the population and conditional. `dev lit read <id>v1` silently serves the current
@@ -340,6 +353,11 @@ auditor. The share of cited papers that are PDF-only is unknown (#730).
   treats every sourced paper claim as load-bearing. Left open until #726's rerun gives a per-claim audit cost at scale.
 - **Unresolved: position bias on current reasoning models** (Lost in the Middle vs arXiv 2610.22807, abstract only).
 - **Post-rationalisation size**: 55-57 % raw vs 2.9-14.8 % controlled; the controlled figure is used (§3.5).
+- **Unresolved: do checklists help LLMs?** §3.5's "self-attested checklists do not move behaviour" rests on a human
+  editorial RCT (IICARus). The auditor pointed to TICK/STICK (arXiv 2410.03608, abstract only here), whose abstract reports that
+  instruction-specific, LLM-generated checklists used for self-refinement raised LiveBench reasoning by 7.8 points:
+  contrary evidence for LLMs, and in line with Li et al.'s gain from naming targets. Open until read (follow-up below),
+  before #727 settles its wording.
 
 ## 6. Recommendation (ranked)
 
@@ -348,8 +366,12 @@ prompt changes with no new reading cost.
 
 1. **cite-check sees every paper claim (#725, P1, code only).** Keep the label after `;` (7 links), classify a claim
    from its own segment (14 claims, all numeric), and report an unlabelled arXiv/DOI body link next to a number (66 of
-   80 links). Expected: parsed paper claims 135 → at least 142, plus the 66 numeric links surfaced; this alone forces
-   the read behind F10, F12 and F13 on any line a researcher touches. Bound: it cannot catch F11 or F14.
+   80 links). Expected: parsed paper claims 135 → at least 142, plus the 66 numeric links surfaced. On any line a
+   researcher touches, this forces a body-section quote on a numeric claim, which catches F13 (the withdrawn numbers
+   are absent from today's text) and the form failures F5-F9. Bound: it cannot close F10 or F11, because a true quote
+   used for the wrong phase, population or conditional passes from the body as easily as from the abstract (the
+   151-participant quote would pass from §3), nor F12 when the generalisation itself is quoted verbatim, nor F14. Those
+   are left to the reader-side items, #726 and #728.
 2. **The auditor blocks on wrong numbers and reads before it judges (#726, P1).** A wrong number, N, population,
    condition or version is Blocking (today 2 of 7 catches were Nit); no numeric claim is held without its body section;
    the auditor first writes what the section reports, then compares (factored verification, §3.3). Judged by re-running
@@ -364,12 +386,18 @@ prompt changes with no new reading cost.
    semantic-code-search.md in #732). Existing per-note issues: #556-#567, #597-#599; #732 covers the four notes that had
    none. Expected: claims passing every rule 4 of 135 → all parsed claims, and the superseded-version class caught by
    the quote check itself.
-5. **The researcher reads for named fields, quote first (#727, P2).** Design, N with denominator and phase,
-   population, conditions, effect with interval, stated limitations, version; no "be accurate" wording (§3.5). Evidence
-   for the field list is +14.8 recall in medical extraction (transfer ASSUMED); instructions alone are weak, so the
-   item is judged by re-running r1's transcript measure over at least 10 new runs against the 24 % [19, 29] baseline.
-6. **Extraction cards with a blind second reader (#728, P2, blocked by #725 and #726).** Cost $0.02-0.07 a card plus
-   $0.015-0.04 a blind read; prototype catches 2 of r1's 4 wrong claims with 0 of 6 false flags. Adopt for
+5. **The researcher names the claim's own targets before reading, quote first (#727, P2).** Outcome-specific
+   extraction: before reading a section, the researcher writes the exact values the claim needs (which N, for which
+   group and phase; which table cell; which effect under which condition; which version) and reads to fill those,
+   then writes the quote and the claim from it; no "be accurate" wording (§3.5). The evidence is Li et al.'s +14.8
+   recall for naming the specific outcomes over a baseline that was already a generic named-field schema (§3.4), so a
+   generic field list (design, N, population, conditions, effect, limitations) has no direct effect evidence and is the
+   baseline to beat, not the intervention. Transfer from clinical extraction is ASSUMED, and instructions alone are weak
+   (§3.5), so the item is judged by re-running r1's transcript measure over at least 10 new runs against the 24 %
+   [19, 29] baseline and, where #726's pilot runs, by comparing catches against the generic-list wording.
+6. **Extraction cards with a blind second reader (#728, P2, blocked by #725 and #726).** Estimated cost $0.02-0.07 a
+   card plus $0.015-0.04 a blind read (ASSUMED parameters); the prototype flagged 2 of r1's 4 wrong claims with 0 of 6
+   false flags, but its cards were written by a rater who knew the errors, so this is not a rate. Adopt for
    recommendation-driving claims only if, on #726's 18 plants, they add at least 2 Blocking catches or cut the
    auditor's tool calls by at least 30 % at equal catches.
 7. **Read receipts as a note (#729, P3).** Value: checkable text for 21 of 58 received quotes on papers `dev lit`
@@ -431,9 +459,10 @@ Parser data (r3 §A): OmniDocBench, olmocr, marker and GROBID READMEs and benchm
 - [ ] #726 auditor severity and forced re-reads DONE WHEN the planted pilot, re-run on at least 2 notes, catches at least 15 of 18 at Blocking with at most 2 of at least 24 controls falsely flagged
 - [ ] #701 arXiv version pin DONE WHEN cite-check notes an unversioned or outdated arXiv link and checks the quote against the pinned version
 - [ ] #732 and #556-#567, #597-#599 backfill DONE WHEN strict `--all` reports 0 problems on each note
-- [ ] #727 researcher reading fields DONE WHEN the transcript measure over at least 10 new runs is recorded against 24 % [19, 29]
+- [ ] #727 researcher names the claim's own targets (outcome-specific extraction, generic field list as the baseline) DONE WHEN the transcript measure over at least 10 new runs is recorded against 24 % [19, 29]
 - [ ] #728 extraction cards DONE WHEN checks A-C ship with tests and cards are scored on #726's 18 plants against the auditor alone
 - [ ] #729 read receipts as a note DONE WHEN the false-refusal rate over 10 researcher runs is recorded
 - [ ] #730 PDF-only share and parser head-to-head DONE WHEN at least 10 PDF-only papers are scored cell by cell
 - [ ] #731 Table check and a table's own label DONE WHEN a prose quote naming "Table N" falls back to the full text with a note
 - [ ] #736 unnumbered paragraph headings DONE WHEN a quote under one passes its numbered parent's locator
+- [ ] Read TICK/STICK ([TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608)) in full, its self-refinement section and any failure cases, as LLM-side evidence on checklists, before #727 settles its wording DONE WHEN §3.5 and §5 here state its effect size, task and setting with a verbatim quote, and #727's wording cites it or says why not

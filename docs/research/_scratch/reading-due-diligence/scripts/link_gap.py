@@ -10,6 +10,7 @@ Usage (from the worktree root): uv run python docs/research/_scratch/reading-due
 import collections
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from devkit import citecheck as cc
 
@@ -116,7 +117,7 @@ def main() -> None:
                     for u in urls
                 ):
                     kind = "a paper on another host (ACL, OpenReview, publisher, PDF)"
-                elif any("github.com" in u for u in urls):
+                elif any((urlsplit(u).hostname or "").removeprefix("www.") == "github.com" for u in urls):
                     kind = "a GitHub repository"
                 elif urls:
                     kind = "a web page or docs (no paper link)"

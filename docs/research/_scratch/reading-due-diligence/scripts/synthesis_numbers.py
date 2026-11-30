@@ -30,10 +30,12 @@ def show(label: str, k: int, n: int) -> None:
 def main() -> None:
     print("## counts from the rounds")
     show("r1 newly cited papers with an in-run full-text read", 61, 256)
+    show("r1 full-text reads without the 4 WebFetch-only papers", 57, 256)
     show("r1 upper bound (id-less full reads credited)", 120, 256)
     show("r1 this repository only", 2, 36)
     show("r1 auditor runs with no section-level read", 28, 35)
     show("r1 sampled merged claims not fully supported", 4, 15)
+    show("r1 the same, with the arguable grep case counted supported", 3, 15)
     show("r1 supported claims that omit a limitation or effect", 5, 11)
     show("r1 merged paper claims with a quote found in full text", 7, 135)
     show("G1 merged paper claims passing every --all rule", 4, 135)

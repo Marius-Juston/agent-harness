@@ -359,6 +359,8 @@ def main():
                 "abs": len(absd),
                 "none": len(c - full - outl - absd),
                 "secs": secs,
+                # full-text-read papers whose only full-text read was a WebFetch (a small model's answer, not the text)
+                "wf_only": sum(1 for x in full if {k for k, _ in r["reads"].get(x, []) if k in FULL} == {"pdf_fetch"}),
                 "unmatched_full": r["unmatched_full"],
             }
         )
@@ -380,6 +382,10 @@ def main():
         )
         print(
             f"  per-run full-text share: median {statistics.median(shares):.2f}; runs at 0: {sum(1 for s in shares if s == 0)}; at 1: {sum(1 for s in shares if s == 1)}; runs with unmatched full-text reads (local PDF etc.): {sum(1 for x in sub if x['unmatched_full'])}"
+        )
+        wf = sum(x["wf_only"] for x in sub)
+        print(
+            f"  of which the only full-text read was a WebFetch (model answer): {wf}; without them {share(sum(x['full'] for x in sub) - wf, C)}"
         )
         gap = sum(min(x["unmatched_full"], x["cited"] - x["full"]) for x in sub)
         print(
