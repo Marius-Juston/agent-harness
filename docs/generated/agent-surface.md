@@ -26,6 +26,7 @@
 
 | file | event | matcher | command |
 |---|---|---|---|
+| .claude/settings.json | SessionStart | startup/resume | `python3 .claude/hooks/plugin_check.py` |
 | plugins/harness-ops/hooks/hooks.json | SessionStart | startup/resume/clear/compact | `scripts/session_brief.sh` |
 | plugins/harness-ops/hooks/hooks.json | PreToolUse | Bash/WebFetch | `scripts/guard_bash.py` |
 | plugins/harness-ops/hooks/hooks.json | PreToolUse | Grep | `scripts/file_guard.py` |

@@ -79,6 +79,7 @@ ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"] # pytest asserts
 "docs/research/_scratch/**" = ["S"] # throwaway research probe scripts, never imported or shipped
+".claude/hooks/**" = ["S603", "S607"] # session hooks run git from PATH on fixed arguments
 
 # The gate's ty stage counts diagnostics against [types] max_diagnostics of .devkit/ratchets.toml; the same probe
 # scripts are not type checked. Semgrep still scans them: they are run, sometimes with live keys.
