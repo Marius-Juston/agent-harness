@@ -1,0 +1,36 @@
+10.1145/3768292.3770387 | none | doi.org | 403 | https://doi.org/10.2139/ssrn.5447274
+10.1016/j.ddtec.2020.11.009 | none | www.sciencedirect.com | 403 | https://www.sciencedirect.com/science/article/pii/S1740674920300305/pdf
+10.1109/tse.2026.3729363 | none | doi.org | 202 | https://doi.org/10.1109/tse.2026.3729363
+10.1145/3468264.3473134 | none | dl.acm.org | 403 | https://dl.acm.org/doi/pdf/10.1145/3468264.3473134
+10.1080/01691864.2023.2168134 | none | www.tandfonline.com | 403 | https://www.tandfonline.com/doi/pdf/10.1080/01691864.2023.2168134?download=true
+10.1145/3695053.3731042 | none | dl.acm.org | 403 | https://dl.acm.org/doi/pdf/10.1145/3695053.3731042
+10.1002/adfm.201808843 | none | onlinelibrary.wiley.com | 403 | https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/adfm.201808843
+10.1016/j.apenergy.2019.114360 | none | www.sciencedirect.com | 403 | https://www.sciencedirect.com/science/article/pii/S0306261919320471/pdf
+10.3835/plantgenome2016.05.0047 | none | onlinelibrary.wiley.com | 403 | https://onlinelibrary.wiley.com/doi/pdfdirect/10.3835/plantgenome2016.05.0047
+10.3835/plantgenome2016.05.0047 | none | core.ac.uk | 403 | https://core.ac.uk/download/189073022.pdf
+10.1111/ppc.12500 | none | onlinelibrary.wiley.com | 403 | https://onlinelibrary.wiley.com/doi/pdfdirect/10.1111/ppc.12500
+10.1089/env.2024.0030 | none | www.liebertpub.com | 403 | https://www.liebertpub.com/doi/pdf/10.1089/env.2024.0030?download=true
+10.1152/advan.00080.2024 | none | doi.org | 403 | https://doi.org/10.1152/advan.00080.2024
+10.1145/3719487.3719520 | none | dl.acm.org | 403 | https://dl.acm.org/doi/pdf/10.1145/3719487.3719520
+10.1111/ecin.13284 | none | doi.org | 403 | https://doi.org/10.2139/ssrn.5115422
+10.3368/jhr.51.2.0414-6298r1 | none | core.ac.uk | 403 | https://core.ac.uk/download/591736459.pdf
+10.1080/00036846.2025.2532889 | none | figshare.com | 202 | https://figshare.com/articles/journal_contribution/The_employment_effects_of_minimum_wage_hikes_on_job_and_geographical_mobility_evidence_from_China/30137704
+10.1111/j.0013-0133.2003.00200.x | none | papers.ssrn.com | 403 | https://papers.ssrn.com/sol3/papers.cfm?abstract_id=547505
+10.1177/0019793919889635 | none | doi.org | 403 | https://doi.org/10.1177/0019793919889635
+10.1177/0019793919889635 | none | doi.org | 202 | https://doi.org/10.25384/sage.c.4751846
+10.1177/0019793919889635 | none | doi.org | 202 | https://doi.org/10.25384/sage.c.4751846.v1
+
+refusals: 21 {'403': 17, '202': 4}
+papers with a refusal: 18
+of them abstract-only (kind=none): 18
+by host and code:
+  doi.org 403: 4
+  doi.org 202: 3
+  dl.acm.org 403: 3
+  onlinelibrary.wiley.com 403: 3
+  www.sciencedirect.com 403: 2
+  core.ac.uk 403: 2
+  www.tandfonline.com 403: 1
+  www.liebertpub.com 403: 1
+  figshare.com 202: 1
+  papers.ssrn.com 403: 1

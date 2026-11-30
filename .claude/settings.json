@@ -1,4 +1,14 @@
 {
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/plugin_check.py", "timeout": 10 }
+        ]
+      }
+    ]
+  },
   "enabledPlugins": {
     "harness-ops@agent-harness": true,
     "astral@astral-sh": true

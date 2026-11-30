@@ -132,10 +132,14 @@ def test_a_type_error_fails_the_rendered_ty_stage_in_the_package_not_in_research
 
 
 def test_the_project_carries_no_copy_of_the_plugin_or_the_devkit(rendered):
-    """One source of truth: agents, skills and hooks come from the plugin, the gate from the pinned package."""
+    """One source of truth: agents, skills and hooks come from the plugin, the gate from the pinned package. The one
+    project hook is the check that the plugin is installed (#705), which cannot live in the plugin it checks."""
     assert not (rendered / "devkit").exists()
     assert not list(rendered.glob(".claude/agents/*.md")) and not list(rendered.glob(".claude/skills/*/SKILL.md"))
-    assert "hooks" not in json.loads((rendered / ".claude/settings.json").read_text())
+    hooks = json.loads((rendered / ".claude/settings.json").read_text())["hooks"]
+    assert list(hooks) == ["SessionStart"] and [p.name for p in rendered.glob(".claude/hooks/*")] == ["plugin_check.py"]
+    plugin_scripts = {p.name for p in (ROOT / "plugins/harness-ops/scripts").glob("*.[ps][yh]")}
+    assert not plugin_scripts & {p.name for p in rendered.rglob("*") if ".git" not in p.parts}
 
 
 @pytest.mark.slow
@@ -392,6 +396,20 @@ def test_the_settings_compact_near_400k(rendered):
     assert type(window) is int
     lead = (ROOT / "plugins/harness-ops/skills/lead/SKILL.md").read_text()
     assert "`autoCompactWindow`" in lead  # the lead knows when compaction comes and keeps HANDOFF ahead of it
+
+
+def test_the_settings_warn_at_session_start_when_an_enabled_plugin_is_not_installed(rendered, tmp_path):
+    """#705: the warning lives in the project's settings, not the plugin, whose own hooks do not run when it is not
+    loaded. The rendered project carries the hook and its script, and a session there with no install record warns."""
+    settings = json.loads((rendered / ".claude/settings.json").read_text())
+    commands = [h["command"] for entry in settings["hooks"]["SessionStart"] for h in entry["hooks"]]
+    assert commands == ['python3 "$CLAUDE_PROJECT_DIR"/.claude/hooks/plugin_check.py']
+    script = rendered / ".claude/hooks/plugin_check.py"
+    assert script.read_bytes() == (ROOT / ".claude/hooks/plugin_check.py").read_bytes()
+    env = {"PATH": "/usr/bin:/bin", "CLAUDE_PROJECT_DIR": str(rendered), "CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")}
+    out = subprocess.run(["python3", str(script)], env=env, capture_output=True, text=True, check=True).stdout
+    line = json.loads(out)["systemMessage"]
+    assert "harness-ops@agent-harness" in line and "uv run dev setup" in line
 
 
 def test_the_settings_leave_the_artifact_tool_to_the_lead(rendered):
