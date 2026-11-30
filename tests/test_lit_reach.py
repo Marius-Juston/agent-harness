@@ -189,6 +189,26 @@ def test_a_copy_whose_host_resolves_to_nothing_is_transient_not_a_cached_none(tm
     assert not list((tmp_path / "fulltext").glob("*.json"))
 
 
+@pytest.mark.parametrize("oa_url", ["http:/repo.example.org/7.pdf", "http:127.0.0.1/7.pdf", "https://[/7.pdf"])
+def test_a_record_link_with_no_readable_host_is_named_unreadable_not_a_crash(tmp_path, oa_url):
+    """An OpenAlex oa_url with no // (Request.host is None) or a broken bracket once raised AttributeError or
+    ValueError out of full_text (#746 round 2): it is named, never fetched, and the reading goes on."""
+    c, calls = client(tmp_path, {OA: (200, record("10.1000/u", oa_url=oa_url))})
+    ft, why = c.full_text("10.1000/u")
+    assert ft is None and f"{oa_url}: refused host (unreadable)" in why and oa_url not in calls
+
+
+def test_a_meta_tag_with_a_broken_authority_is_named_unreadable_not_a_crash(tmp_path):
+    """meta_links resolves a tag against its page with urljoin, which raised ValueError on https://[/x.pdf and so
+    crashed full_text on page content (#746 round 2): the link is kept as written and refused by name."""
+    page, broken = "https://repo.example.org/item/9", "https://[/9.pdf"
+    answers = {OA: (200, record("10.1000/m", oa_url=page)),
+               page: (200, f'<meta name="citation_pdf_url" content="{broken}"><p>Abstract only.</p>')}  # fmt: skip
+    c, calls = client(tmp_path, answers)
+    ft, why = c.full_text("10.1000/m")
+    assert ft is None and f"{broken}: refused host (unreadable)" in why and broken not in calls
+
+
 def test_a_broken_pdf_behind_a_landing_page_is_named_unreadable(tmp_path):
     page, pdf = "https://repo.example.org/item/5", "https://repo.example.org/5.pdf"
     answers = {OA: (200, record("10.1000/b", oa_url=page)), pdf: (200, b"%PDF-1.4 broken"),

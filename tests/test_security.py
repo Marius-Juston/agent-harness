@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from devkit import citecheck, lit, merging, netsafe, workflow
 from devkit.paths import root
@@ -351,10 +353,51 @@ def test_a_name_is_refused_when_any_address_it_resolves_to_is_private_or_when_it
 
 
 @pytest.mark.parametrize(
-    "url", ["http://[%3a%3a1]/x", "http://a b/x", "http://127.0.0.1:port/x", "no-scheme", "http:///x"]
+    "url",
+    [
+        "http://[%3a%3a1]/x",
+        "http://a b/x",
+        "http://127.0.0.1:port/x",
+        "no-scheme",
+        "http:///x",
+        "http://",
+        "http:127.0.0.1/",
+        "http:/x",
+        "http:",
+        "https:?x",
+        "HTTP:/127.0.0.1/",
+        "http:\\\\127.0.0.1/",
+    ],
 )
 def test_a_url_urllib_cannot_read_is_refused(url):
+    """A URL with no authority (no //) has Request.host None: refused as unreadable, never an AttributeError (#746
+    round 2; main answered status 0 'no host given')."""
     assert netsafe.bad_host(url, unresolvable) == "refused host (unreadable)"
+    why = netsafe.bad_scheme(url) or "refused host (unreadable)"  # no-scheme is refused for its scheme first
+    assert netsafe.refused(url, unresolvable) == why and netsafe.http_get(url, ua="ua") == (0, {}, why)
+
+
+SCHEME_FORMS = ["http:", "https:", "HTTP:", "http:/", "http:\\\\", "http://", "https://user@"]
+TAILS = ["", "x", "127.0.0.1/", "[::1", "a b", "%", ":", "@", "[", "]:80", "%zz", "127.0.0.1:99999/", "\x00"]
+
+
+def test_no_scheme_and_tail_combination_raises():
+    for url in (head + tail for head in SCHEME_FORMS for tail in TAILS):
+        assert netsafe.refused(url, public) in (None, *REASONS), url
+
+
+REASONS = ("refused host (unreadable)", "refused host (private address)", "refused host (resolves to no address)")
+
+
+@settings(max_examples=500, deadline=None)
+@given(head=st.sampled_from(["", *SCHEME_FORMS]), tail=st.text())
+def test_bad_host_never_raises_on_any_text(head, tail):
+    """The fail-closed path must not crash on what a remote record or a mistyped note may hold: any text, after
+    any scheme form, is a reason or None, never an exception."""
+    for resolve in (public, lambda host: []):
+        assert netsafe.bad_host(head + tail, resolve) in (None, *REASONS)
+        why = netsafe.refused(head + tail, resolve)
+        assert why is None or why in REASONS or why.startswith("refused URL scheme")
 
 
 def test_a_name_no_resolver_knows_resolves_to_nothing():
@@ -429,6 +472,20 @@ def test_a_live_redirect_to_a_private_host_is_refused(loopback_server, handler, 
     hits.clear()
     start = f"/start?to={urllib.parse.quote(f'http://{host}:{port}/private', safe='')}"
     with pytest.raises(urllib.error.URLError, match=f"redirect {REFUSED}"):
+        urllib.request.build_opener(handler).open(f"http://127.0.0.1:{port}{start}", timeout=5)
+    assert hits == [start]
+
+
+@pytest.mark.parametrize("handler", [netsafe.HttpOnlyRedirects, lit.KeepKeysOnHost])
+@pytest.mark.parametrize("location", ["http://[/x", "//[::1/x", "https://[::1/x", "http://[fe80::1%zz/x"])
+def test_a_live_redirect_to_an_unreadable_location_is_refused_not_a_crash(loopback_server, handler, location):
+    """urllib parses a Location before redirect_request sees it: a broken bracket raised ValueError out of the opener
+    (and so out of http_get and full_text): such a Location is refused as unreadable (#746 round 2). One with no //
+    (http:/x) is relative to the page that answered, which urljoin reads, so it is checked as that URL."""
+    port, hits = loopback_server
+    hits.clear()
+    start = f"/start?to={urllib.parse.quote(location, safe='')}"
+    with pytest.raises(urllib.error.URLError, match=r"redirect refused host \(unreadable\)"):
         urllib.request.build_opener(handler).open(f"http://127.0.0.1:{port}{start}", timeout=5)
     assert hits == [start]
 

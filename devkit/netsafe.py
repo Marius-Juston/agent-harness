@@ -20,6 +20,9 @@ from pathlib import Path
 
 SCHEMES = {"http", "https"}
 DTD = re.compile(r"<!(DOCTYPE|ENTITY)", re.I)
+PRIVATE = "refused host (private address)"
+NO_ADDRESS = "refused host (resolves to no address)"
+UNREADABLE = "refused host (unreadable)"
 # Tests that serve on 127.0.0.1 set this (pytest's monkeypatch); production code never does (a test greps devkit/).
 PRIVATE_HOSTS_OK: bool = False
 
@@ -28,12 +31,13 @@ Resolve = Callable[[str], list[str]]  # host -> the addresses it resolves to ([]
 
 def bad_scheme(url: str) -> str | None:
     """Why `url` must not be opened (urllib also opens file: and data: URLs), or None when it is http(s)."""
-    scheme = urllib.parse.urlsplit(url).scheme.lower()
+    try:
+        scheme = urllib.parse.urlsplit(url).scheme.lower()
+    except ValueError:  # urlsplit refuses only an authority it cannot read (http://[, a bad bracketed address)
+        return UNREADABLE
     return None if scheme in SCHEMES else f"refused URL scheme {scheme or '(none)'!r}: only http and https are fetched"
 
 
-PRIVATE = "refused host (private address)"
-NO_ADDRESS = "refused host (resolves to no address)"
 NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052: a NAT64 gateway reaches the IPv4 address in the last 32 bits
 V4_COMPATIBLE = ipaddress.ip_network("::/96")  # the deprecated IPv4-compatible ::a.b.c.d (RFC 4291 2.5.5.1)
 
@@ -64,10 +68,10 @@ def _private(address: str) -> bool:
 def _connect_host(url: str) -> str | None:
     """The host urllib connects to for `url`: percent-decoded (Request unquotes it, so %31%32%37.0.0.1 is 127.0.0.1),
     without userinfo, the port or an IPv6 address's brackets (http.client's own parse), IDNA-folded as getaddrinfo
-    folds it (fullwidth digits are ASCII ones), lower case and without a trailing dot; None when urllib cannot read
-    it."""
+    folds it (fullwidth digits are ASCII ones), lower case and without a trailing dot; '' for a URL with no authority
+    (http:127.0.0.1/, whose Request.host is None), None when urllib cannot read it."""
     try:
-        authority = urllib.request.Request(url).host.rpartition("@")[2]  # noqa: S310 - parsed, never opened
+        authority = (urllib.request.Request(url).host or "").rpartition("@")[2]  # noqa: S310 - parsed, never opened
         host = http.client.HTTPConnection(authority).host
     except (ValueError, http.client.InvalidURL):
         return None
@@ -94,7 +98,7 @@ def bad_host(url: str, resolve: Resolve | None = None) -> str | None:
         return None
     host = _connect_host(url)
     if not host:  # unreadable, or no host at all
-        return "refused host (unreadable)"
+        return UNREADABLE
     if host == "localhost" or host.endswith(".localhost"):  # loopback by RFC 6761, whatever the resolver says
         return PRIVATE
     found = [literal] if (literal := _literal(host)) else (resolve or addresses)(host)
@@ -118,6 +122,17 @@ class HttpOnlyRedirects(urllib.request.HTTPRedirectHandler):
         if why := refused(newurl, self.resolve):
             raise urllib.error.URLError(f"redirect {why}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        """urllib parses the Location before redirect_request sees it, and a broken one (http://[) raised ValueError
+        out of the opener: refused as unreadable instead (#746)."""
+        try:
+            urllib.parse.urljoin(req.full_url, headers.get("location") or headers.get("uri") or "")
+        except ValueError:
+            raise urllib.error.URLError(f"redirect {UNREADABLE}") from None
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 OPENER = urllib.request.build_opener(HttpOnlyRedirects)

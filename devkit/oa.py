@@ -13,6 +13,7 @@ documents per-window limits, as quoted by the same search: one batch or five sin
 them; a free key (CORE_API_KEY) goes in an Authorization header. Europe PMC keeps lit's own `europepmc` bucket.
 """
 
+import contextlib
 import json
 import re
 import urllib.parse
@@ -72,8 +73,9 @@ def text_source(url: str) -> tuple[str, str]:
     keeps arXiv's bucket; any other host shares the `fulltext` one."""
     if m := PMC_PAGE.search(url):
         return "europepmc", f"https://www.ebi.ac.uk/europepmc/webservices/rest/{m.group(1).upper()}/fullTextXML"
-    if urllib.parse.urlsplit(url).hostname in ("arxiv.org", "export.arxiv.org"):
-        return "arxiv", url
+    with contextlib.suppress(ValueError):  # a link urlsplit cannot read goes on to be refused by netsafe, by name
+        if urllib.parse.urlsplit(url).hostname in ("arxiv.org", "export.arxiv.org"):
+            return "arxiv", url
     return "fulltext", url
 
 
