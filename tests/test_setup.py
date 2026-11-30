@@ -15,7 +15,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from devkit import lit, quota, setup
+from devkit import lit, paths, quota, setup
 
 SRC = "https://github.com/Marius-Juston/agent-harness"
 PIN = {"harness-ops@agent-harness": "Marius-Juston/agent-harness@v0.1.1", "astral@astral-sh": "astral-sh/x"}
@@ -301,6 +301,34 @@ def test_doctor_plugin_installed_only_counts_this_projects_or_a_user_scope_insta
     stub_project.state.write_text(json.dumps({"calls": [], "installed": [elsewhere, user], "on_install": user}))
     assert setup.doctor() == 0
     assert "ok   Claude Code plugin harness-ops@agent-harness installed" in capsys.readouterr().out
+
+
+def test_doctor_counts_an_install_recorded_for_any_live_worktree_of_this_repository(stub_project, monkeypatch, capsys):
+    """#715: Claude Code loads a record naming any live checkout of the repository (#705, VERIFIED), so doctor run in
+    one worktree counts a sibling worktree's install; a removed worktree's record (prunable) loads nowhere."""
+    project = stub_project.project
+    _git("commit", "-q", "--allow-empty", "-m", "init", cwd=project)
+    here, sibling, gone = (stub_project.state.parent / name for name in ("wt-here", "wt-sibling", "wt-gone"))
+    for i, tree in enumerate((here, sibling, gone)):
+        _git("worktree", "add", "-q", str(tree), "-b", f"b{i}", cwd=project)
+    shutil.rmtree(gone)
+    (here / ".venv").mkdir()
+    monkeypatch.setattr(setup, "root", lambda: here)
+    monkeypatch.setattr(
+        setup,
+        "git",
+        lambda *a, cwd=None, check=True: paths.git(*a, cwd=cwd or here, check=check) if a[0] != "config" else "true",
+    )
+
+    def doctor_with(path: Path) -> str:
+        record = RECORD | {"projectPath": str(path), "installPath": str(stub_project.pinned)}
+        stub_project.state.write_text(json.dumps({"calls": [], "installed": [record], "on_install": record}))
+        setup.doctor()
+        return capsys.readouterr().out
+
+    for live in (sibling, project, here):
+        assert "ok   Claude Code plugin harness-ops@agent-harness installed" in doctor_with(live), live
+    assert "FIX  Claude Code plugin harness-ops@agent-harness installed" in doctor_with(gone)
 
 
 def test_setup_repins_at_user_scope_keeping_other_projects_installs_then_doctor_passes(stub_project, capsys):
