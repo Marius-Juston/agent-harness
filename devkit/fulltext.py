@@ -22,6 +22,7 @@ from html.parser import HTMLParser
 # Kinds whose sections come from heading-looking lines of extracted text, so a section boundary is a guess.
 APPROXIMATE = frozenset({"pdf", "text"})
 FORMAT = 2  # bump when parsing changes what a cached full text holds: older cache records are then read again (#698)
+MARKUP = frozenset({"html", "xml"})  # the kinds FORMAT 2 changed; a cached PDF or text record still reads
 MIN_WORDS = 1000  # fewer words is a landing page or an abstract, not a paper
 # A PDF is untrusted input: refused above PDF_MAX_BYTES, parsed in a subprocess limited to PDF_MEMORY and killed
 # after PDF_SECONDS, and only its first MAX_PAGES pages are read. A refusal or a kill counts as no full text.
@@ -96,8 +97,8 @@ def from_record(rec: dict) -> FullText | None:
     cached 'none'. Raises KeyError or TypeError on a record of another shape. Records from before `levels` read."""
     if "none" in rec:
         return None
-    if rec.get("format", 1) != FORMAT:
-        raise KeyError("format")  # parsed by an older parser: read the paper again
+    if rec.get("format", 1) != FORMAT and rec["kind"] in MARKUP:
+        raise KeyError("format")  # markup parsed by another parser version: read the paper again
     return FullText(rec["url"], rec["kind"], [tuple(s) for s in rec["sections"]], rec.get("levels") or [])
 
 
@@ -188,6 +189,8 @@ class _Sections(HTMLParser):
         self.heading: list[str] | None = None
         self.closers: list[str] = []  # text each open element writes when it closes, parallel to `stack`
         self.cells: list[int | None] = []  # per open table: cells so far in its current row; None for a layout table
+        self.rows: list[int] = []  # per open table: rows so far
+        self.open_cells = 0  # data cells open now: a table inside one keeps its rows on the cell's line, joined by /
         self.note = 0  # open footnote bodies (LaTeXML ltx_note_outer)
 
     def handle_starttag(self, tag, attrs):
@@ -196,6 +199,10 @@ class _Sections(HTMLParser):
             return
         a = dict(attrs)
         cls = a.get("class") or ""
+        if tag in ("td", "th", "tr") and self.stack and self.stack[-1] in ("td", "th"):
+            self.handle_endtag(self.stack[-1])  # HTML lets a cell end where the next cell or row starts
+        if tag == "tr" and self.stack and self.stack[-1] == "tr":
+            self.handle_endtag("tr")
         parent = self.stack[-1] if self.stack else ""
         self.stack.append(tag)
         self.closers.append("")
@@ -207,17 +214,23 @@ class _Sections(HTMLParser):
             self.closers[-1] = "\0skip"
         elif tag == "table":
             self.cells.append(None if LAYOUT_TABLE.search(cls) else 0)
+            self.rows.append(0)
         elif tag == "tr" and self.cells and self.cells[-1] is not None:
             self.cells[-1] = 0
-            self._text("\n")
-            self.closers[-1] = "\n"
+            if self.open_cells:  # a table inside a cell: its rows stay on the outer row's line
+                self._text(" / " if self.rows[-1] else "")
+            else:
+                self._text("\n")
+                self.closers[-1] = "\n"
+            self.rows[-1] += 1
         elif tag in ("td", "th") and self.cells and self.cells[-1] is not None:
             if self.cells[-1]:
                 self._text(CELL)
             self.cells[-1] += 1
-            span = a.get("colspan") or "1"
-            if span.isdigit() and int(span) > 1:
-                self.closers[-1] = f" [spans {span} columns]"
+            self.open_cells += 1
+            spans = [f"{a.get(k)} {w}" for k, w in (("colspan", "columns"), ("rowspan", "rows"))
+                     if (a.get(k) or "").isdigit() and int(a[k]) > 1]  # fmt: skip
+            self.closers[-1] = "\0cell" + "".join(f" [spans {x}]" for x in spans)
         elif "ltx_note_mark" in cls:  # [^4] in the text; the copy repeated inside the note body is dropped
             self._text("[^" if not self.note else "")
             self.closers[-1] = "]" if not self.note else "\0skip"
@@ -244,7 +257,10 @@ class _Sections(HTMLParser):
             return
         while self.stack:
             top, closer = self.stack.pop(), self.closers.pop()
-            if closer == "\0skip":
+            if closer.startswith("\0cell"):
+                self.open_cells -= 1
+                self._text(closer[len("\0cell") :])
+            elif closer == "\0skip":
                 self.skip -= 1
             elif closer == "\0note":
                 self.note -= 1
@@ -253,7 +269,8 @@ class _Sections(HTMLParser):
                 self._text(closer)
             if top == "table" and self.cells:
                 self.cells.pop()
-                self._text("\n")
+                self.rows.pop()
+                self._text("" if self.open_cells else "\n")
             if top in JATS_SECTIONS:
                 self.depth -= 1
             if top in SKIP:

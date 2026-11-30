@@ -592,7 +592,7 @@ def test_math_reads_as_its_latex_so_an_exponent_is_not_glued_to_its_base():
 
 def test_a_table_row_is_one_line_and_an_empty_cell_keeps_each_number_in_its_column():
     lines = numbers().splitlines()
-    assert "Model | BLEU [spans 2 columns] | | FLOPs [spans 2 columns]" in lines
+    assert "Model [spans 2 rows] | BLEU [spans 2 columns] | | FLOPs [spans 2 columns]" in lines  # row 2 is one short
     assert "EN-DE | EN-FR | | EN-DE | EN-FR" in lines
     assert "Deep-Att + PosUnk | | 39.2 | | | 1.0\\cdot 10^{20}" in lines  # 39.2 under EN-FR, not EN-DE
     assert not any("|" in ln and "Attention" in ln for ln in lines)  # an equation's layout table has no cells
@@ -620,3 +620,29 @@ def test_a_full_text_cached_by_an_older_parser_is_read_again(tmp_path):
     assert lit.cached_full_texts(tmp_path) == []  # dev research search skips it too
     ft, _ = client(tmp_path, net).full_text("2607.00001")
     assert ft and net.calls == ["https://arxiv.org/html/2607.00001"] * 2
+
+
+def test_a_table_inside_a_cell_stays_on_its_outer_row_and_an_unclosed_cell_ends_at_the_next():
+    nested = "<table><tr><td>a</td><td><table><tr><td>x</td><td>y</td></tr><tr><td>z</td><td>w</td></tr></table></td>"
+    nested += "<td>b</td></tr><tr><td>c</td></tr></table>"
+    assert fulltext.from_markup(nested, "u").whole().splitlines()[-2:] == ["a | x | y / z | w | b", "c"]
+    unclosed = "<table><tr><td colspan=2>a<td>b<td>c<tr><td>d</table><p>after</p>"
+    assert fulltext.from_markup(unclosed, "u").whole().split("\n")[-3:] == [
+        "a [spans 2 columns] | b | c",
+        "d",
+        "after",
+    ]
+
+
+F = fulltext.FORMAT
+
+
+@pytest.mark.parametrize(("kind", "fmt", "reads"), [("html", F - 1, False), ("html", F + 1, False), ("xml", F - 1, False),
+                                                    ("pdf", F - 1, True), ("text", F - 1, True), ("html", F, True)])  # fmt: skip
+def test_only_markup_parsed_by_another_parser_version_is_read_again(kind, fmt, reads):
+    rec = {"t": 0, "url": "u", "kind": kind, "sections": [["1 Intro", "text"]], "format": fmt}
+    if reads:
+        assert fulltext.from_record(rec) is not None
+    else:
+        with pytest.raises(KeyError):
+            fulltext.from_record(rec)
