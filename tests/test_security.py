@@ -335,6 +335,13 @@ def test_a_name_is_refused_when_any_address_it_resolves_to_is_private():
         f"{h}.example.org" for h in ("meta", "pub", "gone")
     ]
     assert netsafe.refused("ftp://127.0.0.1/x", resolve) == "refused URL scheme 'ftp': only http and https are fetched"
+    # an IPv6 zone is no part of the address; an answer ipaddress cannot read is refused rather than guessed at
+    assert netsafe.bad_host("https://zoned.example.org/x", lambda h: ["fe80::1%eth0"]) is not None
+    assert netsafe.bad_host("https://odd.example.org/x", lambda h: ["not an address"]) is not None
+
+
+def test_a_name_no_resolver_knows_resolves_to_nothing():
+    assert netsafe.addresses("") == [] and netsafe.addresses("a" * 300) == []  # a label over 63 bytes is no name
 
 
 @pytest.mark.parametrize("fetch", [netsafe.http_get, netsafe.http_get_bytes])
