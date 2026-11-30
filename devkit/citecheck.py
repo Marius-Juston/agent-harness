@@ -475,6 +475,17 @@ def _blank(m: re.Match) -> str:
     return "\n" * n if (n := m.group(0).count("\n")) else "…"
 
 
+CITATION_MARKS = set('()[];"“”')  # code holding one would move a citation's groups, segments or quotes: elided
+
+
+def _code_text(m: re.Match) -> str:
+    """A fence blanked as in _blank; an inline span's text kept without its backticks, for a page quote: a docs page
+    renders `<code>` as prose, so a quote holding code is checked as written (#703). A span holding a
+    citation mark is elided as in _blank."""
+    inner = m.group(0)[1:-1]
+    return _blank(m) if m.group(1) or set(inner) & CITATION_MARKS else inner
+
+
 def _quote_sized(q: str) -> bool:
     return len(q) >= QUOTE_MIN_CHARS and len(q.split()) >= QUOTE_MIN_WORDS
 
@@ -497,7 +508,7 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
         return f"{m.group(1)}against:{' ' * len(m.group(2))}"
 
     text = AGAINST.sub(record, text)
-    for line, last, block in _blocks(CODE.sub(_blank, text)):
+    for line, last, block in _blocks(CODE.sub(_code_text if pages else _blank, text)):
         links = [m for m in LINK.finditer(block) if pages or _paper(m.group(2))]
         masked = _mask(block)
         groups = _groups(masked)
@@ -689,6 +700,7 @@ def _placed(c: Claim, ft: fulltext.FullText, notes: list[str]) -> list[str]:
 
 PageSource = Callable[[str], "tuple[fulltext.FullText | None, str]"]  # url -> (page text or None, why); may raise
 PAGE_MIN_WORDS = 100  # fewer words of prose: a page its scripts render (an empty shell), or not the page that was read
+NO_QUOTE_MARKS = str.maketrans("", "", '"“”')  # a page may set code in quote marks
 PAGE_CAP = 2_000_000  # bytes lit.http_get reads of one answer: a body this long was cut, and its end is missing
 
 
@@ -697,14 +709,14 @@ def page_text(client: lit.Client, url: str) -> tuple[fulltext.FullText | None, s
     lit.Client.fetch, which takes a token from the machine-wide 'fulltext' bucket. A refusal (4xx) or a PDF is None;
     a page cut at PAGE_CAP comes with why it is partial. Raises lit.SourceError when the answer was transient."""
     url = urllib.parse.urldefrag(url).url  # a fragment names a place on the page, not another page
+    if not url.isascii() or any(ch.isspace() or not ch.isprintable() for ch in url):  # lit would blame the secrets
+        return None, "the URL holds a non-ASCII, space or control character: percent-encode it"
     try:
         body = client.fetch("fulltext", url)
     except lit.SourceError as exc:
         if re.search(lit.TRANSIENT, str(exc)):
             raise
         return None, str(exc).removeprefix("fulltext: ")
-    except ValueError as exc:  # a URL urllib cannot send
-        return None, f"unsendable URL ({type(exc).__name__})"
     if body.lstrip().startswith("%PDF"):
         return None, "a PDF, not a page: cite the section of a paper's DOI or arXiv id instead"
     cut = f"the page was cut at {PAGE_CAP // 1_000_000} MB" if len(body.encode()) >= PAGE_CAP else ""
@@ -716,23 +728,29 @@ def check_pages(
 ) -> tuple[list[str], list[str]]:
     """(problems, notes) for page claims' quotes against their pages' text. A quote passes when any page its citation
     names holds it. A page that returned under PAGE_MIN_WORDS words without the quote, or that could not be read (a
-    refusal, a PDF) or only in part, is a note: nothing was checked. A transient failure is a problem, or a note when `lenient`."""
+    refusal, a PDF) or only in part, is a note: nothing was checked. A quote too short to prove anything is a problem,
+    as a paper's is. A transient failure is a problem, or a note when `lenient`."""
     problems, notes = [], []
     seen: dict[str, tuple[fulltext.FullText | None, str, str]] = {}
     groups: dict[tuple[Path, int, str], list[Claim]] = {}
     for c in found:
-        if not fulltext.too_short(c.quote):
+        if c.quote:  # quotes are optional for a page; one that is given is checked
             groups.setdefault((c.path, c.line, c.quote), []).append(c)
     for cited in groups.values():
         said: list[tuple[str, bool]] = []  # (message, is a problem)
-        for c in cited:
+        if short := fulltext.too_short(cited[0].quote):  # given, so checked: never skipped in silence
+            said.append(
+                (f"{cited[0].where()}: the quote is too short to check ({short}): {cited[0].quote[:80]!r}", True)
+            )
+        for c in [] if short else cited:
             if c.url not in seen:
                 try:
                     seen[c.url] = (*pages(c.url), "")
                 except (lit.SourceError, OSError) as exc:
                     seen[c.url] = (None, "", f"page not reachable now ({exc})")
             ft, why, transient = seen[c.url]
-            if ft is not None and fulltext.contains(ft.whole(), c.quote):
+            # a note's quote holds no quote marks (QUOTE ends at one), and a page may set code in them
+            if ft is not None and fulltext.contains(ft.whole().translate(NO_QUOTE_MARKS), c.quote):
                 said = []
                 break
             if transient:

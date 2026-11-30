@@ -67,10 +67,35 @@ def test_a_page_link_needs_its_own_sourced_label():
 # ---- the rules ----
 
 
-def test_a_quote_holding_inline_code_reads_as_elided_there():
+CODE_PAGE = '<p>The <code>"cacheCreation"</code> type counts cache writes with both lifetimes together.</p>' * 30
+
+
+def test_a_quote_holding_inline_code_keeps_its_text_and_is_checked_against_the_page():
+    """A docs page renders code as prose (here in quote marks): the quote is checked as written, not elided away."""
     note = f'- "The `cacheCreation` type counts cache writes with both lifetimes" (SOURCED, [Monitoring]({DOCS})).\n'
     (c,) = claims(note)
-    assert c.quote == "The … type counts cache writes with both lifetimes"
+    assert c.quote == "The cacheCreation type counts cache writes with both lifetimes"
+    assert run([c], lambda u: (page(CODE_PAGE), "")) == ([], [])
+    (wrong,) = claims(note.replace("cacheCreation", "cacheRead"))
+    problems, _ = run([wrong], lambda u: (page(CODE_PAGE), ""))
+    assert problems and "quote not in the page" in problems[0]
+
+
+def test_inline_code_holding_a_citation_mark_is_elided_so_the_citation_still_parses():
+    note = f'- "Run the `f(x); g` step before each release" (SOURCED, [Docs]({DOCS})).\n'
+    (c,) = claims(note)
+    assert c.quote == "Run the … step before each release" and c.url == DOCS
+
+
+def test_a_quote_under_twelve_characters_or_three_words_is_not_a_quote():
+    assert claims(f'- "is it on" (SOURCED, [Docs]({DOCS})).\n')[0].quote == ""
+    assert claims(f'- "hello worldwide" (SOURCED, [Docs]({DOCS})).\n')[0].quote == ""
+
+
+def test_a_page_link_after_a_believed_one_in_the_same_citation_is_still_found():
+    other = "https://docs.example.org/other"
+    note = f'- "GitHub Actions usage is free for self-hosted runners" (BELIEVED, [A]({other}); SOURCED, [B]({DOCS})).\n'
+    assert [c.url for c in claims(note)] == [DOCS]
 
 
 def test_a_short_quoted_word_is_skipped_not_straddled_into_a_quote():
@@ -122,12 +147,28 @@ def test_an_unreadable_page_is_a_note_and_a_transient_one_a_problem_unless_lenie
     assert problems == [] and "not reachable now" in notes[0]
 
 
-def test_a_quote_held_by_any_page_its_citation_names_passes():
+@pytest.mark.parametrize("holder_first", [True, False])
+def test_a_quote_held_by_any_page_its_citation_names_passes(holder_first):
     other = "https://docs.example.org/other"
-    found = [web("GitHub Actions usage is free for self-hosted runners", u) for u in (other, DOCS)]
+    urls = (DOCS, other) if holder_first else (other, DOCS)
+    found = [web("GitHub Actions usage is free for self-hosted runners", u) for u in urls]
     texts = {DOCS: page(), other: page("<p>Nothing relevant.</p>" * 50, other)}
-    problems, _ = run(found, lambda u: (texts[u], ""))
-    assert problems == []
+    assert run(found, lambda u: (texts[u], "")) == ([], [])
+
+
+def test_a_quote_too_short_to_check_is_reported_not_skipped():
+    """An elided quote with a short fragment proves nothing: a problem on a touched line, a note otherwise."""
+    calls = []
+    c = web("commit log diffs … are full of noise")
+    problems, _ = run([c], lambda u: calls.append(u) or (page(), ""))
+    assert len(problems) == 1 and "too short to check" in problems[0] and calls == []
+    problems, notes = run([c], lambda u: (page(), ""), strict=lambda c: False)
+    assert problems == [] and "too short to check" in notes[0] and citecheck.UNTOUCHED in notes[0]
+
+
+def test_a_page_claim_without_a_quote_is_not_fetched():
+    calls = []
+    assert run([web("")], lambda u: calls.append(u) or (page(), "")) == ([], []) and calls == []
 
 
 def test_each_page_is_read_once_per_run():
@@ -139,12 +180,6 @@ def test_each_page_is_read_once_per_run():
 
     run([web("GitHub Actions usage is free for self-hosted runners", line=n) for n in (3, 9)], pages)
     assert calls == [DOCS]
-
-
-def test_a_too_short_quote_on_a_page_is_not_checked():
-    calls = []
-    run([web("free runners ... and nothing else here")], lambda u: calls.append(u) or (page(), ""))
-    assert calls == []
 
 
 def test_an_untouched_line_reports_a_note():
@@ -197,6 +232,12 @@ def test_a_page_cut_at_the_cap_says_so_and_a_quote_missing_from_it_is_a_note(tmp
     assert problems == notes == []
 
 
+def test_an_unsendable_url_is_none_naming_the_url_not_the_secrets_file(tmp_path):
+    calls = []
+    ft, why = citecheck.page_text(client(tmp_path, lambda u, h: calls.append(u) or (200, {}, BODY)), DOCS + "/ü b")
+    assert ft is None and "percent-encode" in why and "secrets" not in why and calls == []
+
+
 def test_a_pdf_link_is_none(tmp_path):
     ft, why = citecheck.page_text(client(tmp_path, lambda u, h: (200, {}, "%PDF-1.7 ...")), "https://example.org/a.pdf")
     assert ft is None and "PDF" in why
@@ -212,3 +253,21 @@ def test_cite_check_fails_a_paraphrased_docs_quote(tmp_path, monkeypatch):
     note.write_text(f'# x\n\n- "GitHub Actions usage is free for self-hosted runners" (SOURCED, [Billing]({DOCS})).\n')
     _, problems, _ = citecheck.check_notes([note], texts=lambda i: (None, ""), pages=lambda u: (page(), ""))
     assert problems == []
+
+
+def test_cite_check_reads_a_note_citing_only_docs_pages_through_the_default_client(tmp_path, monkeypatch):
+    """The production path: texts and pages left default, so the page comes from page_text over lit.client()."""
+    calls = []
+
+    def get(url, headers):
+        calls.append(url)
+        return 200, {}, BODY
+
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+    monkeypatch.setattr(citecheck, "_get", lambda url, timeout=20: (200, {}, ""))
+    monkeypatch.setattr(citecheck.lit, "client", lambda: client(tmp_path / "lit", get))
+    (tmp_path / "lit").mkdir()
+    note = tmp_path / "n.md"
+    note.write_text(f'# x\n\n- "Self-hosted runners cost nothing on GitHub" (SOURCED, [Billing]({DOCS})).\n')
+    _, problems, _ = citecheck.check_notes([note])
+    assert calls == [DOCS] and any("quote not in the page" in p for p in problems)
