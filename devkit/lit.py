@@ -937,7 +937,11 @@ class Client:
                 return fulltext.from_record(rec), rec.get("none", "")
         ft, why = self._read_full_text(ident)
         path.parent.mkdir(parents=True, exist_ok=True)
-        rec = {"t": self.clock(), "none": why} if ft is None else {"t": self.clock(), **dataclasses.asdict(ft)}
+        rec = (
+            {"t": self.clock(), "none": why}
+            if ft is None
+            else {"t": self.clock(), "format": fulltext.FORMAT, **dataclasses.asdict(ft)}
+        )
         netsafe.atomic_write(path, json.dumps(rec))
         return ft, why
 
