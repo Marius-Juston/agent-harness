@@ -17,8 +17,10 @@ Retry-After, through devkit.backoff) and again next run. A 401/403 (paywall, bot
 about the page, so it is reported as unverified, never as ok.
 
 Then each SOURCED claim resting on a paper must quote it verbatim with a locator, and the quote must be in that
-section of the paper's full text (check_quotes, #512); a note line per file counts its abstract-only claims. Each
-such claim also records one search for contrary findings or failed replications on an `against:` line (#592).
+section of the paper's full text (check_quotes, #512); a note line per file counts its abstract-only claims. A quote
+located at a table, equation or algorithm is held to that environment's cells in the arXiv e-print's LaTeX, column by
+column, when the paper has one (devkit.eprint, #699). Each such claim also records one search for contrary findings
+or failed replications on an `against:` line (#592).
 """
 
 import concurrent.futures
@@ -26,6 +28,7 @@ import contextlib
 import dataclasses
 import difflib
 import fcntl
+import functools
 import itertools
 import json
 import os
@@ -39,7 +42,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from pathlib import Path
 
-from devkit import backoff, diffparse, fulltext, lit, netsafe
+from devkit import backoff, diffparse, eprint, fulltext, lit, netsafe
 from devkit.paths import state_dir
 
 CACHE_DAYS = 14
@@ -249,12 +252,15 @@ def check_notes(
     offline_ok: bool = False,
     texts: "TextSource | None" = None,
     changed: "dict[Path, set[int]] | None" = None,
+    sources: "LatexSource | None" = None,
 ) -> tuple[int, list[str], list[str]]:
     """(links checked, problems, notes) for the given markdown files, then each SOURCED paper claim's quote against
-    the full text from `texts` (default: dev lit's cached reader). Under CI or offline_ok, a link or full text that
-    stayed unreachable after its retry is a note, so one rate-limited site cannot fail the run. The quote rules are
-    strict only for claims on the lines in `changed` (path -> line numbers the branch added or changed); a claim on
-    an untouched line gets notes, so editing one line of an old note does not fail its old claims. None: all strict."""
+    the full text from `texts` (default: dev lit's cached reader), and a claim at a table, equation or algorithm
+    against the LaTeX source from `sources` (default: the e-print when `texts` is the default, else none). Under CI
+    or offline_ok, a link or full text that stayed unreachable after its retry is a note, so one rate-limited site
+    cannot fail the run. The quote rules are strict only for claims on the lines in `changed` (path -> line numbers
+    the branch added or changed); a claim on an untouched line gets notes, so editing one line of an old note does
+    not fail its old claims. None: all strict."""
     lenient = offline_ok or bool(os.environ.get("CI"))
     cache_file = state_dir() / "cite-cache.json"
     cache = _read_cache(cache_file)
@@ -328,7 +334,10 @@ def check_notes(
         def strict(c: Claim) -> bool:
             return changed is None or bool(c.lines() & changed.get(c.path, set()))
 
-        more, said, counts = check_quotes(found, texts or lit.client().full_text, lenient, strict)
+        if texts is None:
+            c = lit.client()
+            texts, sources = c.full_text, sources or functools.partial(eprint.source, c)
+        more, said, counts = check_quotes(found, texts, lenient, strict, sources)
         problems += more
         notes += said
         for c in found:
@@ -515,17 +524,25 @@ def against_problem(c: Claim) -> str:
 
 
 TextSource = Callable[[str], "tuple[fulltext.FullText | None, str]"]  # ident -> (text or None, why); may raise
+LatexSource = Callable[[str], "tuple[eprint.Source | None, str]"]  # ident -> (LaTeX source or None, why); may raise
+CELLS = ("Table", "Eq.", "Algorithm")  # environments whose LaTeX a quote is held to (#699); a figure has no cells
 
 
 def check_quotes(
-    found: list[Claim], texts: TextSource, lenient: bool = False, strict: Callable[[Claim], bool] = lambda c: True
+    found: list[Claim],
+    texts: TextSource,
+    lenient: bool = False,
+    strict: Callable[[Claim], bool] = lambda c: True,
+    sources: LatexSource | None = None,
 ) -> tuple[list[str], list[str], dict[str, dict[str, int]]]:
-    """(problems, notes, counts per note) for the claims' quotes against their sources' full texts. A source that
-    could not be reached now is a problem, or a note when `lenient` (CI, --offline-ok). A claim `strict` refuses
-    (one on a line the branch did not touch) reports its problems as notes."""
+    """(problems, notes, counts per note) for the claims' quotes against their sources' full texts, and a claim
+    located at a table, equation or algorithm against that environment in the LaTeX source when `sources` has one
+    (#699). A source that could not be reached now is a problem, or a note when `lenient` (CI, --offline-ok). A
+    claim `strict` refuses (one on a line the branch did not touch) reports its problems as notes."""
     problems, notes = [], []
     counts: dict[str, dict[str, int]] = {}
     seen: dict[str, tuple[fulltext.FullText | None, str, str]] = {}
+    latex: dict[str, tuple[eprint.Source | None, str]] = {}
     for c in found:
         n = counts.setdefault(str(c.path), {"claims": 0, "quoted": 0, "abstract-only": 0, "in full text": 0})
         n["claims"] += 1
@@ -538,7 +555,15 @@ def check_quotes(
         if (ft is None and not transient) or c.abstract():
             n["abstract-only"] += 1
         n["quoted"] += bool(c.quote)
-        bad, read = _judge(c, ft, why, transient, notes if lenient else None, notes)
+        src = None
+        if sources is not None and eprint.kind(c.locator) in CELLS and ft and not fulltext.too_short(c.quote):
+            if c.ident not in latex:  # asked only for a claim the source can decide
+                try:
+                    latex[c.ident] = sources(c.ident)
+                except (lit.SourceError, OSError) as exc:
+                    latex[c.ident] = (None, f"the e-print was not reachable now ({exc})")
+            src = latex[c.ident]
+        bad, read = _judge(c, ft, why, transient, notes if lenient else None, notes, src)
         n["in full text"] += read
         if strict(c):
             problems += bad
@@ -548,10 +573,17 @@ def check_quotes(
 
 
 def _judge(
-    c: Claim, ft: "fulltext.FullText | None", why: str, transient: str, soft: list[str] | None, notes: list[str]
+    c: Claim,
+    ft: "fulltext.FullText | None",
+    why: str,
+    transient: str,
+    soft: list[str] | None,
+    notes: list[str],
+    src: "tuple[eprint.Source | None, str] | None" = None,
 ) -> tuple[list[str], bool]:
     """(one claim's problems, whether its quote was looked up in the full text). A transient failure goes to
-    `soft` when given (lenient), approximate checks to `notes`."""
+    `soft` when given (lenient), approximate checks to `notes`. `src`: the LaTeX source (or None and why) of a claim
+    at a table, equation or algorithm, held to that environment's cells (_in_cells)."""
     if not c.quote:
         return [f"{c.where()}: SOURCED claim on a paper has no verbatim quote"], False
     if not c.locator and "abstract-only" not in c.tags:
@@ -572,7 +604,34 @@ def _judge(
             f"{c.where()}: a {kind} claim rests on the abstract, but the full text is reachable "
             f"({ft.url}): read it and cite the section that reports it"
         ], False
+    if src is not None and (bad := _in_cells(c, *src, notes)) is not None:
+        return bad, True
     return _placed(c, ft, notes), True
+
+
+def _in_cells(c: Claim, src: "eprint.Source | None", why: str, notes: list[str]) -> list[str] | None:
+    """Problems with a quote located at a table, equation or algorithm against that environment in the LaTeX source
+    (#699): a quote holding a number must be in its cells, column by column (eprint.holds). None, with a note naming
+    the fallback, when the full text's words decide instead: no LaTeX source, an environment the source's numbering
+    lacks, or a quote without a number that the cells do not hold."""
+    fallback = f"{c.where()}: {c.locator} checked against the full text's words, not the LaTeX source's cells"
+    env = src.find(c.locator) if src else None
+    if src is None or env is None:
+        listed = f"`uv run dev lit read {c.ident} --source` lists what it has"
+        lacks = f"the LaTeX source ({src.url}) numbers no {c.locator!r}; {listed}" if src else why
+        notes.append(f"{fallback} (fallback: {lacks})")
+        return None
+    if eprint.holds(src, env, c.quote):
+        return []
+    if not eprint.NUMBERS.search(c.quote):
+        notes.append(f"{fallback} (fallback: a quote without a number, not in its cells as written)")
+        return None
+    if missing := eprint.missing_numbers(src, env, c.quote):
+        return [f"{c.where()}: {', '.join(missing)} not in the cells of {env.name()} in the LaTeX source ({src.url})"]
+    return [
+        f"{c.where()}: the quote's numbers are in {env.name()} of the LaTeX source ({src.url}), but not in the quoted "
+        f"cells: a number in another column? Quote an empty cell between two as ` | `: {c.quote[:80]!r}"
+    ]
 
 
 def _placed(c: Claim, ft: fulltext.FullText, notes: list[str]) -> list[str]:

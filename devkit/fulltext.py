@@ -33,13 +33,16 @@ MAX_PAGES = 120
 QUOTE_MIN_WORDS = 3  # a quote shorter than this proves little
 PIECE_MIN_WORDS = 4  # each fragment of an elided quote ("a ... b", "[x] b")
 
-# A locator as notes write it: "abstract", "§3.2", "§Results", "Section 4", "Appendix B", "Table 2", "Fig. 3", "p. 7".
+# A locator as notes write it: "abstract", "§3.2", "§Results", "Section 4", "Appendix B", "Table 2", "Fig. 3",
+# "Eq. (1)", "Algorithm 1", "p. 7".
 LOCATOR = re.compile(
     r"\babstract\b|§\s*[A-Za-z0-9][\w.]*(?-i:(?:(?<![\d.])[ \t]+[A-Z][a-z]+)*)|\b(?:Section|Sec\.)[ \t]+[\w.]+"
-    r"|\bAppendix[ \t]+[A-Z0-9][\w.]*|\b(?:Table|Tab\.|Figure|Fig\.)[ \t]*[A-Z]?\d+|\bpp?\.[ \t]*\d+",
+    r"|\bAppendix[ \t]+[A-Z0-9][\w.]*|\b(?:Table|Tab\.|Figure|Fig\.)[ \t]*[A-Z]?\d+|\bpp?\.[ \t]*\d+"
+    r"|\b(?:Equation|Eqn?\.|Algorithm|Alg\.)[ \t]*\(?[A-Z]?\d+(?:\.\d+)*[a-z]?\)?",
     re.I,
 )
-SECTIONLESS = re.compile(r"^(?:Table|Tab\.|Figure|Fig\.|pp?\.)", re.I)  # captions and pages: the whole text
+# captions, equations, algorithms and pages: the whole text (and the LaTeX source's environment, devkit.eprint)
+SECTIONLESS = re.compile(r"^(?:Table|Tab\.|Figure|Fig\.|Equation|Eqn?\.|Algorithm|Alg\.|pp?\.)", re.I)
 NUMBER = re.compile(r"^\s*((?:\d+|[A-Z])(?:\.\d+)*)\.?(?:\s|$)")
 BACK_MATTER = re.compile(r"\b(references|bibliography|acknowledge?ments?)\b", re.I)
 

@@ -23,6 +23,7 @@ from devkit import (
     config,
     consolidation,
     docs,
+    eprint,
     evals,
     fixloop,
     gate,
@@ -351,7 +352,14 @@ def build() -> Parser:
         "section with --section",
     )
     x.add_argument("id", help="a DOI or arXiv id")
-    x.add_argument("--section", default="", help="a locator: abstract, 3.2, Results, 'Appendix B'")
+    x.add_argument(
+        "--section", default="", help="a locator: abstract, 3.2, Results, 'Appendix B'; with --source also "
+        "'Table 2', 'Eq. 1', 'Algorithm 1' or a \\label key"
+    )  # fmt: skip
+    x.add_argument(
+        "--source", action="store_true", help="the arXiv e-print's LaTeX instead: tables, equations and algorithms "
+        "as written (#699)"
+    )  # fmt: skip
     for name, what in (("refs", "the works it cites (backward)"), ("cited-by", "the works citing it (forward)")):
         x = ls.add_parser(
             name, help=f"citation chasing through OpenAlex: {what}, most cited first, compact lines like search"
@@ -837,7 +845,7 @@ def run_lit(a: argparse.Namespace) -> int:
                 return 1
             return 0 if papers or not notes else 1
         elif a.sub == "read":
-            code, text = lit.read(lit.client(), a.id, a.section)
+            code, text = (eprint.read if a.source else lit.read)(lit.client(), a.id, a.section)
             print(text)
             return code
         elif a.sub == "snowball":
