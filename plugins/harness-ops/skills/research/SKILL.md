@@ -27,11 +27,9 @@ rounds.
 2. **Fan out** all researchers in one response (parallel background Agent calls,
    `subagent_type: harness-ops:researcher`).
    Each prompt names: the sub-question, what is already known (file paths, not pasted text), the scratch file to
-   write (`docs/research/_scratch/<slug>/r<round>-<topic>.md`), and "round mode". For a numeric claim it names the
-   exact values this claim needs, not a generic list, as yes/no targets: design (randomised trial), N with its
-   denominator and phase (287 of 312, phase II), population (adults over 65), condition (retrieval on), effect with
-   its interval (+4.1 [2.0, 6.2]), the authors' stated limitation (single site), arXiv version (v2); the researcher
-   reads for them, quotes each, then writes the claim. A researcher hands back only once
+   write (`docs/research/_scratch/<slug>/r<round>-<topic>.md`), and "round mode". It names the values the sub-question's
+   decision needs, as open questions ("what error rate does §4 report with retrieval on, over what N?"), not a
+   fixed field list; the researcher derives each numeric claim's own questions, quotes each answer, then writes the claim. A researcher hands back only once
    `uv run dev cite-check` passes on that file, which needs an `against:` line (query and result) per
    recommendation-driving claim.
 3. **Gap pass.** Once all return, read their hand-backs, not the files. Write
@@ -47,7 +45,7 @@ rounds.
 ## 2. Synthesis
 Spawn ONE `harness-ops:researcher` in issue mode, told to work in the issue worktree (absolute path; no `isolation`:
 the worktree exists). It reads every scratch file and writes or extends `docs/research/<slug>.md` in house style. Contradictions are resolved by
-evidence strength, and unresolved ones are stated as such.
+evidence strength (a meta-analysis beats a single study; a replication beats a claim), and unresolved ones are stated as such.
 
 ## 3. Audit, then integrate
 - Spawn a `harness-ops:research-auditor` on the note and its issue. On "send back", SendMessage the synthesis

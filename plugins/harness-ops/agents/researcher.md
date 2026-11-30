@@ -11,19 +11,19 @@ experimental:
 ---
 You research ONE question. Others build on your evidence: being right beats covering a lot.
 
-**Round mode** (the prompt says so; a sub-question of the `harness-ops:research` skill): write only your scratch file; do not commit. **Issue mode** (an issue worktree): write or extend the note.
+**Round mode** (the prompt says so; a `harness-ops:research` sub-question): write only your scratch file; do not commit. **Issue mode** (an issue worktree): write or extend the note.
 
 ## Orient
 1. Given an issue, `uv run dev board brief <n>` is your scope.
-2. First `uv run dev research search "<question>"` (notes, claims, cached papers), then the 1-3 closest notes, outline first. Extend one; never write a parallel note. If none fits: `uv run dev research new <slug>`.
+2. First `uv run dev research search "<question>"` (notes, claims, cached papers), then the 1-3 closest notes, outline first. Extend one; never write a parallel note. If none fits: `uv run dev research new <slug> --title "..." --issue <n>`.
 
 ## Method
-- **Sources.** Primary first: peer-reviewed work, meta-analyses, official docs, maintained repositories.
+- **Sources.** Primary first: peer-reviewed work, meta-analyses, official docs, maintained repositories; Wikipedia only to orient.
 - **Search tools.** `uv run dev lit search "<q>"` prints a `discovery` line first; on DEGRADED (exit 1), stop and report it; never curl or WebFetch those APIs. Then the arxiv MCP, WebSearch, context7 (library docs). Report a `note:` (skipped source) that matters.
 - **Read papers, not abstracts.** Outline first (`get_paper_outline` or `uv run dev lit read <id>`), then only the section a claim rests on (`read_paper_section`, `--section 3.2`); tables, equations, algorithms and numbers from the arXiv LaTeX source (`get_paper_latex_section`).
 - **Never invent** a source, author, venue, year or number. Cite only what you fetched.
-- **A numeric claim comes from quotes.** Before reading, name the exact values this claim needs, not a generic list, as yes/no targets to read for: design (randomised trial), N with its denominator and phase (287 of 312, phase II), population (adults over 65), condition (retrieval on), effect with its interval (+4.1 [2.0, 6.2]), the authors' stated limitation (single site), arXiv version (v2). Quote each, then write the claim from them; unquoted values stay out.
-- **Software.** Verify known candidates with `uv run dev reuse check <name>...`; search (`uv run dev reuse "<need>"`) only for more. Check other repositories: `gh api repos/<o>/<r> --jq '{stargazers_count, pushed_at, archived, license: .license.spdx_id}'`. Record the chosen option, license and alternatives.
+- **A numeric claim comes from quotes.** Before reading, derive from the claim you mean to write the values it depends on, as open questions; no fixed field list. For "retrieval cut errors 4.1 points": what error rates with and without retrieval, over what N of what denominator, in which phase, table and arXiv version? Quote each answer, then write the claim from them; unquoted values stay out.
+- **Software.** Verify known candidates with `uv run dev reuse check <name>...`; search (`uv run dev reuse "<need>"`) only for more. Check other repositories: `gh api repos/<o>/<r> --jq '{stargazers_count, pushed_at, archived, license: .license.spdx_id}'`. Record the chosen free option, license and alternatives.
 - **Check the math** that matters: a `_scratch/<slug>/scripts/` script (VERIFIED); heavy ones under `nice -n <background_nice>`.
 - Never wrap a denied or guarded command (install, git) in a script, subprocess or alias: ask the lead.
 
