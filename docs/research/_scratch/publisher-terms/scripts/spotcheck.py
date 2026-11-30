@@ -119,7 +119,7 @@ NEW = {
         "shall be able to conduct TDM by An API provided by ACM or a mutually agreed third-party provider.",
         "there will be no rate or volume limits placed on TDM by ACM unless there has been evidence of disruption of ACM’s normal services",
         "may be retained by Authorized Users throughout the full lifecycle of the TDM project, including for publication",
-        "Requests for TDM access should be directed to dl-info@hq.acm.org.",
+        "Requests for TDM access should be directed to",
         "the right to use, with appropriate credit, figures, tables and brief excerpts from the Licensed Materials",
         "Beginning in 2026, all articles published by the ACM will be made available under open-access terms, governed by applicable Creative Commons (CC) licenses.",
         "ACM reserves the right to suspend or terminate this Agreement if systematic downloading of the DL or if any significant usage resulting from the use of robots, web crawlers, scrapers or other such tool is discovered.",
