@@ -343,9 +343,9 @@ def check_notes(
     for p in paths:
         for line, last, url in unlabelled(p, p.read_text(encoding="utf-8")):
             bad = (
-                f"{p.name}:{line}: {url}: a paper link beside a number has no label in its citation: label the "
-                "claim it backs there (SOURCED with a quote and locator, VERIFIED, BELIEVED or ASSUMED), or list the "
-                "paper under ## Sources (#725)"
+                f"{p.name}:{line}: {url}: a paper link beside a number has no label attached to it (a label "
+                "leading the sentence or the paragraph does not count): put one in its citation (SOURCED with a quote "
+                "and locator, VERIFIED, BELIEVED or ASSUMED), or list the paper under ## Sources (#725)"
             )
             if changed is None or set(range(line, last + 1)) & changed.get(p, set()):
                 problems.append(bad)
@@ -396,6 +396,11 @@ QUOTED = re.compile(r"[\"“][^\"“”\n]*[\"”]")
 QUOTE_MIN_WORDS = 3
 NUMERIC = re.compile(r"\d")
 YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+NOT_A_FINDING = re.compile(rf"{YEAR.pattern}|#\d+|{fulltext.LOCATOR.pattern}", re.I)  # years, issues, locators
+# a sentence's end, on a block whose link texts and quotes are masked; a table row is one claim, its number in another
+# cell (#725)
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[\"“(*_])")
+ANY_LINK = re.compile(r"\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))+\)")  # a relative link (a script, a note) too
 METHOD = re.compile(
     r"\b(method|methods|methodology|we (?:study|studied|use|used|ran|run|train|trained|measure|measured|sample|sampled|collect|"
     r"collected|evaluate|evaluated|compare|compared)|dataset|participants|sample|randomi[sz]ed|controlled|protocol|"
@@ -431,7 +436,7 @@ class Claim:
 
     def kind(self) -> str:
         """'numeric', 'method' or 'limitation' when the claim is one (the abstract cannot back it), else ''."""
-        text = YEAR.sub("", self.context)
+        text = NOT_A_FINDING.sub(" ", self.context)
         for name, rx in (("numeric", NUMERIC), ("method", METHOD), ("limitation", LIMITATION)):
             if rx.search(text):
                 return name
@@ -549,6 +554,18 @@ def _prepared(text: str) -> tuple[str, dict[int, tuple[str, bool]]]:
     return AGAINST.sub(record, text), against
 
 
+def _unquoted(masked: str) -> str:
+    """A _mask'ed block with each quote's text masked too, so a full stop inside a quote ends no sentence."""
+    return QUOTED.sub(lambda m: "Q" * len(m.group(0)), masked)
+
+
+def _sentence_start(masked: str, start: int, end: int) -> int:
+    """Where the sentence holding a citation at `end` starts, not before `start`: one placed right after a full stop
+    belongs to the sentence before it."""
+    head = _unquoted(masked[start:end]).rstrip()
+    return start + max([0, *(m.end() for m in SENTENCE.finditer(head))])
+
+
 def _links(text: str, pages: bool = False) -> Iterator[_Link]:
     """Each paper link (any link with `pages`) of each block of a _prepared `text`, with its label: the first in its
     own part of the citation, else the block's only one."""
@@ -558,8 +575,16 @@ def _links(text: str, pages: bool = False) -> Iterator[_Link]:
         masked = _mask(block)
         starts = [m.start() for m in every]
         groups = _groups(masked)
-        # a citation holds a link or a label; any other parenthesis is an aside inside the claim's words (#725)
-        cited = [g for g in groups if any(g[0] < x < g[1] for x in starts) or LABEL.search(masked[g[0] : g[1]])]
+        # a citation holds a link (a relative one too) or a label, or is a link's target; any other parenthesis is an
+        # aside inside the claim's words (#725)
+        cites = [x.start() for x in ANY_LINK.finditer(masked)]
+        cited = [
+            g
+            for g in groups
+            if any(g[0] < x < g[1] for x in cites)
+            or LABEL.search(masked[g[0] : g[1]])
+            or masked[g[0] - 1 : g[0]] == "]"
+        ]
         labels = set(LABEL.findall(LINK.sub(" ", block)))
         prev_end, prev_group, words = 0, None, ""
         for i, m in enumerate(links):
@@ -568,8 +593,11 @@ def _links(text: str, pages: bool = False) -> Iterator[_Link]:
                 s, e = _segment(masked, group, m.start(), starts)
                 before = ""  # a later source of one citation shares the first's words, not its quote
                 if group != prev_group:
-                    # a quote before an earlier citation (a docs page, another paper) belongs to that one
+                    # a quote or a number before an earlier citation (a docs page, another paper, a script) is that
+                    # one's; an aside ends the claim too unless it is in the citation's own sentence
                     start = max([prev_end, *(g[1] for g in cited if g[1] <= group[0])])
+                    own = _sentence_start(masked, start, group[0])
+                    start = max([start, *(g[1] for g in groups if g[1] <= own)])
                     before = words = block[start : group[0]]
                 prev_end, prev_group = max(prev_end, group[1]), group
             else:  # the link opens the claim: '[T](url) (A 2026): on 116 questions ... SOURCED (abstract)' (#725)
@@ -616,9 +644,6 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
 # link under a Sources, References or Bibliography heading is the note's bibliography.
 HEADING = re.compile(r"^(#{1,6})[ \t]")
 BIBLIOGRAPHY = re.compile(r"^#{1,6}[ \t]+(?:\d+\.?[ \t]*)?(?:Sources|References|Bibliography)\b[^,;:]*$", re.I)
-# on a masked block, where link text holds no end; a table row is one claim, its number in another cell
-SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[\"“(*_])")
-NOT_A_FINDING = re.compile(rf"{YEAR.pattern}|#\d+|{fulltext.LOCATOR.pattern}", re.I)  # years, issues, locators
 
 
 def _bibliography(text: str) -> set[int]:
@@ -643,7 +668,7 @@ def unlabelled(path: Path, text: str) -> list[tuple[int, int, str]]:
     for x in _links(text):
         if x.label or x.line in sources:
             continue
-        masked = _mask(x.block)
+        masked = _unquoted(_mask(x.block))
         start = max([0, *(c.end() for c in SENTENCE.finditer(masked) if c.end() <= x.link.start())])
         end = next((c.start() for c in SENTENCE.finditer(masked) if c.start() >= x.link.end()), len(masked))
         if NUMERIC.search(NOT_A_FINDING.sub(" ", LINK.sub(" ", x.block[start:end]))):
