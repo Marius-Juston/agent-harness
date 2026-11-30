@@ -560,3 +560,63 @@ def test_a_cached_full_text_from_before_levels_still_reads(tmp_path):
     ft, _ = client(tmp_path, Net({})).full_text("2607.00001")
     found = ft.locate("§3") if ft else None
     assert found and "six verifiers" in found[1]
+
+
+# ---- numbers survive: math, table cells, footnotes (#698) ----
+
+LATEXML_NUMBERS = """<html><body><article><section><h2>6 Results</h2>
+<p>The big model reaches <math alttext="28.4" display="inline"><semantics><mn>28.4</mn>
+<annotation encoding="application/x-tex">28.4</annotation></semantics></math> BLEU on ACL 2024<span class="ltx_note
+ltx_role_footnote"><sup class="ltx_note_mark">4</sup><span class="ltx_note_outer"><span class="ltx_note_content"><sup
+class="ltx_note_mark">4</sup><span class="ltx_tag ltx_tag_note">4</span>https://2024.aclweb.org/</span></span></span>.</p>
+<table class="ltx_equation ltx_eqn_table"><tr><td class="ltx_eqn_cell"></td><td class="ltx_eqn_cell"><math
+alttext="\\mathrm{Attention}(Q,K,V)=\\mathrm{softmax}(\\frac{QK^{T}}{\\sqrt{d_{k}}})V" display="block"><semantics><mi>A</mi>
+</semantics></math></td><td class="ltx_eqn_eqno">(1)</td></tr></table>
+<table class="ltx_tabular"><tr><th rowspan="2">Model</th><td colspan="2">BLEU</td><td></td><td colspan="2">FLOPs</td></tr>
+<tr><td>EN-DE</td><td>EN-FR</td><td></td><td>EN-DE</td><td>EN-FR</td></tr>
+<tr><th>Deep-Att + PosUnk</th><td></td><td>39.2</td><td></td><td></td><td><math alttext="1.0\\cdot 10^{20}">
+<semantics><mn>1.0</mn><mo>⋅</mo><msup><mn>10</mn><mn>20</mn></msup></semantics></math></td></tr>
+</table></section></article></body></html>"""
+
+
+def numbers() -> str:
+    return fulltext.from_markup(LATEXML_NUMBERS, "https://arxiv.org/html/1706.03762").whole()
+
+
+def test_math_reads_as_its_latex_so_an_exponent_is_not_glued_to_its_base():
+    text = numbers()
+    assert "1.0\\cdot 10^{20}" in text and "1020" not in text
+    assert "\\mathrm{Attention}(Q,K,V)=\\mathrm{softmax}(\\frac{QK^{T}}{\\sqrt{d_{k}}})V (1)" in text
+    assert "reaches 28.4 BLEU" in text
+
+
+def test_a_table_row_is_one_line_and_an_empty_cell_keeps_each_number_in_its_column():
+    lines = numbers().splitlines()
+    assert "Model | BLEU [spans 2 columns] | | FLOPs [spans 2 columns]" in lines
+    assert "EN-DE | EN-FR | | EN-DE | EN-FR" in lines
+    assert "Deep-Att + PosUnk | | 39.2 | | | 1.0\\cdot 10^{20}" in lines  # 39.2 under EN-FR, not EN-DE
+    assert not any("|" in ln and "Attention" in ln for ln in lines)  # an equation's layout table has no cells
+
+
+def test_a_footnote_mark_is_never_a_digit_glued_to_the_number_before_it():
+    text = numbers()
+    assert "ACL 2024[^4] [footnote 4: https://2024.aclweb.org/]" in text
+    assert "2024 4" not in text and "20244" not in fulltext.normalise(text)
+
+
+def test_a_quote_of_a_rows_words_still_matches_without_the_cell_bars():
+    assert fulltext.contains(numbers(), "Deep-Att + PosUnk 39.2 1.0\\cdot 10^{20}")
+    assert fulltext.contains(numbers(), "Deep-Att + PosUnk | | 39.2")
+
+
+def test_a_full_text_cached_by_an_older_parser_is_read_again(tmp_path):
+    net = Net({"https://arxiv.org/html/2607.00001": (200, long_html())})
+    client(tmp_path, net).full_text("2607.00001")
+    [path] = (tmp_path / "fulltext").glob("*.json")
+    rec = json.loads(path.read_text())
+    assert rec["format"] == fulltext.FORMAT
+    del rec["format"]
+    path.write_text(json.dumps(rec))
+    assert lit.cached_full_texts(tmp_path) == []  # dev research search skips it too
+    ft, _ = client(tmp_path, net).full_text("2607.00001")
+    assert ft and net.calls == ["https://arxiv.org/html/2607.00001"] * 2
