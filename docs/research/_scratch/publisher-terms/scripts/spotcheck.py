@@ -155,13 +155,46 @@ NEW = {
         "These Terms were last updated in November 2025.",
     ],
 }
+# Added after the PR #748 review (round 1).
+ROUND2 = {
+    "acm_open.txt": [
+        "The Licensed Materials shall not be made available to anyone who is not an Authorized User except as provided for elsewhere in this Agreement.",
+        "minimal, insubstantial amounts",
+        "systematic downloading of the DL",
+        "any significant usage resulting from the use of robots",
+    ],
+    "stm_clause.txt": [
+        "reproduce extracts and quotations from TDM Output as part of original works of authorship, eg research reports, research papers and research articles.",
+        "query-dependent text",
+        "on an externally facing server or website",
+        "In the case of Text and Data Mining at Publisher’s site",
+        "use any robots, spiders, crawlers or other automated downloading programs, algorithms or devices to continuously and automatically search, scrape, extract, deep link, index or disrupt the working of the subscribe Content",
+    ],
+    "stm_summary.txt": ["in response to a Search Query"],
+    "p600_tf_tdm.txt": [
+        "to perform extensive automated searches of content on our platform",
+        "TDM activity on content available on our platform",
+        "If you are planning to carry out TDM activity, we recommend that you contact us to ensure we can provide any access and support you may require.",
+        "you should contact us",
+    ],
+    "p600_tf_ai.txt": [
+        "Protecting content from unauthorized access or use",
+        "Limiting the reproduction of verbatim text",
+    ],
+    "p600_figshare_terms.txt": ["Without prejudice to any Published Content Licence"],
+}
 CHECKS.update(NEW)
+for _name, _quotes in ROUND2.items():
+    CHECKS.setdefault(_name, []).extend(_quotes)
 
-# Terms whose absence from the ACM Open licence section 2.5 reports.
-ABSENT = {"acm_open.txt": r"artificial|machine learning|language model|\bLLM\b|\bAI\b(?! Enabled)"}
+# Terms whose absence sections 2.5 and 2.6 report.
+_AI = r"artificial|intelligen|machine learning|language model|\bLLM\b|\bAI\b(?! Enabled)"
+ABSENT = {"acm_open.txt": _AI, "stm_clause.txt": _AI, "stm_summary.txt": _AI, "p600_tf_tdm.txt": _AI}
 
 
 def norm(s: str) -> str:
+    # The STM PDFs render a hyphen as "-" + soft hyphen + U+2010 ("query-­‐dependent").
+    s = s.replace("-­‐", "-")
     for a, b in (
         ("’", "'"),
         ("‘", "'"),
