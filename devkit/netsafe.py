@@ -93,10 +93,8 @@ def bad_host(url: str, resolve: Resolve | None = None) -> str | None:
     if PRIVATE_HOSTS_OK:
         return None
     host = _connect_host(url)
-    if host is None:
+    if not host:  # unreadable, or no host at all
         return "refused host (unreadable)"
-    if not host:
-        return None  # urllib refuses a URL with no host itself
     if host == "localhost" or host.endswith(".localhost"):  # loopback by RFC 6761, whatever the resolver says
         return PRIVATE
     found = [literal] if (literal := _literal(host)) else (resolve or addresses)(host)

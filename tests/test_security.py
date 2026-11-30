@@ -350,7 +350,9 @@ def test_a_name_is_refused_when_any_address_it_resolves_to_is_private_or_when_it
     assert netsafe.bad_host("https://odd.example.org/x", lambda h: ["not an address"]) is not None
 
 
-@pytest.mark.parametrize("url", ["http://[%3a%3a1]/x", "http://a b/x", "http://127.0.0.1:port/x", "no-scheme"])
+@pytest.mark.parametrize(
+    "url", ["http://[%3a%3a1]/x", "http://a b/x", "http://127.0.0.1:port/x", "no-scheme", "http:///x"]
+)
 def test_a_url_urllib_cannot_read_is_refused(url):
     assert netsafe.bad_host(url, unresolvable) == "refused host (unreadable)"
 
