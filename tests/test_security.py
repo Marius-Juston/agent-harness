@@ -11,6 +11,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import string
 import subprocess
 import threading
@@ -412,6 +413,11 @@ def test_production_code_never_opts_in_to_private_hosts():
     assert OPT_IN.search("netsafe.PRIVATE_HOSTS_OK = True") and not OPT_IN.search("if PRIVATE_HOSTS_OK == x:")
 
 
+def public_dns(host, port, *args, **kwargs):
+    """getaddrinfo that puts every name at one public address: a test whose opener is faked does no DNS (#746)."""
+    return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.215.14", port or 0))]
+
+
 def test_citecheck_fetches_through_the_guarded_opener(monkeypatch):
     seen = []
 
@@ -419,7 +425,7 @@ def test_citecheck_fetches_through_the_guarded_opener(monkeypatch):
         seen.append(req.full_url)
         raise urllib.error.URLError("offline")
 
-    monkeypatch.setattr(netsafe, "addresses", public)
+    monkeypatch.setattr(socket, "getaddrinfo", public_dns)
     monkeypatch.setattr(netsafe.OPENER, "open", refuse)
     assert citecheck._get("https://example.org/x")[0] == 0 and seen == ["https://example.org/x"]
     assert any(isinstance(h, netsafe.HttpOnlyRedirects) for h in netsafe.OPENER.handlers)
@@ -441,7 +447,7 @@ def test_a_body_cut_short_is_a_network_failure_not_a_crash(monkeypatch):
         def read(self, cap):
             raise http.client.IncompleteRead(b"partial", 12)
 
-    monkeypatch.setattr(netsafe, "addresses", public)
+    monkeypatch.setattr(socket, "getaddrinfo", public_dns)
     monkeypatch.setattr(netsafe.OPENER, "open", lambda req, timeout: Cut())
     status, _, body = netsafe.http_get("https://example.org/x", ua="ua")
     assert status == 0 and "IncompleteRead" in body
