@@ -489,9 +489,7 @@ def _segment(masked: str, group: tuple[int, int], at: int, starts: list[int] | N
             cuts.append(i)
     cuts.append(group[1] - 1)
     parts = list(itertools.pairwise(cuts))
-    k = next((i for i, (a, b) in enumerate(parts) if a < at < b), None)
-    if k is None:
-        return group[0] + 1, group[1] - 1
+    k = next(i for i, (a, b) in enumerate(parts) if a < at < b)  # `at` is inside the group and no ';'
     end = parts[k][1]
     for a, b in parts[k + 1 :] if starts is not None and not LABEL.search(masked, *parts[k]) else []:
         if any(a < x < b for x in starts):

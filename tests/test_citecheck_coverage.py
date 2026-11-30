@@ -207,6 +207,35 @@ def test_a_quote_two_sentences_before_its_citation_is_still_the_claims():
     assert c.quote.startswith("Repeated runs") and c.kind() == "numeric"
 
 
+def test_an_aside_is_skipped_only_in_the_citations_own_sentence():
+    """An aside after an earlier citation still ends the claim when it sits in an earlier sentence; one inside the
+    citation's sentence does not, even after an earlier link or with a full stop inside the citation."""
+    [c] = found(f"- X (BELIEVED). An aside (12 runs) came first. Then it rose (SOURCED, [T]({URL}), abstract).\n")
+    assert c.kind() == ""
+    [c] = found(f"- See [s.py](_scratch/s.py). Rates went 3 to 18 (aside) (SOURCED, Goo, [T]({URL}), abstract).\n")
+    assert c.kind() == "numeric"
+    [c] = found(f"- Rates went 3 to 18 (an aside) per run (SOURCED, [T]({URL}), abstract. Read twice).\n")
+    assert c.kind() == "numeric"
+
+
+def test_a_paragraph_that_opens_with_the_quote_keeps_it():
+    [c] = found(f'"Repeated runs differ widely in cost" (SOURCED, [T]({URL}), §2).\n')
+    assert c.quote == "Repeated runs differ widely in cost"
+
+
+def test_a_paper_quote_holding_code_reads_it_as_elided_and_a_page_quote_keeps_it():
+    text = '- The type matters: "The `Sub` type counts more" (SOURCED, [{}]({}), §2).\n'
+    [c] = found(text.format("T", URL))
+    assert c.quote == "The … type counts more"
+    [page] = citecheck.claims(Path("n.md"), text.format("Docs", "https://example.org/d"), pages=True)
+    assert page.quote == "The Sub type counts more"
+
+
+def test_a_page_link_outside_a_citation_is_not_a_page_claim():
+    text = '- [Docs](https://example.org/d) says "the page says so in words" SOURCED.\n'
+    assert citecheck.claims(Path("n.md"), text, pages=True) == []
+
+
 def test_issue_numbers_and_locators_are_not_a_claims_numbers():
     """harness-gap-survey.md:43: 'A red-team set for #509 can borrow ...' is not a numeric claim."""
     [c] = found(f"- A red-team set for #509 can borrow its structure, see §3 (SOURCED, [T]({URL}), abstract).\n")
@@ -249,6 +278,15 @@ def test_a_sources_heading_with_more_words_after_a_comma_is_body_text():
 def test_only_the_links_sentence_counts():
     text = f"- We ran 12 trials. Grep is a fine default ([Sen 2026]({URL})). It took 3 days.\n"
     assert citecheck.unlabelled(Path("n.md"), text) == []
+    text = f"- We ran 12 trials. [Sen 2026]({URL}) finds grep a fine default.\n"  # the link opens its sentence
+    assert citecheck.unlabelled(Path("n.md"), text) == []
+    text = f'- We ran trials. Grep won 12 "times. In" a row ([Sen 2026]({URL})). Done.\n'  # a quote ends no sentence
+    assert [line for line, _, _ in citecheck.unlabelled(Path("n.md"), text)] == [1]
+
+
+def test_a_higher_heading_ends_the_sources_section():
+    text = f"## Sources\n- [A]({URL}), 3 runs.\n# Appendix\n- Grep won 3 of 4 runs ([Sen 2026]({URL})).\n"
+    assert [line for line, _, _ in citecheck.unlabelled(Path("n.md"), text)] == [4]
 
 
 def test_an_unlabelled_numeric_link_is_a_problem_on_a_touched_line_and_a_note_elsewhere(tmp_path, monkeypatch):
