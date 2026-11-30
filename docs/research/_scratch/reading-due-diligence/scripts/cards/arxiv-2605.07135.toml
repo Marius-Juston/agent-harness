@@ -1,0 +1,18 @@
+paper = "arXiv:2605.07135"
+title = "Demystifying and Detecting Agentic Workflow Injection Vulnerabilities in GitHub Actions"
+version = "unknown"
+read = { date = "2026-11-30", copy = "arxiv-html", sections = ["I", "VI-B"] }
+
+[f.workflows]
+kind = "population"
+value = "13,392 agentic workflows from 10,792 repositories"
+at = "I"
+quote = "We evaluate TaintAWI on 13,392 real-world agentic workflows from 10,792 repositories"
+
+[f.exploitable]
+kind = "effect"
+population = "workflows"
+given = "TaintAWI reports, manually reviewed under the authors' threat model"
+value = "519 reported, 496 exploitable, 23 false positives, precision 95.6%"
+at = "VI-B"
+quote = "We manually reviewed all reported cases and found that 496 were exploitable under our threat model, while 23 were false positives"
