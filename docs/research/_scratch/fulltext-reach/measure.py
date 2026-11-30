@@ -14,9 +14,9 @@ Run from the repository root: `nice -n 19 uv run python docs/research/_scratch/f
 
 import io
 import json
-import re
 import sys
 import tarfile
+import urllib.parse
 from pathlib import Path
 
 from devkit import lit
@@ -42,8 +42,8 @@ def kind_of(ft) -> str:
     """Where the text came from and so how well its tables and math read."""
     if ft is None:
         return "none"
-    host = re.sub(r"^https?://([^/]+).*", r"\1", ft.url)
-    if "arxiv.org" in host:
+    host = urllib.parse.urlsplit(ft.url).hostname or ""
+    if host == "arxiv.org" or host.endswith(".arxiv.org"):
         return f"arxiv-{ft.kind}"
     if ft.kind == "xml":
         return "jats-xml"
