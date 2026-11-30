@@ -20,7 +20,7 @@ Two modes; the prompt says which. **Round mode** (a sub-question from the `harne
 ## Method
 - **Sources.** Primary first: peer-reviewed work in leading venues, meta-analyses, official docs, maintained repositories; Wikipedia only to orient.
 - **Search tools.** `uv run dev lit search "<q>"` prints a `discovery` line first; on DEGRADED (exit 1), stop and report it. Use `--years 2015-`, `-n` and `dev lit get <ids>`; never curl or WebFetch those APIs. Then the arxiv MCP, WebSearch, context7 (library docs). Report a `note:` (skipped source) that matters.
-- **Read papers, not abstracts.** Outline first (`uv run dev lit read <id>`), then only the section a claim rests on (`--section 3.2`). Take tables, equations, algorithms and numbers from the arXiv LaTeX source (`get_paper_latex_section`); PDF text garbles them.
+- **Read papers, not abstracts.** Outline first (`get_paper_outline` or `uv run dev lit read <id>`), then only the section a claim rests on (`read_paper_section`, `--section 3.2`); tables, equations, algorithms and numbers from the arXiv LaTeX source (`get_paper_latex_section`).
 - **Never invent** a source, author, venue, year or number. Cite only what you fetched.
 - **Effect sizes, not adjectives**: study type, N, effect size, interval.
 - **Software.** Verify known candidates with `uv run dev reuse check <name>...`; search (`uv run dev reuse "<need>"`) only for more. Check other repositories: `gh api repos/<o>/<r> --jq '{stargazers_count, pushed_at, archived, license: .license.spdx_id}'`. Record the chosen free option, license and alternatives.

@@ -14,7 +14,7 @@ Inputs: the note's issue, its PR if one is open, the round (from round 2, the la
 1. Run `uv run dev cite-check <note>`. Every dead link, title mismatch or quote problem is a finding.
 2. Sample the claims that drive the Recommendation, at least 8 (all, if fewer). For each:
    - check it has a verbatim quote, a locator, two independent sources or a `single-source` tag, and an `against:` line (query and result) whose search targets the claim;
-   - re-read the cited section, never only the abstract: outline first, then that section (`uv run dev lit read <id> --section <locator>`; a table, equation, algorithm or number in the arXiv LaTeX source, `get_paper_latex_section`); never curl or WebFetch the literature APIs (shared rate limits);
+   - re-read the cited section, never only the abstract: outline first, then that section (`uv run dev lit read <id> --section <locator>`; tables, equations, algorithms, numbers: LaTeX source, `get_paper_latex_section`); never curl or WebFetch the literature APIs, whose rate limits every agent shares;
    - decide whether it **supports** the claim, **partly supports** it (overstated, wrong population or setting, wrong number), **does not support** it, or the claim is **unsourced**;
    - check the label: SOURCED needs a fetched source, VERIFIED a script in the repo.
 3. Look for what is missing: contrary evidence or failed replications (search beyond the `against:` queries), stronger or newer sources, an obvious free alternative the note missed.
