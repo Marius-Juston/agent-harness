@@ -13,6 +13,10 @@ import tarfile
 
 from devkit import fulltext, lit
 
+SOURCE_PROBES = {  # the same table rows and equation in the e-print's LaTeX
+    "1706.03762": [r"Deep-Att \+ PosUnk", r"\\mathrm\{Attention\}\(Q"],
+    "2501.10120": [r"ICLR 2023\s*&"],
+}
 PROBES = {
     "1706.03762": [r"Deep-Att \+ PosUnk", r"Attention}?\s*\(\s*Q"],  # Table 2 (BLEU, FLOPs); Eq. 1
     "1707.06347": [r"L\s*CLIP\s*\(", r"Algorithm 1"],  # Eq. 7; Algorithm 1
@@ -52,6 +56,9 @@ def main() -> None:
         body = "\n".join(tex.values())
         wraps_pdf = bool(re.search(r"\\includepdf", body)) and "\\section" not in body
         print(f"== {aid}: e-print {'wraps a PDF, no LaTeX' if wraps_pdf else f'{len(tex)} .tex files'}")
+        for pat in SOURCE_PROBES.get(aid, []):
+            m = re.search(pat, body)
+            print(f"  tex  /{pat}/: {body[m.start() : m.start() + 220].replace(chr(10), ' / ') if m else 'NOT FOUND'}")
         for pat in pats:
             for kind, t in texts.items():
                 m = re.search(pat, t)
