@@ -88,18 +88,23 @@ TEXT_MACROS = [latex2text.MacroTextSpec(name, simplify_repl="") for name in SILE
 # ---- the archive, read in memory under caps ----
 
 
-class _Capped:
+class _Capped(io.RawIOBase):
     """A stream that refuses to give more than `cap` bytes in all (a decompression bomb stops at the cap)."""
 
     def __init__(self, f: io.BufferedIOBase, cap: int) -> None:
+        super().__init__()
         self.f, self.cap, self.n = f, cap, 0
 
-    def read(self, size: int = -1) -> bytes:
-        data = self.f.read(size if size >= 0 else self.cap + 1 - self.n)
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, b) -> int:
+        data = self.f.read(min(len(b), self.cap + 1 - self.n))
         self.n += len(data)
         if self.n > self.cap:
             raise OverflowError(f"unpacks to over {self.cap} bytes")
-        return data
+        b[: len(data)] = data
+        return len(data)
 
 
 def files(blob: bytes) -> tuple[dict[str, str], str]:
@@ -527,7 +532,7 @@ def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:
         return None, f"{ident} is not an arXiv paper: only arXiv e-prints carry LaTeX source"
     url = URL.format(aid)
     path = c.dir / "eprint" / (hashlib.sha256(aid.encode()).hexdigest()[:32] + ".json")
-    rec = None
+    rec: dict | None = None
     with contextlib.suppress(FileNotFoundError, json.JSONDecodeError, KeyError, TypeError):
         rec = json.loads(path.read_text())
         if c.clock() - rec["t"] >= lit.CACHE_DAYS * 86400:

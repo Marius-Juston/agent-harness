@@ -156,6 +156,9 @@ def test_a_tex_file_over_its_cap_is_skipped_and_too_many_files_are_refused(monke
     monkeypatch.setattr(eprint, "MAX_MEMBERS", 3)
     tex, why = eprint.files(tar_gz({f"{i}.tex": b"x" for i in range(5)}))
     assert tex == {} and "over 3 files" in why
+    monkeypatch.setattr(eprint, "MAX_TEXT", 1_500)
+    tex, why = eprint.files(tar_gz({"a.tex": b"x" * 900, "b.tex": b"y" * 900}))
+    assert tex == {} and "hold over 1500 bytes" in why
 
 
 # ---- one document ----
@@ -250,8 +253,22 @@ def test_subfloat_captions_and_appendix_and_section_numbering():
     assert [h for h, _ in src.text.sections] == ["", "1 One", "Unnumbered", "A Extra"]
 
 
+def test_subequations_number_their_lines_a_b_and_captionof_counts_a_table():
+    doc = r"""\begin{document}\begin{equation}z\end{equation}
+\begin{subequations}\label{eq:pair}\begin{align}p &= 1\\ q &= 2\end{align}\end{subequations}
+\begin{equation}r\end{equation}
+\begin{minipage}{x}\captionof{table}{Outside a float}\end{minipage}\begin{table}\caption{Next}\end{table}
+\end{document}"""
+    src = eprint.parse(doc, URL)
+    assert [e.name() for e in src.envs] == ["Eq. 1", "Eq. 2 [eq:pair]", "Eq. 2a, 2b", "Eq. 3", "Table 2"]
+    pair = src.find("Eq. 2")
+    assert pair is not None and pair.rows == [["p = 1"], ["q = 2"]] and src.find("Eq. 2b") is not None
+
+
 def test_a_table_reads_as_rows_of_cells_with_macros_read_as_text():
-    rows = source().find("Table 2").rows
+    env = source().find("Table 2")
+    assert env is not None
+    rows = env.rows
     assert ["Deep Att plus PosUnk", "", "39.2", "", "1.0·10^20"] in rows
     assert ["Sieve (big)", "28.4", "41.8", "2.3·10^19"] in rows  # \ours, \textbf, \multicolumn
     assert not any("Ghost" in c for r in rows for c in r)  # a commented-out row
@@ -296,6 +313,14 @@ def test_lit_read_source_without_latex_says_why_and_caches_it(tmp_path, answer, 
 def test_lit_read_source_of_a_doi_without_an_arxiv_id_says_so(tmp_path):
     code, out = eprint.read(client(tmp_path, Net({})), "10.1000/x")
     assert code == 1 and "not an arXiv paper" in out
+    net = Net({URL: (200, paper())})
+    assert eprint.read(client(tmp_path, net), f"10.48550/arXiv.{ID}")[0] == 0 and net.calls == [URL]
+
+
+def test_a_transient_eprint_answer_is_not_cached(tmp_path):
+    net = Net({URL: (503, b"")})
+    code, out = eprint.read(client(tmp_path, net), ID)
+    assert code == 1 and "try again later" in out and not list((tmp_path / "eprint").glob("*.json"))
 
 
 def test_lit_read_source_is_an_option():
@@ -393,6 +418,13 @@ def test_an_unreachable_eprint_falls_back_and_a_figure_or_section_never_asks_for
     assert asked == []
 
 
+def test_a_quote_without_a_number_outside_the_cells_falls_back_to_the_full_text():
+    problems, notes, _ = check("We compare models. We compare", "Table 2")
+    assert problems == [] and "a quote without a number" in notes[0]
+    problems, _, _ = check("We contrast nothing at all here", "Table 2")
+    assert "quote not found in the full text" in problems[0]
+
+
 def test_the_eprint_is_read_once_per_paper_per_run():
     asked = []
     claims = [claim("Base 12.5 30.1", "Table 1"), claim("Deep Att plus PosUnk | | 39.2", "Table 2")]
@@ -401,7 +433,9 @@ def test_the_eprint_is_read_once_per_paper_per_run():
     )
     assert problems == [] and asked == [ID]
     asked.clear()  # a claim that fails before its cells matter (too short, no quote) never fetches the e-print
-    citecheck.check_quotes([claim("39.2", "Table 2")], lambda _id: (HTML, ""), sources=lambda i: asked.append(i))
+    citecheck.check_quotes(
+        [claim("39.2", "Table 2")], lambda _id: (HTML, ""), sources=lambda i: asked.append(i) or (None, "")
+    )
     assert asked == []
 
 
@@ -422,6 +456,7 @@ def test_any_span_of_cells_quoted_with_its_bars_holds_and_never_across_an_empty_
     src = eprint.parse(f"\\begin{{document}}\\begin{{table}}\\caption{{T}}\\begin{{tabular}}{{l}}{row}"
                        "\\end{tabular}\\end{table}\\end{document}", URL)  # fmt: skip
     env = src.find("Table 1")
+    assert env is not None
     i = data.draw(st.integers(0, len(full) - 2))
     span = full[i : data.draw(st.integers(i + 1, len(full) - 1)) + 1]
     filled = [c for c in span if c]
