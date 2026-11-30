@@ -520,6 +520,36 @@ def test_the_research_skill_says_what_reconsider_means_within_two_audits():
     assert "the lead asks the owner before integrating a changed Recommendation" in audit
 
 
+# #727: a numeric claim is written from quotes of the values it needs. Li et al. 2026's +14.8 recall came from a
+# prompt naming the specific outcomes to extract, not from a generic field list (the #737 audit); TICK (arXiv
+# 2410.03608) gains from instruction-specific yes/no checklists. 'Avoid inaccuracy' prompts raised overgeneralisation
+# (Peters and Chin-Yee 2025), so neither text asks for accuracy.
+NUMERIC_TARGETS = {  # the kind of value a claim may need -> its example in the text
+    "design": "(randomised trial)",
+    "N with its denominator and phase": "(287 of 312, phase II)",
+    "population": "(adults over 65)",
+    "condition": "(retrieval on)",
+    "effect with its interval": "(+4.1 [2.0, 6.2])",
+    "the authors' stated limitation": "(single site)",
+    "arXiv version": "(v2)",
+}
+
+
+@pytest.mark.parametrize("rel", ["agents/researcher.md", "skills/research/SKILL.md"])
+def test_a_numeric_claim_names_its_own_targets_and_is_written_from_their_quotes(rel):
+    _, body = frontmatter.read(PLUGIN / rel)
+    text = " ".join(body.split())
+    start = text.find("numeric claim")
+    rule = (
+        text[start : text.find(" the claim", text.find("then write", start)) + len(" the claim")] if start >= 0 else ""
+    )
+    for target, example in NUMERIC_TARGETS.items():
+        assert f"{target} {example}" in rule, target
+    assert "the exact values this claim needs, not a generic list, as yes/no targets" in rule
+    assert re.search(r"[Qq]uotes? each, then writes? the claim", rule)  # the quote first, then the claim from it
+    assert "accura" not in body.lower()
+
+
 def test_the_architect_starts_from_dev_arch_before_any_deep_analysis():
     """#660: `dev arch` (#527) measures contracts, the largest cycle, hotspots and the ceiling; step 1 works from it."""
     _, body = frontmatter.read(PLUGIN / "agents/architect.md")
