@@ -18,7 +18,7 @@ import re
 import urllib.parse
 from collections.abc import Callable
 
-from devkit import config, fulltext, netsafe
+from devkit import config, fulltext
 
 LOCATOR_RATES = {"unpaywall": (1.0, 1.0), "core": (0.1, 1.0)}
 READER = 2  # bump when full_text may reach a copy it once found none for: a cached 'none' of an older one is re-read
@@ -85,16 +85,20 @@ def title_url(title: str, select: str) -> str:
 
 
 def read_copy(
-    fetch: Callable[[str, str], tuple[int, bytes]], src: str, url: str, text: str
+    fetch: Callable[[str, str], tuple[int, bytes]],
+    src: str,
+    url: str,
+    text: str,
+    refused: Callable[[str], str | None],
 ) -> tuple[fulltext.FullText | None, str, list[Copy]]:
     """(the full text of one candidate copy, else None and why not, and for a landing page the copies its meta tags
     name, to try next). `text` already in hand is read as is; else `url` is fetched through `fetch(bucket, url)`
-    (lit's shared buckets) unless netsafe refuses its scheme. A PDF, Europe PMC's XML or a page under
-    fulltext.MIN_WORDS is not a paper."""
+    (lit's shared buckets) unless `refused(url)` (netsafe.refused: its scheme, or a private host, #746) says why not.
+    A PDF, Europe PMC's XML or a page under fulltext.MIN_WORDS is not a paper."""
     links: list[Copy] = []
     if text:
         ft: fulltext.FullText | None = fulltext.from_text(text, url)
-    elif why := netsafe.bad_scheme(url):
+    elif why := refused(url):
         return None, f"{url}: {why}", []
     else:
         status, body = fetch(src, url)

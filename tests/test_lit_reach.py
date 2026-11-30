@@ -8,15 +8,15 @@ import pytest
 
 from devkit import fulltext, lit, oa
 from tests.test_fulltext import pdf_bytes
-from tests.test_lit import EPMC, OA, Clock
+from tests.test_lit import EPMC, OA, Clock, public
 
 SECTION = "the operators ignored most alarms once the false alarm rate was high in every plant"
 PAPER_LINES = ["1 Introduction", *[SECTION] * 70, "2 Results", "Operators ignored 41 of 60 alarms."]
 
 
-def client(tmp_path, answers: dict, env: dict | None = None):
-    """A Client answering from `answers` (URL prefix -> (status, str or bytes body), first matching prefix wins);
-    returns (client, every URL asked, in order)."""
+def client(tmp_path, answers: dict, env: dict | None = None, resolve=public):
+    """A Client answering from `answers` (URL prefix -> (status, str or bytes body), first matching prefix wins), its
+    hosts resolved by `resolve`; returns (client, every URL asked, in order)."""
     calls: list[str] = []
 
     def answer_bytes(url: str, headers: dict) -> tuple[int, dict, bytes]:
@@ -29,7 +29,9 @@ def client(tmp_path, answers: dict, env: dict | None = None):
         return status, hdrs, body.decode()
 
     clock = Clock()
-    c = lit.Client(tmp_path, get=answer, get_bytes=answer_bytes, clock=clock, sleep=clock.sleep, env=env or {})
+    c = lit.Client(
+        tmp_path, get=answer, get_bytes=answer_bytes, clock=clock, sleep=clock.sleep, env=env or {}, resolve=resolve
+    )
     return c, calls
 
 
@@ -154,6 +156,24 @@ def test_a_refused_scheme_from_a_meta_tag_is_named_never_fetched(tmp_path):
     ft, why = c.full_text("10.1000/s")
     assert ft is None and "ftp://repo.example.org/3.pdf: refused URL scheme 'ftp'" in why
     assert not [u for u in calls if u.startswith("ftp:")]
+
+
+@pytest.mark.parametrize("target", ["http://127.0.0.1/3.pdf", "http://[::1]/3.pdf", "http://169.254.169.254/latest",
+                                    "http://localhost:8080/3.pdf", "https://intranet.example.org/3.pdf"])  # fmt: skip
+def test_a_meta_tag_naming_a_private_host_is_named_never_fetched(tmp_path, target):
+    """A landing page's citation_pdf_url is page content: one naming loopback, the LAN or a cloud metadata service
+    (a literal address, localhost, or a name that resolves to one) is refused before any request (#746)."""
+    page = "https://repo.example.org/item/7"
+    answers = {OA: (200, record("10.1000/p", oa_url=page)), target: (200, b"%PDF-1.4"),
+               page: (200, f'<meta name="citation_pdf_url" content="{target}"><p>Abstract only.</p>')}  # fmt: skip
+
+    def resolve(host: str) -> list[str]:
+        return ["10.0.0.5"] if host == "intranet.example.org" else public(host)
+
+    c, calls = client(tmp_path, answers, resolve=resolve)
+    ft, why = c.full_text("10.1000/p")
+    assert ft is None and f"{target}: refused host (private address)" in why
+    assert page in calls and target not in calls
 
 
 def test_a_broken_pdf_behind_a_landing_page_is_named_unreadable(tmp_path):

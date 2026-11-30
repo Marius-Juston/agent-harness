@@ -672,6 +672,7 @@ class Client:
     sleep: Callable[[float], None] = time.sleep
     env: dict[str, str] = field(default_factory=lambda: dict(os.environ))
     rng: random.Random = field(default_factory=random.Random)
+    resolve: netsafe.Resolve = netsafe.addresses  # host -> addresses, to refuse a copy on a private host (#746)
     # Another tool's sources (dev reuse) share this cache, buckets and backoff with their own rates, keys and auth.
     rates: dict[str, tuple[float, float]] = field(default_factory=lambda: RATES)
     keys: dict[str, str] = field(default_factory=lambda: KEYS)
@@ -973,7 +974,7 @@ class Client:
                 for src, url, text in links:
                     if url not in seen:
                         seen.add(url)
-                        ft, why, more = oa.read_copy(self._fetch_bytes, src, url, text)
+                        ft, why, more = oa.read_copy(self._fetch_bytes, src, url, text, self._refused)
                         if ft:
                             return ft, ""
                         tried.append(why)
@@ -982,6 +983,9 @@ class Client:
         if transient:  # a locator that may know a copy did not answer: retry later rather than cache 'none'
             raise SourceError("; ".join(tried + transient))
         return None, "; ".join(tried) or "no open-access copy"
+
+    def _refused(self, url: str) -> str | None:
+        return netsafe.refused(url, self.resolve)
 
     def _by_title(self, paper: Paper, transient: list[str]) -> Paper:
         """`paper` filled from an OpenAlex work of exactly its title that has a DOI or an arXiv id, when one exists."""
