@@ -21,6 +21,7 @@ SRC = "https://github.com/Marius-Juston/agent-harness"
 PIN = {"harness-ops@agent-harness": "Marius-Juston/agent-harness@v0.1.1", "astral@astral-sh": "astral-sh/x"}
 HERE = Path("/p")
 PLUGIN_SRC = Path(__file__).resolve().parents[1] / "plugins/harness-ops"
+HOOK = Path(__file__).resolve().parents[1] / "template/.claude/hooks/plugin_check.py"
 
 
 def tags(*names):
@@ -172,7 +173,8 @@ FAKE_CLAUDE = """#!{python}
 # A stub `claude` CLI: install records in $FAKE_CLAUDE_STATE, every call logged there with its working directory. A
 # call starting with $FAKE_CLAUDE_FAIL fails, prints $FAKE_CLAUDE_FAIL_MSG and changes nothing. Removing a marketplace
 # at user scope leaves the project installs (the projects' settings still declare it); removing it in every scope
-# drops them all. A project-scope uninstall fails, as the real one does, where no install is recorded for the cwd.
+# drops them all. A project-scope uninstall fails, as the real one does, where no install is recorded for the cwd. An
+# install records `on_install`, at the cwd when that names no projectPath.
 import json, os, sys
 path = os.environ["FAKE_CLAUDE_STATE"]
 with open(path) as f:
@@ -195,8 +197,12 @@ elif args[:3] == ["plugin", "marketplace", "remove"] and "--scope" not in args:
     state["installed"] = [r for r in state["installed"] if not r["id"].endswith("@" + args[3])]
 elif args[:2] == ["plugin", "uninstall"]:
     state["installed"] = [r for r in state["installed"] if r.get("projectPath") != os.getcwd()]
-elif args[:2] == ["plugin", "install"] and state["on_install"] not in state["installed"]:
-    state["installed"].append(state["on_install"])
+elif args[:2] == ["plugin", "install"]:
+    record = state["on_install"]
+    if record.get("scope") == "project" and "projectPath" not in record:
+        record = dict(record, projectPath=os.getcwd())
+    if record not in state["installed"]:
+        state["installed"].append(record)
 with open(path, "w") as f:
     json.dump(state, f)
 """
@@ -373,6 +379,29 @@ def test_repin_from_a_worktree_runs_in_the_main_checkout_and_keeps_both_settings
     assert repin and set(repin) == {str(stub_project.project)}
     for d in (worktree, stub_project.project):
         assert "extraKnownMarketplaces" in json.loads((d / ".claude/settings.json").read_text())
+
+
+def test_setup_installs_for_this_project_when_only_another_project_holds_an_install(stub_project, capsys):
+    """#705: installed_plugins.json held only another project's install, so Claude Code loaded none of the plugin's
+    agents or hooks here; setup's install records this project's path and doctor then passes."""
+    elsewhere = OTHER | {"installPath": str(stub_project.pinned)}
+    at_cwd = RECORD | {"installPath": str(stub_project.pinned)}
+    stub_project.state.write_text(json.dumps({"calls": [], "installed": [elsewhere], "on_install": at_cwd}))
+    assert setup.setup() == 0
+    assert {r.get("projectPath") for r in _installs(stub_project)} == {"/elsewhere", str(stub_project.project)}
+    assert "ok   Claude Code plugin harness-ops@agent-harness installed" in capsys.readouterr().out
+
+
+def test_setup_from_a_worktree_installs_for_the_main_checkout(stub_project, tmp_path, monkeypatch):
+    """#705: an install from a worktree records the worktree, which loads nothing once the worktree is removed
+    (VERIFIED on Claude Code 2.1.332), so the plugin steps run in the main checkout."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    at_cwd = RECORD | {"installPath": str(stub_project.pinned)}
+    stub_project.state.write_text(json.dumps({"calls": [], "installed": [], "on_install": at_cwd}))
+    monkeypatch.setattr(setup, "root", lambda: worktree)
+    setup.setup()
+    assert [r["projectPath"] for r in _installs(stub_project)] == [str(stub_project.project)]
 
 
 def test_setup_names_the_failed_step_when_it_suggests_repin_all(stub_project, monkeypatch, capsys):
@@ -653,6 +682,34 @@ def test_real_cli_setup_in_an_unpinned_project_after_another_pinned_the_marketpl
     out = capsys.readouterr().out
     assert "FAIL" not in out, out
     assert "v0.1.1" in out and "pins no ref" in out
+
+
+@pytest.mark.slow  # about 4 s
+def test_real_cli_setup_installs_where_only_another_project_did_and_the_session_hook_goes_quiet(
+    real_cli, tmp_path, monkeypatch
+):
+    """#705: B holds the only install and A's committed settings enable the plugin, so a session in A loads none of
+    it and the project settings' SessionStart hook says so. Setup's plugin steps, run from A's worktree, record A's
+    main checkout; the hook is then silent in A and in the worktree."""
+    settings = {"enabledPlugins": {"harness-ops@agent-harness": True}}
+    a, b = _project(tmp_path / "a", settings), _project(tmp_path / "b", settings)
+    monkeypatch.setattr(setup, "root", lambda: b)
+    real_cli.claude(b, "plugin", "marketplace", "add", "fake/src@v0.1.1")
+    real_cli.claude(b, *INSTALL)
+    worktree = tmp_path / "wt"
+    _git("worktree", "add", "-q", str(worktree), "-b", "wt", cwd=a)
+
+    def hook(project: Path) -> str:
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project)}
+        done = subprocess.run([sys.executable, str(HOOK)], cwd=project, env=env, capture_output=True, text=True)
+        return done.stdout
+
+    assert "uv run dev setup" in hook(a) and "uv run dev setup" in hook(worktree)
+    monkeypatch.setattr(setup, "root", lambda: worktree)
+    assert _isolation_problem(tmp_path) is None
+    setup.run_steps(setup.plugin_steps(), cwd=setup._main_checkout())
+    assert set(real_cli.shas()) == {str(a), str(b)}
+    assert hook(a) == "" and hook(worktree) == ""
 
 
 def test_doctor_warns_when_the_shell_redirects_python():
