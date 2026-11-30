@@ -156,6 +156,15 @@ def test_a_refused_scheme_from_a_meta_tag_is_named_never_fetched(tmp_path):
     assert not [u for u in calls if u.startswith("ftp:")]
 
 
+def test_a_broken_pdf_behind_a_landing_page_is_named_unreadable(tmp_path):
+    page, pdf = "https://repo.example.org/item/5", "https://repo.example.org/5.pdf"
+    answers = {OA: (200, record("10.1000/b", oa_url=page)), pdf: (200, b"%PDF-1.4 broken"),
+               page: (200, f'<meta name="citation_pdf_url" content="{pdf}"><p>Abstract only.</p>')}  # fmt: skip
+    c, _ = client(tmp_path, answers)
+    ft, why = c.full_text("10.1000/b")
+    assert ft is None and f"{pdf}: unreadable PDF (broken" in why
+
+
 def test_a_full_paper_page_is_read_as_is_its_meta_tags_not_followed(tmp_path):
     page = "https://journal.example.org/a/1"
     body = '<meta name="citation_pdf_url" content="https://journal.example.org/a/1.pdf"><p>' + "word " * 1200 + "</p>"
@@ -217,9 +226,10 @@ def test_no_work_of_exactly_that_title_leaves_the_record_as_it_was(tmp_path):
     assert not [u for u in calls if "10.1000" in u]
 
 
-def test_a_title_search_that_did_not_answer_is_retried_later_not_cached_as_none(tmp_path):
-    c, _ = client(tmp_path, {TITLE_SEARCH: (503, ""), OA + "works/W5": (200, record())})
-    with pytest.raises(lit.SourceError, match="openalex"):
+@pytest.mark.parametrize(("answer", "why"), [((503, ""), "HTTP 503"), ((200, "<html>"), "unreadable answer")])
+def test_a_title_search_that_did_not_answer_is_retried_later_not_cached_as_none(tmp_path, answer, why):
+    c, _ = client(tmp_path, {TITLE_SEARCH: answer, OA + "works/W5": (200, record())})
+    with pytest.raises(lit.SourceError, match=f"openalex: .*{why}"):
         c.full_text("W5")
     assert not list((tmp_path / "fulltext").glob("*.json"))
 
