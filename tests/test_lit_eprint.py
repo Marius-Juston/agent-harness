@@ -1,0 +1,546 @@
+"""`dev lit read --source` and cite-check against an arXiv e-print's LaTeX (#699). No network: e-prints are built here."""
+
+import gzip
+import io
+import tarfile
+from pathlib import Path
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from devkit import citecheck, cli, eprint, fulltext, lit
+
+ID = "2607.00001"
+URL = f"https://arxiv.org/e-print/{ID}"
+
+MAIN = r"""\documentclass{article}
+\newcommand{\ours}{Sieve}
+\begin{document}
+\title{A test paper}
+\section{Introduction}
+We compare models. % a comment with 77.7 in it
+\input{results}
+\section{Method}
+\begin{equation}
+  \mathrm{score}(q) = \frac{1}{n}\sum_i s_i \label{eq:score}
+\end{equation}
+\begin{align}
+  a &= b + 1 \\
+  c &= d \nonumber \\
+  e &= f \tag{*}
+\end{align}
+\begin{algorithm}
+\caption{Greedy pruning}\label{alg:prune}
+\begin{algorithmic}
+\State keep the 10 best candidates
+\end{algorithmic}
+\end{algorithm}
+\iffalse
+\begin{table}\caption{A dropped table}\end{table}
+\fi
+\end{document}
+"""
+RESULTS = r"""\begin{table}[t]
+\caption{Scores on two test sets.}\label{tab:first}
+\begin{tabular}{lcc} \toprule
+Model & Set A & Set B \\ \midrule
+Base \cite{x} & 12.5 & 30.1 \\
+\end{tabular}
+\end{table}
+\begin{table*}
+\centering
+\caption{BLEU and cost. Empty cells were not reported.}
+\label{tab:bleu}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lcccc}
+\toprule
+\multirow{2}{*}{Model} & \multicolumn{2}{c}{BLEU} & \multicolumn{2}{c}{Cost} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+& EN-DE & EN-FR & EN-DE & EN-FR \\
+\hline
+Deep Att plus PosUnk \citep{y} & & 39.2 & & $1.0\cdot10^{20}$ \\
+%Ghost Model & 99.9 & 98.8 & & \\
+\ours{} (big) & \textbf{28.4} & 41.8 & \multicolumn{2}{c}{$2.3\cdot10^{19}$} \\
+Rate model & 3.5\% & 4\% & & \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+"""
+
+
+def tar_gz(members: dict[str, bytes]) -> bytes:
+    """A gzipped tar of `members`, the same bytes on every run (gzip's header time is 0): test ids stay stable."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return gzip.compress(buf.getvalue(), mtime=0)
+
+
+def paper() -> bytes:
+    return tar_gz({"main.tex": MAIN.encode(), "results.tex": RESULTS.encode(), "fig.png": b"\x89PNG" + b"0" * 100})
+
+
+class Net:
+    def __init__(self, answers: dict[str, tuple[int, bytes]]):
+        self.answers, self.calls = answers, []
+
+    def __call__(self, url, headers):
+        self.calls.append(url)
+        status, body = self.answers.get(url, (404, b""))
+        return status, {}, body
+
+
+def client(tmp_path, net: Net) -> lit.Client:
+    clock = [1_000_000.0]
+    return lit.Client(
+        tmp_path,
+        get=lambda url, headers: (404, {}, ""),
+        get_bytes=net,
+        clock=lambda: clock[0],
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        env={},
+    )
+
+
+def source() -> eprint.Source:
+    tex, why = eprint.files(paper())
+    assert why == ""
+    main, doc = eprint.document(tex)
+    return eprint.parse(doc, URL, main, len(tex))
+
+
+# ---- the archive ----
+
+
+def test_an_eprint_is_read_in_memory_and_only_its_tex_files_kept():
+    tex, why = eprint.files(paper())
+    assert sorted(tex) == ["main.tex", "results.tex"] and why == ""
+
+
+def test_a_single_gzipped_tex_file_is_the_main_file():
+    tex, why = eprint.files(gzip.compress(MAIN.encode()))
+    assert list(tex) == ["main.tex"] and why == ""
+
+
+@pytest.mark.parametrize(
+    ("blob", "why"),
+    [
+        (b"%PDF-1.5 ...", "is a PDF"),
+        (b"PK\x03\x04", "neither a gzipped archive nor a PDF"),
+        (gzip.compress(b"%PDF-1.5 ...", mtime=0), "a PDF or over the size cap"),
+        (b"\x1f\x8b\x08\x00broken", "does not unpack"),
+    ],
+)
+def test_an_eprint_without_latex_gives_no_files_and_says_why(blob, why):
+    tex, said = eprint.files(blob)
+    assert tex == {} and why in said
+
+
+def test_an_archive_that_unpacks_past_the_cap_is_refused(monkeypatch):
+    """A decompression bomb stops at MAX_UNPACKED, wherever its .tex files sit."""
+    monkeypatch.setattr(eprint, "MAX_UNPACKED", 50_000)
+    blob = tar_gz({"pad.bin": b"\0" * 200_000, "main.tex": MAIN.encode()})
+    assert len(blob) < 5_000
+    tex, why = eprint.files(blob)
+    assert tex == {} and "unpacks to over 50000 bytes" in why
+
+
+def test_a_tex_file_over_its_cap_is_skipped_and_too_many_files_are_refused(monkeypatch):
+    monkeypatch.setattr(eprint, "MAX_TEX", 1_000)
+    tex, _ = eprint.files(tar_gz({"big.tex": b"x" * 2_000, "main.tex": b"\\begin{document}\\end{document}"}))
+    assert list(tex) == ["main.tex"]
+    monkeypatch.setattr(eprint, "MAX_MEMBERS", 3)
+    tex, why = eprint.files(tar_gz({f"{i}.tex": b"x" for i in range(5)}))
+    assert tex == {} and "over 3 files" in why
+    monkeypatch.setattr(eprint, "MAX_TEXT", 1_500)
+    tex, why = eprint.files(tar_gz({"a.tex": b"x" * 900, "b.tex": b"y" * 900}))
+    assert tex == {} and "hold over 1500 bytes" in why
+
+
+# ---- one document ----
+
+
+def test_comments_go_but_an_escaped_percent_stays():
+    tex = "a % gone\n% whole line\nb 3.5\\% kept % gone\n\\\\% after a line break: gone\nc"
+    assert eprint.strip_comments(tex) == "a \nb 3.5\\% kept \n\\\\\nc"
+
+
+def test_comment_environments_and_iffalse_blocks_go_with_their_nested_conditionals():
+    tex = "keep \\begin{comment}x\\end{comment} \\iffalse a \\ifx\\y\\z b \\fi c \\fi d $p \\iff q$"
+    assert eprint.strip_comments(tex) == "keep   d $p \\iff q$"
+    # \newif declares a conditional's name; it opens nothing, so the \iffalse block still ends at its own \fi
+    assert eprint.strip_comments("\\iffalse \\newif\\ifdraft x \\fi kept") == " kept"
+
+
+def test_inputs_are_resolved_but_a_commented_or_missing_one_is_not():
+    files = {
+        "ms.tex": "\\begin{document}\\input{sec/a}\n%\\input{b}\n\\include{missing}\\end{document}",
+        "sec/a.tex": "A \\input{c}",  # relative to the main file's directory, as LaTeX reads it
+        "c.tex": "C",
+        "b.tex": "B",
+    }
+    main, doc = eprint.document(files)
+    assert main == "ms.tex" and "A C" in doc and "B" not in doc and "\\include{missing}" in doc
+
+
+def test_an_input_cycle_ends():
+    main, doc = eprint.document({"m.tex": "\\begin{document}\\input{x}\\end{document}", "x.tex": "X\\input{x}"})
+    assert main == "m.tex" and doc.count("X") == 1
+
+
+def test_a_file_input_twice_at_each_level_cannot_grow_the_document_past_its_cap(monkeypatch):
+    """Sixteen files each inputting the next one twice would make 2^16 copies of the last; the budget stops it."""
+    monkeypatch.setattr(eprint, "MAX_TEXT", 10_000)
+    files = {f"f{i}.tex": f"\\input{{f{i + 1}}}\\input{{f{i + 1}}}" for i in range(16)}
+    files |= {"f16.tex": "x" * 100, "m.tex": "\\begin{document}\\input{f0}\\end{document}"}
+    _, doc = eprint.document(files)
+    assert "x" * 100 in doc and len(doc) < 12_000
+
+
+def test_a_paper_redefining_a_heading_or_caption_macro_is_still_numbered():
+    src = eprint.parse(
+        "\\renewcommand{\\section}{X}\\newcommand{\\caption}[1]{#1}\\begin{document}\\section{A}"
+        "\\begin{table}\\caption{T}\\end{table}\\end{document}",
+        URL,
+    )
+    assert [h for h, _ in src.text.sections] == ["", "1 A"] and src.find("Table 1")
+
+
+def test_the_main_file_is_the_one_with_a_document_body():
+    main, _ = eprint.document({"style.tex": "\\documentclass{x}", "paper.tex": "\\begin{document}hi\\end{document}"})
+    assert main == "paper.tex"
+    assert eprint.document({"a.tex": "no body"}) == ("", "")
+
+
+def test_text_never_reads_a_file_from_disk(tmp_path):
+    """An \\input left unresolved names a path on this machine: the text converter must not read it."""
+    secret = tmp_path / "secret.tex"
+    secret.write_text("do-not-read")
+    src = eprint.parse(f"\\begin{{document}}\\section{{A}}\\input{{{secret}}}\\end{{document}}", URL)
+    assert "do-not-read" not in src.plain(f"\\input{{{secret}}}") + src.outline()
+
+
+# ---- environments, numbered as LaTeX numbers them ----
+
+
+def test_floats_are_numbered_by_caption_and_found_by_number_or_label():
+    src = source()
+    assert [e.name() for e in src.envs if e.kind == "Table"] == ["Table 1 [tab:first]", "Table 2 [tab:bleu]"]
+    assert src.find("Table 2") is src.find("Tab. 2") is src.find("tab:bleu") is src.find("\\ref{tab:bleu}")
+    assert src.find("Algorithm 1") is src.find("alg:prune") and src.find("Table 3") is None  # the \iffalse table
+
+
+def test_equations_number_each_numbered_line():
+    src = source()
+    assert [e.numbers for e in src.envs if e.kind == "Eq."] == [["1"], ["2", "*"]]
+    assert src.find("Eq. (1)") is src.find("eq:score") is src.find("Equation 1")
+    assert src.find("Eq. 2") is not None and src.find("Eq. 3") is None  # \nonumber and \tag take no number
+
+
+def test_subfloat_captions_and_appendix_and_section_numbering():
+    doc = r"""\documentclass{article}\numberwithin{equation}{section}\begin{document}
+\section{One}\begin{equation}x=1\end{equation}
+\begin{table}\begin{subtable}{.5\linewidth}\caption{left}\end{subtable}\caption{Both halves}\end{table}
+\section*{Unnumbered}
+\appendix\section{Extra}\begin{equation}y=2\end{equation}\begin{table}\caption{Late}\end{table}
+\end{document}"""
+    src = eprint.parse(doc, URL)
+    assert [e.name() for e in src.envs] == ["Eq. 1.1", "Table 1", "Eq. A.1", "Table 2"]
+    assert [h for h, _ in src.text.sections] == ["", "1 One", "Unnumbered", "A Extra"]
+
+
+def test_subequations_number_their_lines_a_b_and_captionof_counts_a_table():
+    doc = r"""\begin{document}\begin{equation}z\end{equation}
+\begin{subequations}\label{eq:pair}\begin{align}p &= 1\\ q &= 2\end{align}\end{subequations}
+\begin{equation}r\end{equation}
+\begin{minipage}{x}\captionof{table}{Outside a float}\end{minipage}\begin{table}\caption{Next}\end{table}
+\end{document}"""
+    src = eprint.parse(doc, URL)
+    assert [e.name() for e in src.envs] == ["Eq. 1", "Eq. 2 [eq:pair]", "Eq. 2a, 2b", "Eq. 3", "Table 2"]
+    pair = src.find("Eq. 2")
+    assert pair is not None and pair.rows == [["p = 1"], ["q = 2"]] and src.find("Eq. 2b") is not None
+
+
+def test_a_table_reads_as_rows_of_cells_with_macros_read_as_text():
+    env = source().find("Table 2")
+    assert env is not None
+    rows = env.rows
+    assert ["Deep Att plus PosUnk", "", "39.2", "", "1.0·10^20"] in rows
+    assert ["Sieve (big)", "28.4", "41.8", "2.3·10^19"] in rows  # \ours, \textbf, \multicolumn
+    assert not any("Ghost" in c for r in rows for c in r)  # a commented-out row
+
+
+# ---- dev lit read --source ----
+
+
+def test_lit_read_source_prints_the_outline_then_one_environment_as_written(tmp_path):
+    net = Net({URL: (200, paper())})
+    code, out = eprint.read(client(tmp_path, net), ID)
+    assert code == 0 and "2 tables, 3 equations, 1 algorithms" in out
+    assert "    Table 2 [tab:bleu]: BLEU and cost." in out and "  2 Method (" in out
+    code, out = eprint.read(client(tmp_path, net), ID, "Table 2")
+    assert code == 0 and "\\multicolumn{2}{c}{BLEU}" in out and "Ghost" not in out and "\\cmidrule(lr)" in out
+    code, out = eprint.read(client(tmp_path, net), f"arXiv:{ID}", "Eq. 1")
+    assert code == 0 and "\\mathrm{score}" in out
+    code, out = eprint.read(client(tmp_path, net), ID, "alg:prune")
+    assert code == 0 and "keep the 10 best" in out
+    code, out = eprint.read(client(tmp_path, net), ID, "2")
+    assert code == 0 and "\\section{Method}" not in out and "\\begin{align}" in out  # a section, by number
+    code, out = eprint.read(client(tmp_path, net), ID, "Table 9")
+    assert code == 1 and "not in the LaTeX outline" in out
+    assert net.calls == [URL]  # read once, then from the cache
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ((200, tar_gz({"w.tex": b"\\begin{document}\\includepdf[pages=-]{paper.pdf}\\end{document}"})), "wraps a PDF"),
+        ((200, b"%PDF-1.4"), "is a PDF"),
+        ((404, b""), "HTTP 404"),
+    ],
+)
+def test_lit_read_source_without_latex_says_why_and_caches_it(tmp_path, answer, why):
+    net = Net({URL: answer})
+    code, out = eprint.read(client(tmp_path, net), ID)
+    assert code == 1 and why in out and f"`uv run dev lit read {ID}` reads its HTML or PDF" in out
+    assert eprint.read(client(tmp_path, Net({})), ID) == (code, out)
+
+
+def test_lit_read_source_of_a_doi_without_an_arxiv_id_says_so(tmp_path):
+    code, out = eprint.read(client(tmp_path, Net({})), "10.1000/x")
+    assert code == 1 and "not an arXiv paper" in out
+    net = Net({URL: (200, paper())})
+    assert eprint.read(client(tmp_path, net), f"10.48550/arXiv.{ID}")[0] == 0 and net.calls == [URL]
+
+
+def test_a_transient_eprint_answer_is_not_cached(tmp_path):
+    net = Net({URL: (503, b"")})
+    code, out = eprint.read(client(tmp_path, net), ID)
+    assert code == 1 and "try again later" in out and not list((tmp_path / "eprint").glob("*.json"))
+
+
+def test_lit_read_source_is_an_option():
+    a = cli.build().parse_args(["lit", "read", ID, "--source", "--section", "Table 2"])
+    assert (a.sub, a.id, a.source, a.section) == ("read", ID, True, "Table 2")
+
+
+# ---- cite-check against the cells ----
+
+# The HTML full text the quote checks fall back to: a cell-blind rendering of Table 2 (#698's old reading).
+HTML = fulltext.FullText(
+    "https://arxiv.org/html/2607.00001",
+    "html",
+    [
+        ("1 Introduction", "We compare models. " * 20),
+        ("Table 2", "Deep Att plus PosUnk 39.2 1.0\\cdot 10^{20} Ghost Model 99.9"),
+    ],
+    [1, 1],
+)
+
+
+def claim(quote: str, locator: str) -> citecheck.Claim:
+    return citecheck.Claim(Path("note.md"), 3, f"https://arxiv.org/abs/{ID}", ID, locator, quote, quote, frozenset())
+
+
+def check(quote: str, locator: str = "Table 2", src=None):
+    sources = src or (lambda _id: (source(), ""))
+    return citecheck.check_quotes([claim(quote, locator)], lambda _id: (HTML, ""), False, sources=sources)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Deep Att plus PosUnk | | 39.2 | | 1.0\\cdot 10^{20}",  # the HTML's reading, bars and all
+        "Deep Att plus PosUnk \\citep{y} & & 39.2 &",  # the LaTeX as written
+        "Deep Att plus PosUnk [39] | | 39.2 | | 1.0\\cdot 10^{20}",  # the HTML's citation mark, elided
+        "Sieve (big) 28.4 41.8",  # adjacent cells need no bars
+        "Rate model 3.5% 4%",
+    ],
+)
+def test_a_quote_in_the_tables_cells_passes(quote):
+    problems, notes, _ = check(quote)
+    assert problems == [] and notes == []
+
+
+def test_a_right_number_in_the_wrong_column_fails():
+    """39.2 is the model's EN-FR score; quoted right after the model's name, it reads as EN-DE. The whole-text check
+    passed this quote (the HTML holds 'Deep Att plus PosUnk 39.2'), and still does without a source."""
+    assert citecheck.check_quotes([claim("Deep Att plus PosUnk 39.2", "Table 2")], lambda _id: (HTML, ""))[0] == []
+    problems, _, _ = check("Deep Att plus PosUnk | 39.2")
+    assert len(problems) == 1 and "not in the quoted cells" in problems[0] and "Table 2 [tab:bleu]" in problems[0]
+    problems, _, _ = check("Deep Att plus PosUnk 39.2")
+    assert len(problems) == 1 and "another column" in problems[0]
+
+
+def test_a_number_from_a_commented_out_row_fails():
+    """The HTML here holds the row (as a renderer that kept the comment would): only the source's cells catch it."""
+    assert citecheck.check_quotes([claim("Ghost Model 99.9", "Table 2")], lambda _id: (HTML, ""))[0] == []
+    problems, _, _ = check("Ghost Model 99.9")
+    assert len(problems) == 1 and "99.9 not in the cells of Table 2 [tab:bleu]" in problems[0]
+
+
+def test_an_equation_and_an_algorithm_are_checked_in_their_environment():
+    assert check("\\mathrm{score}(q) = \\frac{1}{n}\\sum_i s_i", "Eq. 1")[0] == []
+    assert check("keep the 10 best candidates", "Algorithm 1")[0] == []
+    problems, _, _ = check("keep the 12 best candidates", "Algorithm 1")
+    assert "12 not in the cells of Algorithm 1" in problems[0]
+
+
+@pytest.mark.parametrize(
+    ("src", "why"),
+    [
+        (lambda _id: (None, "the e-print wraps a PDF (\\includepdf), no LaTeX to read"), "wraps a PDF"),
+        (lambda _id: (source(), ""), "numbers no 'Table 7'"),
+    ],
+)
+def test_without_the_source_or_its_environment_the_full_text_decides_with_a_note(src, why):
+    """No LaTeX (a PDF wrapper), or a numbering the source lacks: today's whole-text check, and a note naming it."""
+    locator = "Table 7" if "Table 7" in why else "Table 2"
+    problems, notes, _ = check("Deep Att plus PosUnk 39.2 1.0\\cdot 10^{20}", locator, src)
+    assert problems == [] and len(notes) == 1 and "(fallback: " in notes[0] and why in notes[0]
+    problems, _, _ = check("Deep Att plus PosUnk 40.0 1.0\\cdot 10^{20}", locator, src)
+    assert "quote not found in the full text" in problems[0]
+
+
+def test_an_unreachable_eprint_falls_back_and_a_figure_or_section_never_asks_for_it():
+    def down(_id):
+        raise lit.SourceError("arxiv: HTTP 503 after 2 tries")
+
+    problems, notes, _ = check("Deep Att plus PosUnk 39.2 1.0\\cdot 10^{20}", "Table 2", down)
+    assert problems == [] and "not reachable now" in notes[0] and "fallback" in notes[0]
+    asked = []
+    for loc in ("Fig. 2", "§1"):
+        check("We compare models. We compare", loc, lambda i: asked.append(i) or (source(), ""))
+    assert asked == []
+
+
+def test_a_quote_without_a_number_outside_the_cells_falls_back_to_the_full_text():
+    problems, notes, _ = check("We compare models. We compare", "Table 2")
+    assert problems == [] and "a quote without a number" in notes[0]
+    problems, _, _ = check("We contrast nothing at all here", "Table 2")
+    assert "quote not found in the full text" in problems[0]
+
+
+def test_the_eprint_is_read_once_per_paper_per_run():
+    asked = []
+    claims = [claim("Base 12.5 30.1", "Table 1"), claim("Deep Att plus PosUnk | | 39.2", "Table 2")]
+    problems, _, _ = citecheck.check_quotes(
+        claims, lambda _id: (HTML, ""), sources=lambda i: asked.append(i) or (source(), "")
+    )
+    assert problems == [] and asked == [ID]
+    asked.clear()  # a claim that fails before its cells matter (too short, no quote) never fetches the e-print
+    citecheck.check_quotes(
+        [claim("39.2", "Table 2")], lambda _id: (HTML, ""), sources=lambda i: asked.append(i) or (None, "")
+    )
+    assert asked == []
+
+
+def test_the_locator_forms_for_equations_and_algorithms_are_found_in_a_note():
+    text = "x (SOURCED, [P](https://arxiv.org/abs/2607.00001), A 2026, Eq. (3)) y Algorithm 2 and Equation 4"
+    assert fulltext.LOCATOR.findall(text) == ["Eq. (3)", "Algorithm 2", "Equation 4"]
+
+
+VALUE = st.from_regex(r"\d{1,3}(?:\.\d)?", fullmatch=True)
+
+
+@settings(max_examples=300, deadline=None)
+@given(values=st.lists(st.one_of(st.just(""), VALUE), min_size=2, max_size=7), data=st.data())
+def test_any_span_of_cells_quoted_with_its_bars_holds_and_never_across_an_empty_cell_without(values, data):
+    """Each filled cell starts with a letter no other cell has, so a quote can only match where its cells are."""
+    full = ["Row", *(f"{chr(75 + k)}{v}" if v else "" for k, v in enumerate(values))]
+    row = " & ".join(full) + " \\\\"
+    src = eprint.parse(f"\\begin{{document}}\\begin{{table}}\\caption{{T}}\\begin{{tabular}}{{l}}{row}"
+                       "\\end{tabular}\\end{table}\\end{document}", URL)  # fmt: skip
+    env = src.find("Table 1")
+    assert env is not None
+    i = data.draw(st.integers(0, len(full) - 2))
+    span = full[i : data.draw(st.integers(i + 1, len(full) - 1)) + 1]
+    filled = [c for c in span if c]
+    if not filled:
+        return
+    assert eprint.holds(src, env, " | ".join(span))
+    assert eprint.holds(src, env, " ".join(filled)) == ("" not in span[span.index(filled[0]) : span.index(filled[-1])])
+
+
+# ---- review round 1 (#721) ----
+
+
+def table(*rows: str) -> tuple[eprint.Source, eprint.Env]:
+    body = " \\\\\n".join(rows)
+    src = eprint.parse(
+        f"\\begin{{document}}\\begin{{table}}\\caption{{T}}\\begin{{tabular}}{{l}}{body} \\\\"
+        "\\end{tabular}\\end{table}\\end{document}",
+        URL,
+    )
+    env = src.find("Table 1")
+    assert env is not None
+    return src, env
+
+
+def test_two_adjacent_cells_never_glue_into_a_number_in_neither():
+    """Blocking, round 1: cells 1 and 0.5 passed the quote 10.5, and 2 and 4.1 passed 24.1."""
+    src, env = table("Big model & 1 & 0.5 & 28.4", "Small model & 2 & 4.1 & 25.0")
+    assert eprint.holds(src, env, "Big model 1 0.5 28.4") and eprint.holds(src, env, "Small model | 2 | 4.1")
+    assert not eprint.holds(src, env, "Big model 10.5 28.4")
+    assert not eprint.holds(src, env, "Small model 24.1 25.0")
+    c = claim("Big model 10.5 28.4", "Table 1")
+    problems, _, _ = citecheck.check_quotes([c], lambda _id: (HTML, ""), sources=lambda _id: (src, ""))
+    assert len(problems) == 1 and "10.5 not in the cells of Table 1" in problems[0]
+
+
+@settings(max_examples=300, deadline=None)
+@given(values=st.lists(VALUE, min_size=3, max_size=7), data=st.data())
+def test_a_quote_of_numeric_cells_holds_only_with_each_number_as_written(values, data):
+    """Two neighbours concatenated, or any one number changed (a later one too), never hold."""
+    src, env = table("Row & " + " & ".join(values))
+    assert eprint.holds(src, env, "Row " + " ".join(values))
+    k = data.draw(st.integers(0, len(values) - 2))
+    glued = [*values[:k], values[k] + values[k + 1], *values[k + 2 :]]
+    assert not eprint.holds(src, env, "Row " + " ".join(glued))
+    j = data.draw(st.integers(0, len(values) - 1))
+    changed = [*values[:j], values[j] + "7", *values[j + 1 :]]
+    assert not eprint.holds(src, env, "Row " + " ".join(changed))
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["{" * 500 + "x" + "}" * 500, "\\begin{itemize}" * 1000 + "x" + "\\end{itemize}" * 1000],
+    ids=["braces", "environments"],
+)
+def test_deep_nesting_is_an_unreadable_source_that_falls_back_and_is_not_cached(tmp_path, body):
+    """Blocking, round 1: a RecursionError escaped cite-check and dev lit read, and the parse was cached for 7 days."""
+    doc = f"\\documentclass{{article}}\\begin{{document}}\\section{{A}}{body}\\end{{document}}"
+    with pytest.raises(eprint.Unreadable):
+        eprint.parse(doc, URL)
+    net = Net({URL: (200, tar_gz({"m.tex": doc.encode()}))})
+    src, why = eprint.source(client(tmp_path, net), ID)
+    assert src is None and "does not parse" in why and not list((tmp_path / "eprint").glob("*.json"))
+    problems, notes, _ = check("Deep Att plus PosUnk 39.2 1.0\\cdot 10^{20}", "Table 2", lambda _id: (src, why))
+    assert problems == [] and "does not parse" in notes[0] and "fallback" in notes[0]
+    code, out = eprint.read(client(tmp_path, net), ID)
+    assert code == 1 and "does not parse" in out
+
+
+def test_a_paper_that_includes_a_pdf_page_beside_its_latex_is_not_a_wrapper(tmp_path):
+    doc = b"\\begin{document}\\section{Intro}\\includepdf{extra.pdf}\\end{document}"
+    src, why = eprint.source(client(tmp_path, Net({URL: (200, tar_gz({"m.tex": doc}))})), ID)
+    assert src is not None and why == ""
+    bare = b"\\begin{document}\\includepdf{paper.pdf} Some text\\end{document}"
+    src, why = eprint.source(client(tmp_path / "b", Net({URL: (200, tar_gz({"m.tex": bare}))})), ID)
+    assert src is None and "wraps a PDF" in why
+
+
+def test_a_cached_source_is_read_again_after_the_cache_days(tmp_path):
+    net, clock = Net({URL: (200, paper())}), [1_000_000.0]
+    c = lit.Client(tmp_path, get=lambda u, h: (404, {}, ""), get_bytes=net, clock=lambda: clock[0], env={})
+    eprint.source(c, ID)
+    clock[0] += lit.CACHE_DAYS * 86400 - 1
+    eprint.source(c, ID)
+    assert net.calls == [URL]
+    clock[0] += 2
+    eprint.source(c, ID)
+    assert net.calls == [URL, URL]
