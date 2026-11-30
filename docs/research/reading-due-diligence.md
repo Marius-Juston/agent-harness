@@ -406,7 +406,7 @@ prompt changes with no new reading cost.
 8. **Tables, math and PDF-only papers: finish the in-flight work, add no parser.** #718 (agent docs name `dev lit read
    --source`), #719, #720, #723 and #731 (precision of #699's source check), #700 (rendered page for PDF-only papers),
    #706 (full-text reach: 16 % of sampled papers read with tables and math intact today), #712 (refused copies), #703
-   (web and docs quotes against the raw page; 127 sourced claims attach to web pages or docs). #730 measures how many
+   (web and docs quotes against the raw page; 147 sourced claims attach to web pages or docs, counting docs.github.com as docs). #730 measures how many
    cited papers are PDF-only and whether docling earns an opt-in run. #736: a quote under an unnumbered paragraph
    heading fails its numbered parent's locator (found writing this note: §5.3 of arXiv 2607.11192 has 0 words in the
    HTML outline), so a researcher who cites the paper's own numbering is refused.
