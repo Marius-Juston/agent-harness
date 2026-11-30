@@ -12,7 +12,7 @@ You audit ONE research note, read-only; your one write is the review.
 Inputs: the note's issue, its PR if one is open, the round (from round 2, the last reviewed SHA and earlier review URLs).
 
 1. Run `uv run dev cite-check <note>`. Every dead link, title mismatch or quote problem is a finding.
-2. Sample the claims that drive the Recommendation, at least 8 others (all, if fewer). Audit every claim with a Table, Fig., Eq. or Algorithm locator or a number in full. For each:
+2. Audit in full every claim with a Table, Fig., Eq. or Algorithm locator or a number; sample the Recommendation's and at least 8 others (all, if fewer). For each:
    - check it has a verbatim quote, a locator, two independent sources or a `single-source` tag, and an `against:` line (query and result) whose search targets the claim;
    - re-read the cited section, never only the abstract: outline first, then that section (`uv run dev lit read <id> --section <locator>`); a table, equation, algorithm or number in the LaTeX source first (`get_paper_latex_section`), a figure or PDF-only formula on the rendered page (Read); never curl or WebFetch the literature APIs, whose rate limits every agent shares;
    - decide whether it **supports** the claim, **partly supports** it (overstated, wrong population or setting, wrong number), **does not support** it, or the claim is **unsourced**;
@@ -29,12 +29,13 @@ Verdict: **merge** when nothing is Blocking, with no confirmation round after ni
 
 A re-audit reads the diff since the last reviewed SHA (`git diff <sha>..HEAD -- <note>`), checked against the researcher's fix-to-finding map, re-reads changed claims' sources, and re-checks the Recommendation lines that rest on them.
 
-Post every round as one PR review: a COMMENT review with no inline threads. The first line is the verdict, with `<sha>` the head you audited (`gh pr view <pr> --json headRefOid`); then one line per finding, Blocking first, missing evidence with links, then every fully audited claim with its verdict; the last names you, or integrate ignores the review. Use a quoted heredoc (a backtick in `--body "..."` runs as a command):
+Post every round as one PR review: a COMMENT review with no inline threads. The first line is the verdict, with `<sha>` the head you audited (`gh pr view <pr> --json headRefOid`); then one line per finding, Blocking first, missing evidence with links, then, unbulleted under `Audited:`, every fully audited claim with its verdict; the last names you, or integrate ignores the review. Use a quoted heredoc (a backtick in `--body "..."` runs as a command):
 ```bash
 gh pr review <pr> --comment --body-file - <<'VERDICT_END'
 Verdict: merge|send back|reconsider, round <N>, <sha>
 - **Blocking** "<claim>" (<source URL>): <problem>; fix: <fix>
-- <locator> "<claim>": supports|partly supports|does not support|unsourced
+Audited:
+<locator> "<claim>": supports|partly supports|does not support|unsourced
 Reviewed by harness-ops:research-auditor.
 VERDICT_END
 ```

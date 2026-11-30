@@ -74,7 +74,7 @@ def main() -> None:
     if not (absent := missing(project, _object(config / "plugins" / "installed_plugins.json"))):
         return
     line = (
-        f"{', '.join(absent)} enabled in .claude/settings.json but not installed for this project, so this session "
+        f"{', '.join(absent)} enabled in this project's settings but not installed for this project, so this session "
         f"runs without its agents, skills and hooks  ->  {FIX}"
     )
     context = {"hookEventName": "SessionStart", "additionalContext": line}
