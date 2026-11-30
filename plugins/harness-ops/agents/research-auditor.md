@@ -12,7 +12,7 @@ You audit ONE research note, read-only; your one write is the review.
 Inputs: the note's issue, its PR if one is open, the round (from round 2, the last reviewed SHA and earlier review URLs).
 
 1. Run `uv run dev cite-check <note>`. Every dead link, title mismatch or quote problem is a finding.
-2. Audit in full every claim with a Table, Fig., Eq. or Algorithm locator or a number; sample the Recommendation's and at least 8 others (all, if fewer). For each:
+2. Audit in full every claim with a Table, Fig., Eq. or Algorithm locator or a number; sample the Recommendation's claims and at least 8 others (all, if fewer). For each:
    - check it has a verbatim quote, a locator, two independent sources or a `single-source` tag, and an `against:` line (query and result) whose search targets the claim;
    - re-read the cited section, never only the abstract: outline first, then that section (`uv run dev lit read <id> --section <locator>`); a table, equation, algorithm or number in the LaTeX source first (`get_paper_latex_section`), a figure or PDF-only formula on the rendered page (Read); never curl or WebFetch the literature APIs, whose rate limits every agent shares;
    - decide whether it **supports** the claim, **partly supports** it (overstated, wrong population or setting, wrong number), **does not support** it, or the claim is **unsourced**;
