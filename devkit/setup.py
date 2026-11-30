@@ -220,8 +220,15 @@ def _main_checkout() -> Path:
 
 
 def _projects() -> set[str]:
-    """This checkout and, from a worktree, the main checkout."""
-    return {str(root()), str(_main_checkout())}
+    """Every checkout whose install record loads here: this one, the main one and each live worktree (#715). A record
+    naming any of them loads in all of them (#705, VERIFIED); a removed worktree's (`prunable`) loads nowhere."""
+    listing = git("worktree", "list", "--porcelain", cwd=root(), check=False)
+    live = {
+        m.group(1)
+        for block in listing.split("\n\n")
+        if (m := re.search(r"^worktree (.+)$", block, re.M)) and not re.search(r"^prunable", block, re.M)
+    }
+    return {str(root()), str(_main_checkout())} | live
 
 
 def _installed() -> list[dict]:
@@ -395,11 +402,11 @@ def _clash(source: str) -> str | None:
     return next((warn for name in names if (warn := clash_warning(source, user_marketplace(name)))), None)
 
 
-def run_steps(steps: list[tuple[str, list[str]]]) -> None:
-    """Run each step and print ok, WARN or FAIL. A marketplace another project registered at another ref of the same
-    repository is a WARN (`clash_warning`), not a FAIL."""
+def run_steps(steps: list[tuple[str, list[str]]], cwd: Path | None = None) -> None:
+    """Run each step (in `cwd`, default the checkout) and print ok, WARN or FAIL. A marketplace another project
+    registered at another ref of the same repository is a WARN (`clash_warning`), not a FAIL."""
     for what, cmd in steps:
-        ok, out = _ok(cmd)
+        ok, out = _ok(cmd, cwd=cwd)
         if ok or "already" in out.lower():
             print(f"ok   {what}")
         elif cmd[1:4] == ["plugin", "marketplace", "add"] and SOURCE_MISMATCH in out and (warn := _clash(cmd[4])):
@@ -409,6 +416,10 @@ def run_steps(steps: list[tuple[str, list[str]]]) -> None:
 
 
 def plugin_steps() -> list[tuple[str, list[str]]]:
+    """Marketplace add and project-scope install per configured plugin. Claude Code loads a marketplace plugin only in
+    a project holding an install record for it (or from a user-scope install); another project's install is not
+    enough (#705, VERIFIED on 2.1.332). `setup` runs these in the main checkout: an install from a worktree records the
+    worktree's path, which loads nothing once the worktree is gone."""
     steps = []
     for plugin, source in config.get().plugins.items():
         steps.append((f"plugin marketplace {source}", ["claude", "plugin", "marketplace", "add", source]))
@@ -536,9 +547,9 @@ def setup(repin_all: bool = False) -> int:
         ("generated references (dev docs)", ["uv", "run", "--quiet", "dev", "docs"]),
         *git_steps(),
         PREK_HOOK,
-        *plugin_steps(),
     ]
     run_steps(steps)
+    run_steps(plugin_steps(), cwd=_main_checkout())
     if still := repin_skewed(everywhere=repin_all):
         print("FAIL the plugin is still not the pinned build after a re-pin: " + "; ".join(still))
         if not repin_all and (failed := [s.removeprefix(STOPPED) for s in still if s.startswith(STOPPED)]):

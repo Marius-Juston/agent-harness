@@ -123,7 +123,7 @@ def test_the_researcher_auditor_and_skill_require_the_against_line():
     rule = next(x for x in researcher.splitlines() if "recommendation-driving claim" in x)
     assert citecheck.AGAINST_FORM in rule and "failed replications" in rule
     auditor = (PLUGIN / "agents/research-auditor.md").read_text()
-    sample = auditor.split("2. Sample the claims", 1)[1].split("\n3. ", 1)[0]
+    sample = auditor.split("\n2. ", 1)[1].split("\n3. ", 1)[0]
     assert "an `against:` line (query and result)" in sample
     skill = " ".join((PLUGIN / "skills/research/SKILL.md").read_text().split())
     assert "`uv run dev cite-check` passes on that file, which needs an `against:` line (query and result) per" in skill
