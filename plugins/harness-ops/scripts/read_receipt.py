@@ -2,12 +2,17 @@
 """PostToolUse(Bash|WebFetch|mcp__arxiv__.*): log each paper read as a read receipt (#729).
 
 A receipt is one JSON line in <git-common-dir>/devkit/receipts/<branch>.jsonl: the paper id as the call named it, the
-channel, the section asked for, the heading served (the text's first line), the characters served, their SHA-256 and
-the text itself. The log is per branch, so the lead's and every subagent's reads count for the note the branch cites
-them in. `dev cite-check` reads it (devkit.receipts): a quote on a paper `dev lit` cannot fetch is checked against the
-text a read served, and a claim located at a section no read served is a note. A receipt proves a fetch, not use.
+channel, the section asked for, the heading served (the text's first line), the characters served and their SHA-256,
+and the text itself up to MAX_TEXT characters (with its own SHA-256). The log is per branch, so the lead's and every
+subagent's reads count for the note the branch cites them in. `dev cite-check` reads it (devkit.receipts): a quote on
+a paper `dev lit` cannot fetch is checked against the text a read served, and a claim located at a section no read
+served is a note. A receipt proves a fetch, not use.
 
-Prints nothing (no context tokens), never blocks, and skips any call that names no paper. Stdlib only.
+Only a paper read is logged, and only its own output (#810 review): a Bash line that is one `dev lit read` and nothing
+else (no `;`, `&`, `|`, `$(`, backtick, redirection or newline, so no other command's output, a secret or a private
+file, is ever stored or credited to the paper), WebFetch of an arXiv or DOI URL, and the arxiv MCP's read, search and
+abstract tools. A file past MAX_LOG bytes is rotated to <branch>.1.jsonl (the older generation dropped), so a branch
+keeps at most two. Prints nothing (no context tokens), never blocks, fails open. Stdlib only.
 """
 
 import hashlib
@@ -20,11 +25,19 @@ import sys
 import time
 import urllib.parse
 
-ARXIV = re.compile(r"(?<![\w.])(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)(?![\w.])")
-DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>()\[\]`,;|]+)")
-OPERATORS = {"|", "||", "&", "&&", ";", ";;", "(", ")", "|&"}
-VALUED = {"--section", "--page", "--snippet"}  # `dev lit read|get` options whose value is the next word
-# arxiv MCP tools that serve a paper's text, by what they serve; the others (searches, watches) name no paper read
+MAX_TEXT = 1_000_000  # characters of served text stored per receipt; a whole paper is ~50-200 k
+MAX_LOG = 16_000_000  # bytes a branch's log reaches before it rotates (two generations kept)
+ARXIV_ID = re.compile(r"(?:arXiv:)?(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)", re.I)
+DOI_ID = re.compile(r"(?:doi:)?(10\.\d{4,9}/[^\s\"'<>`]+)", re.I)
+PAPER_URL = re.compile(
+    r"https?://(?:(?:www\.|export\.)?arxiv\.org/(?:abs|pdf|html)/(?P<ax>[^?#]+?)(?:\.pdf)?/?"
+    r"|(?:dx\.)?doi\.org/(?P<doi>10\.[^?#]+)|[^/]+/(?:[^?#]*/)?doi/(?:abs/|full/|pdf/|epdf/)?(?P<pub>10\.[^?#]+))"
+    r"(?:[?#].*)?",
+    re.I,
+)
+SHELL = re.compile(r"[;&|<>`\n]|\$\(")  # anything that joins, pipes, substitutes or redirects another command
+LIT_OPTIONS = {"--section": True, "--source": False, "--page": True}  # `dev lit read` options: takes a value?
+# arxiv MCP tools that serve a paper's own text; outlines, searches over papers and watches serve none
 MCP_READS = {
     "read_paper_section",
     "get_paper_latex_section",
@@ -33,20 +46,20 @@ MCP_READS = {
     "download_paper",
     "search_paper_text",
     "get_abstract",
-    "get_paper_outline",
-    "list_paper_latex_sections",
 }
 
 
 def paper_id(text: str) -> str:
-    """The first arXiv id or DOI in `text` (an id, a URL, a command), as written; '' when it names none."""
-    text = urllib.parse.unquote(text)
-    m = re.search(r"10\.48550/arxiv\.(\d{4}\.\d{4,5}(?:v\d+)?)", text, re.I)
-    if m:
-        return m.group(1)
-    d, a = DOI.search(text), ARXIV.search(text)
-    hit = min((x for x in (d, a) if x), key=lambda x: x.start(), default=None)
-    return hit.group(1).rstrip(".").removesuffix(".pdf") if hit else ""
+    """The paper `text` names as a whole (an arXiv id, a DOI, or an arXiv, doi.org or publisher /doi/ URL), as
+    written; '' when it is anything else."""
+    text = urllib.parse.unquote(text.strip())
+    if m := PAPER_URL.fullmatch(text):
+        text = m.group("ax") or m.group("doi") or m.group("pub")
+    if m := re.fullmatch(r"10\.48550/arxiv\.(\S+)", text, re.I):
+        text = m.group(1)
+    if m := ARXIV_ID.fullmatch(text) or DOI_ID.fullmatch(text):
+        return m.group(1).rstrip(".")
+    return ""
 
 
 def served(resp: object) -> str:
@@ -62,72 +75,52 @@ def served(resp: object) -> str:
     return ""
 
 
-def _commands(command: str) -> list[list[str]]:
-    """The simple commands of a shell line, split at its operators; [] when it does not parse."""
+def bash_read(command: str) -> tuple[str, str, str] | None:
+    """(paper id, channel, section asked) when the line is one `dev lit read <id>` (`uv run dev ...`, `dev ...` or a
+    path to dev) with only --section, --source or --page (a page render serves an image path: not logged); else
+    None. A line holding any shell operator is refused whole: its stdout may hold another command's output."""
+    if SHELL.search(command):
+        return None
     try:
-        line = command.replace("\\\n", " ").replace("\n", " ; ")  # a newline ends a command, as ';' does
-        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        words = list(lex)
+        words = shlex.split(command)
     except ValueError:
-        return []
-    out: list[list[str]] = [[]]
-    for w in words:
-        if w in OPERATORS:
-            out.append([])
-        else:
-            out[-1].append(w)
-    return [c for c in out if c]
+        return None
+    words = words[2:] if words[:2] == ["uv", "run"] else words
+    if len(words) < 4 or os.path.basename(words[0]) != "dev" or words[1:3] != ["lit", "read"]:
+        return None
+    pid, opts, args = "", {}, words[3:]
+    while args:
+        a, args = args[0], args[1:]
+        name, eq, value = a.partition("=")
+        if name in LIT_OPTIONS:
+            if LIT_OPTIONS[name] and not eq:
+                if not args:
+                    return None
+                value, args = args[0], args[1:]
+            opts[name] = value
+        elif a.startswith("-") or pid or not (pid := paper_id(a)):
+            return None  # an unknown option, a second id or a word that is no paper
+    if not pid or "--page" in opts:
+        return None
+    section = opts.get("--section", "")
+    return pid, "lit-latex" if "--source" in opts else "lit-section" if section else "lit-outline", section
 
 
-def _option(args: list[str], name: str) -> str | None:
-    for k, a in enumerate(args):
-        if a == name:
-            return args[k + 1] if k + 1 < len(args) else ""
-        if a.startswith(name + "="):
-            return a.split("=", 1)[1]
-    return None
-
-
-def bash_reads(command: str) -> list[tuple[str, str, str]]:
-    """(paper id, channel, section asked) for each paper read in a Bash command: `dev lit read` (a section, the
-    outline, or the LaTeX with --source; a --page render serves an image, not text), `dev lit get`, and pdftotext
-    when the line names a paper."""
-    reads = []
-    for words in _commands(command):
-        at = next(
-            (k for k in range(len(words) - 2) if os.path.basename(words[k]) == "dev" and words[k + 1] == "lit"), None
-        )
-        if at is not None and words[at + 2] in ("read", "get"):
-            args = words[at + 3 :]
-            valued = {k + 1 for k, a in enumerate(args) if a in VALUED}
-            ids = [p for k, a in enumerate(args) if k not in valued and a[:1] != "-" and (p := paper_id(a))]
-            if words[at + 2] == "get":
-                reads += [(i, "lit-get", "") for i in ids]
-            elif ids and _option(args, "--page") is None:
-                section = _option(args, "--section") or ""
-                src = "--source" in args
-                channel = "lit-latex" if src else "lit-section" if section else "lit-outline"
-                reads.append((ids[0], channel, section))
-        elif words[0] == "pdftotext" and (pid := paper_id(command)):
-            reads.append((pid, "pdftotext", ""))
-    return reads
-
-
-def reads_of(data: dict) -> list[tuple[str, str, str]]:
-    """(paper id, channel, section asked) for each paper read the call made."""
-    name, inp = data.get("tool_name") or "", data.get("tool_input") or {}
+def read_of(data: dict) -> tuple[str, str, str] | None:
+    """(paper id, channel, section asked) of the paper read the call made, else None."""
+    name, inp = data.get("tool_name") or "", data.get("tool_input")
+    if not isinstance(inp, dict):
+        return None
     if name == "Bash":
-        return bash_reads(str(inp.get("command", "")))
+        return bash_read(str(inp.get("command", "")))
     if name == "WebFetch":
-        pid = paper_id(str(inp.get("url", "")))
-        return [(pid, "webfetch", "")] if pid else []
+        url = str(inp.get("url", ""))
+        pid = paper_id(url) if PAPER_URL.fullmatch(urllib.parse.unquote(url.strip())) else ""
+        return (pid, "webfetch", "") if pid else None
     tool = name.removeprefix("mcp__arxiv__")
-    if tool != name and tool in MCP_READS:
-        pid = paper_id(str(inp.get("paper_id") or inp.get("id") or ""))
-        section = str(inp.get("section_id") or inp.get("section") or inp.get("query") or "")
-        return [(pid, f"mcp-{tool}", section)] if pid else []
-    return []
+    if tool != name and tool in MCP_READS and (pid := paper_id(str(inp.get("paper_id") or ""))):
+        return pid, f"mcp-{tool}", str(inp.get("section_id") or inp.get("query") or "")
+    return None
 
 
 def log_path(cwd: str) -> str | None:
@@ -152,21 +145,29 @@ def log_path(cwd: str) -> str | None:
     return os.path.join(common, "devkit", "receipts", urllib.parse.quote(branch, safe="") + ".jsonl")
 
 
-def append(path: str, records: list[dict]) -> None:
-    """Append the records as one write under a lock: parallel subagents share the log."""
+def append(path: str, record: dict, limit: int = MAX_LOG) -> None:
+    """Append the record as one write under a lock (parallel subagents share the log). A file that this write would
+    take past `limit` bytes becomes <branch>.1.jsonl first, replacing the older generation."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    blob = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode()
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
+    blob = (json.dumps(record, ensure_ascii=False) + "\n").encode()
+    for _ in range(3):
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            import fcntl  # POSIX only
+            try:
+                import fcntl  # POSIX only
 
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        except (ImportError, OSError):
-            pass
-        os.write(fd, blob)
-    finally:
-        os.close(fd)
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                pass
+            if os.fstat(fd).st_ino != os.stat(path).st_ino:
+                continue  # another call rotated the file while this one waited: open the new one
+            if os.fstat(fd).st_size and os.fstat(fd).st_size + len(blob) > limit:
+                os.replace(path, path.removesuffix(".jsonl") + ".1.jsonl")
+                continue
+            os.write(fd, blob)
+            return
+        finally:
+            os.close(fd)
 
 
 def main() -> int:
@@ -174,23 +175,30 @@ def main() -> int:
         data = json.load(sys.stdin)
     except (json.JSONDecodeError, UnicodeDecodeError):
         return 0
-    if not isinstance(data, dict) or not (reads := reads_of(data)):
+    if not isinstance(data, dict) or not (read := read_of(data)):
         return 0
     text = served(data.get("tool_response"))
     if not text.strip() or not (path := log_path(str(data.get("cwd") or os.getcwd()))):
         return 0
-    heading = text.lstrip().split("\n", 1)[0].strip()[:200] if len(reads) == 1 else ""  # several reads share stdout
-    base = {
-        "t": round(time.time(), 3),
-        "session": data.get("session_id", ""),
-        "agent": data.get("agent_type", ""),
-        "tool_use_id": data.get("tool_use_id", ""),
-        "heading": heading,
-        "chars": len(text),
-        "sha256": hashlib.sha256(text.encode()).hexdigest(),
-        "text": text,
-    }
-    append(path, [{"paper": pid, "channel": ch, "section": sec, **base} for pid, ch, sec in reads])
+    kept = text[:MAX_TEXT]
+    pid, channel, section = read
+    append(
+        path,
+        {
+            "paper": pid,
+            "channel": channel,
+            "section": section,
+            "t": round(time.time(), 3),
+            "session": data.get("session_id", ""),
+            "agent": data.get("agent_type", ""),
+            "tool_use_id": data.get("tool_use_id", ""),
+            "heading": text.lstrip().split("\n", 1)[0].strip()[:200],
+            "chars": len(text),
+            "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "text": kept,
+            "text_sha256": hashlib.sha256(kept.encode()).hexdigest(),
+        },
+    )
     return 0
 
 

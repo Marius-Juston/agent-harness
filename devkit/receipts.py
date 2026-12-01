@@ -3,7 +3,8 @@ cite-check notes from them.
 
 The hook appends one JSON line per paper read to <git-common-dir>/devkit/receipts/<branch>.jsonl: the paper id, the
 channel (`lit-section`, `mcp-read_paper`, `webfetch`, ...), the section asked for, the heading served, the characters
-served, their SHA-256 and the text. Two uses, both notes, never problems (receipts are local, so CI has none, and a
+served and their SHA-256, and the text (capped, with its own SHA-256); past a size it rotates to <branch>.1.jsonl.
+Two uses, both notes, never problems (receipts are local, so CI has none, and a
 receipt proves a fetch, not that the text was used rightly):
 
 - a quote on a paper `dev lit` cannot fetch is looked up in the text the branch's reads of it served;
@@ -22,7 +23,7 @@ import hashlib
 import json
 import re
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from devkit import fulltext, lit
@@ -30,7 +31,8 @@ from devkit.paths import git, state_dir
 
 FLOOR = 0.8  # share of a section's characters a read must serve; ASSUMED (r2 §1.3), measured over 10 runs (#729)
 SECTION = frozenset({"lit-section", "lit-latex", "mcp-read_paper_section", "mcp-get_paper_latex_section"})
-WHOLE = frozenset({"mcp-read_paper", "mcp-get_paper_latex", "mcp-download_paper", "pdftotext"})
+WHOLE = frozenset({"mcp-read_paper", "mcp-get_paper_latex", "mcp-download_paper"})
+PAPER = re.compile(r'^\{"paper": ("(?:[^"\\]|\\.)*")')  # the hook writes the paper first: a line skipped unparsed
 NOTE = "a note: receipts are local and prove a fetch, not use; #729"
 
 
@@ -64,29 +66,36 @@ def log_file(branch: str) -> Path:
     return state_dir("receipts") / f"{urllib.parse.quote(branch, safe='')}.jsonl"
 
 
-def read(path: Path, branch: str = "") -> Log:
-    """The log at `path`. A line that does not parse, or whose text does not hash to its SHA-256, is skipped."""
-    if not path.is_file():
+def read(path: Path, branch: str = "", papers: Collection[str] | None = None) -> Log:
+    """The log at `path` (its older generation <branch>.1.jsonl first), streamed line by line; with `papers` (keys),
+    only those papers' reads are parsed and kept. A line that does not parse, or whose stored text does not hash to
+    its `text_sha256`, is skipped."""
+    files = [path.with_name(path.name.removesuffix(".jsonl") + ".1.jsonl"), path]
+    if not any(f.is_file() for f in files):
         return Log(branch, path, None)
-    papers: dict[str, list[Receipt]] = {}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            rec = json.loads(line)
-            text = str(rec["text"])
-            if hashlib.sha256(text.encode()).hexdigest() != rec["sha256"]:
-                continue
-            r = Receipt(str(rec["paper"]), str(rec["channel"]), str(rec.get("section") or ""), str(rec["heading"]),
-                        int(rec["chars"]), text)  # fmt: skip
-        except (ValueError, KeyError, TypeError):
-            continue
-        papers.setdefault(key(r.paper), []).append(r)
-    return Log(branch, path, papers)
+    found: dict[str, list[Receipt]] = {}
+    for f in (f for f in files if f.is_file()):
+        with f.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if papers is not None and (m := PAPER.match(line)) and key(json.loads(m.group(1))) not in papers:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    text = str(rec["text"])
+                    if hashlib.sha256(text.encode()).hexdigest() != rec["text_sha256"]:
+                        continue
+                    r = Receipt(str(rec["paper"]), str(rec["channel"]), str(rec.get("section") or ""),
+                                str(rec["heading"]), int(rec["chars"]), text)  # fmt: skip
+                except (ValueError, KeyError, TypeError):
+                    continue
+                found.setdefault(key(r.paper), []).append(r)
+    return Log(branch, path, found)
 
 
-def load() -> Log:
-    """This branch's log ('HEAD' when detached, as the hook names it)."""
+def load(papers: Collection[str] | None = None) -> Log:
+    """This branch's log ('HEAD' when detached, as the hook names it), only the reads of `papers` (keys) if given."""
     branch = git("symbolic-ref", "--short", "-q", "HEAD", check=False) or "HEAD"
-    return read(log_file(branch), branch)
+    return read(log_file(branch), branch, papers)
 
 
 ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50}

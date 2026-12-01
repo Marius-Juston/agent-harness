@@ -324,9 +324,16 @@ researcher runs (VERIFIED sizes, ASSUMED 4 characters a token, [backfill.py](_sc
 - **The hook.** `plugins/harness-ops/scripts/read_receipt.py` runs on `PostToolUse` for `Bash|WebFetch|mcp__arxiv__.*`.
   For each paper read it appends one line to `<git-common-dir>/devkit/receipts/<branch>.jsonl`. The line holds the
   paper id as the call named it, the channel, the section asked for, the heading served (the text's first line), the
-  characters served, their SHA-256 and the text. The reads it logs are `dev lit read` (section, outline or LaTeX),
-  `dev lit get`, `pdftotext` on a line that names a paper, WebFetch of a paper URL, and the arxiv MCP's read, search
-  and abstract tools. A call that names no paper logs nothing, and the hook prints nothing.
+  characters served and their SHA-256, and the text up to 1 M characters with its own SHA-256. The hook logs three
+  kinds of read:
+  - a Bash line that is one `dev lit read` and nothing else (section, outline or LaTeX). A line with `;`, `&`, `|`,
+    `$(`, a backtick, a redirection or a newline is refused whole, because its output may hold another command's
+    text: a secret, a private file, or a grep that fakes a held quote (#810 review);
+  - WebFetch of an arXiv or DOI URL;
+  - the arxiv MCP's read, search and abstract tools.
+
+  Nothing else is logged, and the hook prints nothing. Past 16 MB a branch's log rotates to `<branch>.1.jsonl`, so a
+  branch keeps two generations at most. cite-check streams the log and parses only the cited papers' lines.
 - **Its cost.** The hook takes 17 ms for a plain command and 18 ms for a section read of 4.7 k characters, measured as
   the median of 21 fresh `python3` processes, against 7 ms for a bare `python3 -c pass` (VERIFIED on this machine,
   2026-11-30; `tests/test_read_receipt.py` holds it under 50 ms).

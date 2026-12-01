@@ -1,5 +1,5 @@
 {
-  "description": "agent-harness guards (fail closed): uv only, reuse gates on uv add, no pushes to main, no destructive git or rm, no secrets, outlines for long reads, ruff at edit time, resource gates before spawns, a completion gate on builders, worktrees beside the repository, orientation at session start, read receipts of paper reads",
+  "description": "agent-harness guards (fail closed): uv only, reuse gates on uv add, no pushes to main, no destructive git or rm, no secrets, outlines for long reads, ruff at edit time, resource gates before spawns, a completion gate on builders, worktrees beside the repository, orientation at session start, and a fail-open read-receipt log of paper reads",
   "hooks": {
     "SessionStart": [
       {

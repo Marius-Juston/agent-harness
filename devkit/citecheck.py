@@ -419,7 +419,7 @@ def check_notes(
         client = lit.client()
         texts, sources = client.full_text, sources or functools.partial(eprint.source, client)
         pages = pages or functools.partial(page_text, client)
-        log = log or (None if os.environ.get("CI") else receipts.load())
+        log = log or (None if os.environ.get("CI") else receipts.load({receipts.key(c.ident) for c in found}))
     if on_pages and pages is not None:
         more, said = check_pages(on_pages, pages, lenient, strict)
         problems += more

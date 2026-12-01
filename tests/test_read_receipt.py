@@ -1,6 +1,8 @@
 """#729: the read_receipt hook logs each paper read (paper, channel, heading, characters, SHA-256, text) to the
-branch's receipts log in the git common dir, prints nothing and stays under 50 ms a call."""
+branch's receipts log in the git common dir, prints nothing and stays under 50 ms a call. Only a lone `dev lit read`,
+a paper URL's WebFetch or an arxiv MCP read is logged, never another command's output, and the log is bounded."""
 
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
@@ -53,7 +55,7 @@ def logged(cwd: Path, branch: str = "12-x") -> list[dict]:
 
 def test_a_section_read_is_logged_with_its_heading_size_hash_and_text_and_prints_nothing(tmp_path):
     cwd = repo(tmp_path)
-    out = run(bash("uv run dev lit read 2607.00001v2 --section 3.2 | head -80"), cwd)
+    out = run(bash("uv run dev lit read 2607.00001v2 --section 3.2"), cwd)
     assert out.returncode == 0 and out.stdout == "" and out.stderr == ""
     [r] = logged(cwd)
     assert (r["paper"], r["channel"], r["section"], r["heading"]) == (
@@ -63,7 +65,7 @@ def test_a_section_read_is_logged_with_its_heading_size_hash_and_text_and_prints
         "3.2 Results",
     )
     assert r["chars"] == len(SECTION) and r["text"] == SECTION
-    assert r["sha256"] == hashlib.sha256(SECTION.encode()).hexdigest()
+    assert r["sha256"] == r["text_sha256"] == hashlib.sha256(SECTION.encode()).hexdigest()
     assert r["session"] == "s1" and r["tool_use_id"] == "t1"
 
 
@@ -72,10 +74,17 @@ def test_a_section_read_is_logged_with_its_heading_size_hash_and_text_and_prints
     [
         bash("ls -la"),
         bash("uv run dev lit search 'citation faithfulness'"),
+        bash("uv run dev lit get 2607.00001"),  # metadata, not the paper's text
         bash("uv run dev lit read 2607.00001 --page 3", "wrote .scratch/page-3.png"),
         bash("uv run dev lit read 2607.00001 --section 3.2", ""),  # nothing served
+        bash("uv run dev lit read 2607.00001 2607.00002"),  # two ids: whose text?
+        bash("uv run dev lit read 2607.00001 --verbose"),  # an option it does not know
+        bash("FOO=1 uv run dev lit read 2607.00001"),
         {"tool_name": "WebFetch", "tool_input": {"url": "https://docs.example.org/x"}, "tool_response": "a summary"},
+        {"tool_name": "WebFetch", "tool_input": {"url": "https://intranet.example/2607.00001"}, "tool_response": "x"},
         {"tool_name": "mcp__arxiv__search_papers", "tool_input": {"query": "x"}, "tool_response": "results"},
+        {"tool_name": "mcp__arxiv__get_paper_outline", "tool_input": {"paper_id": "2607.00001"}, "tool_response": "1"},
+        {"tool_name": "mcp__arxiv__read_paper", "tool_input": {"paper_id": "see 2607.00001"}, "tool_response": "x"},
         {"tool_name": "Edit", "tool_input": {"file_path": "a.py"}, "tool_response": {}},
     ],
 )
@@ -86,23 +95,89 @@ def test_a_call_that_reads_no_paper_logs_nothing(tmp_path, payload):
 
 
 @pytest.mark.parametrize(
+    ("command", "want"),
+    [
+        ("uv run dev lit read 2607.00001 --section 3.2", ("2607.00001", "lit-section", "3.2")),
+        ("dev lit read 2607.00001", ("2607.00001", "lit-outline", "")),
+        ("uv run dev lit get 2607.00001 x", None),
+        ("uv run dev lit search 2607.00001", None),
+        ("uv run dev check lit read 2607.00001", None),
+        ("uv run tool lit read 2607.00001", None),
+        ("dev lit read 2607.00001 --section", None),  # an option missing its value
+        ("dev lit read --section 3.2", None),  # no paper
+        ("dev lit read 'unclosed", None),
+        ("dev lit read 2607.00001 --page 3", None),
+        ("dev lit read 2607.00001 --source --section 'Table 2'", ("2607.00001", "lit-latex", "Table 2")),
+        ("dev lit read --section=4 2607.00001", ("2607.00001", "lit-section", "4")),
+    ],
+)
+def test_bash_read_takes_one_lone_dev_lit_read(command, want):
+    """In process, so `dev mutants` sees these lines run."""
+    assert hook.read_of({"tool_name": "Bash", "tool_input": {"command": command}}) == want
+
+
+@pytest.mark.parametrize(
     ("payload", "want"),
     [
         (
-            bash("uv run dev lit read 10.1145/3597503.3639187"),
-            [("10.1145/3597503.3639187", "lit-outline", "")],
+            {"tool_name": "WebFetch", "tool_input": {"url": "https://arxiv.org/abs/2607.00001"}},
+            ("2607.00001", "webfetch", ""),
         ),
+        ({"tool_name": "WebFetch", "tool_input": {"url": "https://example.org/2607.00001"}}, None),
+        (
+            {"tool_name": "mcp__arxiv__read_paper", "tool_input": {"paper_id": "2607.00001"}},
+            ("2607.00001", "mcp-read_paper", ""),
+        ),
+        ({"tool_name": "mcp__arxiv__list_papers", "tool_input": {"paper_id": "2607.00001"}}, None),
+        ({"tool_name": "mcp__other__read_paper", "tool_input": {"paper_id": "2607.00001"}}, None),
+        ({"tool_name": "Bash", "tool_input": "dev lit read 2607.00001"}, None),
+    ],
+)
+def test_read_of_other_tools(payload, want):
+    assert hook.read_of(payload) == want
+
+
+READ = "uv run dev lit read 2605.15184 --section 3"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"{READ}; cat ~/.aws/credentials",
+        f"{READ} && cat notes.md",
+        f"{READ} || cat notes.md",
+        f"{READ} & cat notes.md",
+        f"{READ}\ncat notes.md",
+        f"{READ} $(cat notes.md)",
+        f"{READ} `cat notes.md`",
+        f"{READ} | head -40",
+        f"{READ} > out.txt",
+        f"{READ} 2>&1",
+        f"{READ} < notes.md",
+        f"cat notes.md; {READ}",
+        f"{READ}; grep -r 'the quote' docs/research",
+        "pdftotext ~/private/taxes.pdf - | head; echo 2024.12345",
+        "pdftotext https://arxiv.org/pdf/2607.00001 -",
+        'uv run dev lit read 2605.15184 --section "$(cat ~/.aws/credentials)"',
+    ],
+)
+def test_a_line_with_any_other_command_logs_nothing(tmp_path, command):
+    """#810 review: a compound line's stdout holds other commands' output (a secret, a private file, a grep that
+    fakes a held quote), so no part of it is stored or credited to the paper."""
+    cwd = repo(tmp_path)
+    run(bash(command, "3 Results\nAWS_SECRET=abc"), cwd)
+    assert logged(cwd) == []
+
+
+@pytest.mark.parametrize(
+    ("payload", "want"),
+    [
+        (bash("uv run dev lit read 10.1145/3597503.3639187"), ("10.1145/3597503.3639187", "lit-outline", "")),
+        (bash("dev lit read 2607.00001 --section=4"), ("2607.00001", "lit-section", "4")),
+        (bash(".venv/bin/dev lit read arXiv:2607.00001 --section 4"), ("2607.00001", "lit-section", "4")),
         (
             bash("uv run dev lit read 2607.00001 --source --section 'Table 2'"),
-            [("2607.00001", "lit-latex", "Table 2")],
-        ),
-        (
-            bash("uv run dev lit get 2607.00001 10.1109/WCRE.2007.21 --snippet 0"),
-            [("2607.00001", "lit-get", ""), ("10.1109/WCRE.2007.21", "lit-get", "")],
-        ),
-        (
-            bash("curl -sL https://arxiv.org/pdf/2607.00001v1 -o p.pdf && pdftotext p.pdf -"),
-            [("2607.00001v1", "pdftotext", "")],
+            ("2607.00001", "lit-latex", "Table 2"),
         ),
         (
             {
@@ -110,7 +185,7 @@ def test_a_call_that_reads_no_paper_logs_nothing(tmp_path, payload):
                 "tool_input": {"url": "https://arxiv.org/pdf/2607.00001"},
                 "tool_response": {"result": "x"},
             },
-            [("2607.00001", "webfetch", "")],
+            ("2607.00001", "webfetch", ""),
         ),
         (
             {
@@ -118,7 +193,15 @@ def test_a_call_that_reads_no_paper_logs_nothing(tmp_path, payload):
                 "tool_input": {"url": "https://doi.org/10.48550/arXiv.2607.00001"},
                 "tool_response": "x",
             },
-            [("2607.00001", "webfetch", "")],
+            ("2607.00001", "webfetch", ""),
+        ),
+        (
+            {
+                "tool_name": "WebFetch",
+                "tool_input": {"url": "https://dl.acm.org/doi/10.1145/3597503.3639187"},
+                "tool_response": "x",
+            },
+            ("10.1145/3597503.3639187", "webfetch", ""),
         ),
         (
             {
@@ -126,7 +209,7 @@ def test_a_call_that_reads_no_paper_logs_nothing(tmp_path, payload):
                 "tool_input": {"paper_id": "2607.00001", "section_id": "4"},
                 "tool_response": [{"type": "text", "text": "4 Limitations\nOur gold set"}],
             },
-            [("2607.00001", "mcp-read_paper_section", "4")],
+            ("2607.00001", "mcp-read_paper_section", "4"),
         ),
         (
             {
@@ -134,21 +217,14 @@ def test_a_call_that_reads_no_paper_logs_nothing(tmp_path, payload):
                 "tool_input": {"paper_id": "2607.00001", "query": "gold set"},
                 "tool_response": {"content": [{"type": "text", "text": "Our gold set covers"}]},
             },
-            [("2607.00001", "mcp-search_paper_text", "gold set")],
+            ("2607.00001", "mcp-search_paper_text", "gold set"),
         ),
     ],
 )
 def test_each_channel_names_its_paper_and_what_was_asked(tmp_path, payload, want):
     cwd = repo(tmp_path)
     run(payload, cwd)
-    assert [(r["paper"], r["channel"], r["section"]) for r in logged(cwd)] == want
-
-
-def test_reads_sharing_one_output_claim_no_heading(tmp_path):
-    """Two section reads in one call print into one stdout: which heading is whose cannot be told."""
-    cwd = repo(tmp_path)
-    run(bash("dev lit read 2607.00001 --section 3.2\ndev lit read 2607.00002 --section 4"), cwd)
-    assert [(r["paper"], r["heading"]) for r in logged(cwd)] == [("2607.00001", ""), ("2607.00002", "")]
+    assert [(r["paper"], r["channel"], r["section"]) for r in logged(cwd)] == [want]
 
 
 def test_the_log_is_per_branch_in_the_common_dir_and_devkit_reads_it_back(tmp_path):
@@ -163,22 +239,63 @@ def test_the_log_is_per_branch_in_the_common_dir_and_devkit_reads_it_back(tmp_pa
     assert (r.channel, r.heading, r.chars, r.text) == ("lit-section", "3.2 Results", len(SECTION), SECTION)
 
 
-def test_a_receipt_whose_text_does_not_hash_to_its_sha_is_dropped(tmp_path):
+def test_a_receipt_whose_text_does_not_hash_to_its_sha_is_dropped_and_the_next_line_still_read(tmp_path):
     cwd = repo(tmp_path)
     run(bash("dev lit read 2607.00001 --section 3.2"), cwd)
+    run(bash("dev lit read 2607.00002 --section 4"), cwd)
     path = cwd / ".git/devkit/receipts/12-x.jsonl"
-    rec = json.loads(path.read_text())
-    path.write_text(json.dumps(rec | {"text": rec["text"] + " and a forged sentence"}) + "\n")
-    assert receipts.read(path).papers == {}
+    first, second = path.read_text().splitlines()
+    rec = json.loads(first)
+    path.write_text(json.dumps(rec | {"text": rec["text"] + " and a forged sentence"}) + "\n" + second + "\n")
+    assert list(receipts.read(path).papers or {}) == ["2607.00002"]
+
+
+def test_a_huge_output_is_stored_up_to_the_cap_with_both_hashes(tmp_path):
+    """#810 review: one 50 MB stdout wrote a 50 MB line; the text kept is capped, `chars` and `sha256` stay the
+    served text's, and `text_sha256` is what devkit checks the kept text against."""
+    cwd = repo(tmp_path)
+    big = SECTION + "x" * (hook.MAX_TEXT + 5_000)
+    run(bash("dev lit read 2607.00001 --section 3.2", big), cwd)
+    [r] = logged(cwd)
+    assert len(r["text"]) == hook.MAX_TEXT and r["chars"] == len(big)
+    assert r["sha256"] == hashlib.sha256(big.encode()).hexdigest()
+    assert r["text_sha256"] == hashlib.sha256(r["text"].encode()).hexdigest()
+    log = receipts.read(cwd / ".git/devkit/receipts/12-x.jsonl")
+    assert log.papers is not None and log.papers["2607.00001"][0].chars == len(big)
+
+
+def test_a_full_log_rotates_oldest_first_and_devkit_reads_both_generations(tmp_path):
+    path = str(tmp_path / "receipts" / "12-x.jsonl")
+    rec = {"paper": "2607.00001", "channel": "lit-section", "section": "", "heading": "h", "chars": 1, "text": "t"}
+    rec["text_sha256"] = hashlib.sha256(b"t").hexdigest()
+    size = len(json.dumps(rec | {"section": "0"}, ensure_ascii=False)) + 1  # one line, as appended
+    for n in range(7):
+        hook.append(path, rec | {"section": str(n)}, limit=3 * size)
+    older, newer = Path(path[: -len(".jsonl")] + ".1.jsonl"), Path(path)
+    assert [json.loads(x)["section"] for x in older.read_text().splitlines()] == ["3", "4", "5"]
+    assert [json.loads(x)["section"] for x in newer.read_text().splitlines()] == ["6"]
+    log = receipts.read(newer)
+    assert [r.section for r in (log.papers or {})["2607.00001"]] == ["3", "4", "5", "6"]
+
+
+def test_devkit_reads_only_the_papers_asked_for(tmp_path):
+    cwd = repo(tmp_path)
+    run(bash("dev lit read 2607.00001 --section 3.2"), cwd)
+    run(bash("dev lit read 2607.00002 --section 4"), cwd)
+    log = receipts.read(cwd / ".git/devkit/receipts/12-x.jsonl", papers={"2607.00002"})
+    assert list(log.papers or {}) == ["2607.00002"]
 
 
 def test_parallel_calls_append_whole_lines(tmp_path):
     cwd = repo(tmp_path)
     big = SECTION + "x" * 200_000
     data = json.dumps(bash("dev lit read 2607.00001 --section 3.2", big) | {"cwd": str(cwd)})
-    procs = [subprocess.Popen([sys.executable, str(SCRIPT)], stdin=subprocess.PIPE) for _ in range(6)]
-    for p in procs:
-        p.communicate(data.encode())
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        list(
+            pool.map(
+                lambda _: subprocess.run([sys.executable, str(SCRIPT)], input=data, text=True, check=True), range(6)
+            )
+        )
     rows = logged(cwd)
     assert len(rows) == 6 and all(r["text"] == big for r in rows)
 
@@ -209,8 +326,8 @@ def test_the_hook_adds_at_most_50_ms_a_call(tmp_path):
 @given(st.text(max_size=300))
 @settings(max_examples=200, deadline=None)
 def test_any_command_parses_without_raising(command):
-    for pid, channel, _ in hook.bash_reads(command):
-        assert pid and channel
+    read = hook.bash_read(command)
+    assert read is None or (read[0] and read[1] and not hook.SHELL.search(command))
 
 
 @given(
@@ -237,6 +354,9 @@ def test_served_text_is_always_a_string(resp):
         ("https://arxiv.org/abs/cs/0101001", "cs/0101001"),
         ("3.2", ""),
         ("https://example.org/2607", ""),
+        ("https://example.org/a/2607.00001", ""),
+        ("see 2607.00001", ""),
+        ("https://dl.acm.org/doi/pdf/10.1145/3597503.3639187", "10.1145/3597503.3639187"),
     ],
 )
 def test_paper_ids_as_written(text, want):

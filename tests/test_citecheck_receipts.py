@@ -38,7 +38,7 @@ def receipt(channel: str, text: str, section: str = "", paper_id: str = "2607.00
     head = text.split("\n", 1)[0]
     sha = hashlib.sha256(text.encode()).hexdigest()
     return {"paper": paper_id, "channel": channel, "section": section, "heading": head, "chars": len(text),
-            "sha256": sha, "text": text}  # fmt: skip
+            "sha256": sha, "text": text, "text_sha256": sha}  # fmt: skip
 
 
 def log(tmp_path: Path, *recs: dict) -> receipts.Log:
@@ -78,6 +78,13 @@ def test_a_quote_no_read_served_is_named(tmp_path):
     assert "0 of 1 quote(s)" in tally(out)
 
 
+def test_each_quote_of_a_claim_is_looked_up_after_a_held_one(tmp_path):
+    lg = log(tmp_path, receipt("mcp-read_paper", section("3")))
+    note = claim(tags=", abstract-only").replace(f'"{RIGHT}"', f'"{RIGHT}" and "{LIMIT}"')
+    out = notes_of(note, lg, fetchable=False)
+    assert any(LIMIT[:30] in n and "served it" in n for n in out) and "1 of 2 quote(s)" in tally(out)
+
+
 def test_a_quote_on_an_unfetchable_paper_never_read_is_named(tmp_path):
     out = notes_of(claim(tags=", abstract-only"), log(tmp_path), fetchable=False)
     assert any("cannot fetch the paper and no read is logged" in n for n in out)
@@ -100,6 +107,7 @@ def test_a_fetchable_paper_is_left_to_the_full_text_check(tmp_path):
         ("Section III", receipt("mcp-read_paper_section", section("3"), "3")),  # roman reads as arabic
         ("§Results", receipt("mcp-read_paper_section", section("3.2"), "Results")),
         ("§3.2", receipt("mcp-read_paper", paper().whole())),  # a whole text covers every section
+        ("§3.2", receipt("mcp-read_paper_section", section("3.2").split("\n", 1)[1], "3.2")),  # no heading served
         ("Table 1", receipt("lit-latex", "\\begin{table} " + RIGHT, "Table 1")),  # a read holding the quote
     ],
 )
@@ -131,6 +139,12 @@ def test_a_claim_at_a_section_no_read_served_is_a_note_never_a_problem(tmp_path,
 
 def test_a_cut_read_holds_the_quote_under_the_floor():
     assert fulltext.contains(head(), RIGHT) and len(head()) < receipts.FLOOR * len(section("3.2"))
+
+
+def test_a_served_claim_does_not_end_the_check_of_the_claims_after_it(tmp_path):
+    lg = log(tmp_path, receipt("lit-section", section("3.2"), "3.2"))
+    out = notes_of(claim() + claim(quote=LIMIT, loc="§4"), lg)
+    assert any("served '§4'" in n for n in out) and "1 of 2 located claim(s)" in tally(out)
 
 
 def test_a_section_read_must_hold_the_quote(tmp_path):
@@ -181,6 +195,9 @@ def test_check_notes_adds_the_receipt_notes_and_no_problem(tmp_path, monkeypatch
         ("4", "Section IV", True),
         ("Appendix A Prompts", "Appendix A", True),
         ("Results", "§3.2 Results", True),
+        ("5 Results and Discussion", "§Results", True),  # the locator's name inside the heading's
+        ("Results", "§Results and Discussion", True),  # the heading's name inside the locator's
+        ("III.2 Results", "§3.2", True),  # a roman section with an arabic subsection
         ("3.2 Results", "§Results", True),
         ("3.2 Results", "§3", False),  # a subsection does not cover its parent
         ("3.2 Results", "§3.21", False),
@@ -200,3 +217,12 @@ def test_a_numbered_section_covers_itself_and_every_subsection(parent, rest):
     assert receipts.covers(f"{num} Heading", f"§{num}")
     assert receipts.covers(num, "§" + ".".join(map(str, parent + rest)))
     assert not receipts.covers(f"{num}.{parent[0]}", f"§{num}")
+
+
+def test_load_reads_the_log_of_the_current_branch_and_a_detached_head_is_head(tmp_path, monkeypatch):
+    path = tmp_path / "HEAD.jsonl"
+    path.write_text(json.dumps(receipt("lit-section", section("3.2"), "3.2")) + "\n")
+    monkeypatch.setattr(receipts, "git", lambda *a, **k: "")
+    monkeypatch.setattr(receipts, "log_file", lambda branch: tmp_path / f"{branch}.jsonl")
+    lg = receipts.load({"2607.00001"})
+    assert lg.branch == "HEAD" and list(lg.papers or {}) == ["2607.00001"]
