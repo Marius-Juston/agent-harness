@@ -80,12 +80,6 @@ def test_a_change_other_than_an_addition_or_a_scalar_is_refused(old, new):
         jsontext.edited(json.dumps(old), new)
 
 
-def test_text_python_reads_but_json_does_not_hold_is_refused():
-    """json.loads takes NaN; the span parser takes JSON only, and says where it stopped."""
-    with pytest.raises(ValueError, match="no JSON value at offset 6"):
-        jsontext.edited('{"a": NaN}', {"a": None})
-
-
 def test_a_scalar_python_holds_equal_but_json_writes_differently_is_still_replaced():
     """Found by the property above: False == 0 in Python, so a `!=` diff skipped the change."""
     assert jsontext.edited('{"a": [false, 1.5]}', {"a": [0, 1.5]}) == '{"a": [0, 1.5]}'

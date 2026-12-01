@@ -5,11 +5,10 @@ file had it. `dev setup` adds a release's settings entries this way, keeping a p
 import json
 import re
 from dataclasses import dataclass, field
-from json.decoder import scanstring
 from typing import Any
 
-WS = re.compile(r"[ \t\n\r]*")
-SCALAR = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?|true|false|null")
+WS = " \t\n\r"  # JSON whitespace (RFC 8259)
+LEAF = json.JSONDecoder()  # raw_decode: one value and where it ends
 LINE_INDENT = re.compile(r"\n([ \t]+)\S")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 
@@ -29,28 +28,27 @@ class Unsupported(ValueError):
 
 
 def _skip(text: str, i: int) -> int:
-    return WS.match(text, i).end()  # type: ignore[union-attr]  # WS matches the empty string
+    """The offset of the first character at or after `i` that is not JSON whitespace."""
+    while i < len(text) and text[i] in WS:
+        i += 1
+    return i
 
 
 def parse(text: str, i: int = 0) -> Node:
     """The value starting at `i` (after whitespace) with the spans of everything in it. Expects valid JSON."""
     i = _skip(text, i)
-    if text[i] == '"':
-        return Node(i, scanstring(text, i + 1)[1])
-    if text[i] not in "{[":
-        if not (m := SCALAR.match(text, i)):
-            raise ValueError(f"no JSON value at offset {i}")
-        return Node(i, m.end())
+    if text[i] not in "{[":  # a string, number, true, false or null
+        return Node(i, LEAF.raw_decode(text, i)[1])
     close, node = "}" if text[i] == "{" else "]", Node(i, -1)
     i = _skip(text, i + 1)
     while text[i] != close:
         key, at = None, i
         if close == "}":
-            key, i = scanstring(text, i + 1)
+            key, i = LEAF.raw_decode(text, i)
             i = _skip(text, _skip(text, i) + 1)  # past the ':'
-        child = parse(text, i)
-        node.members.append((key, at, child))
-        i = _skip(text, child.end)
+        sub = parse(text, i)
+        node.members.append((key, at, sub))
+        i = _skip(text, sub.end)
         i = _skip(text, i + 1) if text[i] == "," else i
     node.end = i + 1
     return node
@@ -113,7 +111,7 @@ def _insert(text: str, node: Node, items: list[tuple[str | None, Any]], st: Styl
             return node.start + 1, node.end - 1, nl + inner + ("," + nl + inner).join(parts(": ", inner)) + nl + outer
         return node.start + 1, node.end - 1, st.comma.join(parts(st.colon, None))
     key0, at0, first = node.members[0]
-    colon = text[scanstring(text, at0 + 1)[1] : first.start] if key0 is not None else st.colon
+    colon = text[LEAF.raw_decode(text, at0)[1] : first.start] if key0 is not None else st.colon
     last_at, end = node.members[-1][1], node.members[-1][2].end
     if "\n" in text[node.start : node.end] and not text[text.rfind("\n", 0, last_at) + 1 : last_at].strip():
         indent = _indent(text, last_at)
@@ -134,9 +132,9 @@ def _edits(old: Any, new: Any, node: Node, text: str, st: Style) -> list[tuple[i
             raise Unsupported("a key removed, moved or given twice")
         out = [
             edit
-            for key, _, child in node.members
+            for key, _, sub in node.members
             if _differ(old[key], new[key])
-            for edit in _edits(old[key], new[key], child, text, st)
+            for edit in _edits(old[key], new[key], sub, text, st)
         ]
         if added := [(k, new[k]) for k in list(new)[len(old) :]]:
             out.append(_insert(text, node, added, st))
@@ -145,7 +143,7 @@ def _edits(old: Any, new: Any, node: Node, text: str, st: Style) -> list[tuple[i
         if len(new) < len(old) or len(node.members) != len(old):
             raise Unsupported("an array item removed")
         pairs = zip(old, new, node.members, strict=False)  # new may be longer: its tail is inserted below
-        out = [edit for o, n, (_, _, child) in pairs if _differ(o, n) for edit in _edits(o, n, child, text, st)]
+        out = [edit for o, n, (_, _, sub) in pairs if _differ(o, n) for edit in _edits(o, n, sub, text, st)]
         return out + ([_insert(text, node, [(None, v) for v in extra], st)] if (extra := new[len(old) :]) else [])
     if isinstance(old, dict | list) or isinstance(new, dict | list):
         raise Unsupported("a value changed type")
