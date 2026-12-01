@@ -26,14 +26,16 @@ NEXT_STEP = "fix each item above, run `uv run dev check`, push, and hand back"
 # in docs/research/devkit-reuse-survey.md §2.3. The vendor, private-key and JWT patterns are ported from gitleaks'
 # default rules (slack-bot-token, gcp-api-key, pypi-upload-token, npm-access-token, gitlab-pat,
 # huggingface-access-token, stripe-access-token, private-key, jwt) in config/gitleaks.toml of
-# https://github.com/gitleaks/gitleaks, Copyright (c) 2019 Zachary Rice, MIT License; gitleaks' trailing
-# delimiter group is a lookahead here so only the token is cut.
-_GITLEAKS_END = r"""(?=[\x60'"\s;]|\\[nr]|$)"""
+# https://github.com/gitleaks/gitleaks, Copyright (c) 2019 Zachary Rice, MIT License. gitleaks ends those rules with
+# an allowlist of delimiters (quote, backtick, space, `;`, `\n`, end), which misses a token followed by `,` `)` `]`
+# `}` `&` `/` `>` `?` or `:`, as in `f(key)` or `?key=...&` (arXiv:2609.02983 §X, #778); here each ends at the first
+# character outside its own alphabet, so only the token is cut and any character after it ends it.
 SECRET = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}|AKIA[A-Z0-9]{12,}"
     r"|xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*|pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}|glpat-[\w-]{20}"
-    r"|(?:AIza[\w-]{35}|hf_(?i:[a-z]{34})|(?i:npm_[a-z0-9]{36})|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}"
-    r"|ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?)" + _GITLEAKS_END + ")"
+    r"|AIza[\w-]{35}(?![\w-])|hf_(?i:[a-z]{34})(?![a-zA-Z])|(?i:npm_[a-z0-9]{36})(?![a-zA-Z0-9])"
+    r"|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}(?![a-zA-Z0-9])"
+    r"|ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?(?![\w/\\=-]))"
     r"|(?i:-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S]{64,}?KEY(?: BLOCK)?-----)"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
     r"|(?<=[Bb]earer )[A-Za-z0-9._~+/=-]{20,}|(?<=[Tt]oken )[A-Za-z0-9_]{20,}"
