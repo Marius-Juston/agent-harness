@@ -17,6 +17,7 @@ from devkit import (
     autopilot,
     board,
     branches,
+    cards,
     checks,
     citecheck,
     code,
@@ -416,7 +417,7 @@ def build() -> Parser:
     x.add_argument("-n", type=int, default=reuse.DEFAULT_N, help=f"candidates (max {reuse.MAX_N})")
     x.add_argument("--json", action="store_true", help="JSON to paste into a research note")
     x.add_argument("--allow-copyleft", action="store_true", help="the owner allows strong copyleft (gate G5)")
-    r = sub.add_parser("research", help="research notes: new, search")
+    r = sub.add_parser("research", help="research notes: new, search, card")
     rs = r.add_subparsers(dest="sub", required=True)
     x = rs.add_parser(
         "search",
@@ -429,6 +430,7 @@ def build() -> Parser:
     x.add_argument("slug")
     x.add_argument("--title", required=True)
     x.add_argument("--issue", default="?")
+    cards.add_arguments(rs.add_parser("card", help="check a per-paper extraction card, or print its blind view (#728)"))
     x = sub.add_parser("gotcha", help="append a one-line lesson to the .claude/rules file scoped to a path")
     x.add_argument("path", help="the file or directory the lesson is about")
     x.add_argument("lesson", nargs="+")
@@ -711,6 +713,8 @@ def run(a: argparse.Namespace) -> int:
             pool = research.units(root() / config.get().research_dir, papers, root(), scratch=a.scratch)
             hits = research.search_cached(pool, query, a.n, state_dir("research-search") / "lengths.json")
             print(research.render(hits, query))
+        case "research" if a.sub == "card":
+            return cards.run(a)
         case "research":
             path = root() / config.get().research_dir / f"{a.slug}.md"
             if path.exists():

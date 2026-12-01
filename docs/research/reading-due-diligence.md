@@ -492,6 +492,32 @@ objection stands: the writer fills the card, possibly after the claim (§3.5); o
 and locators but no values, tests the population and conditional. `dev lit read <id>v1` silently serves the current
 copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-cards.md §3.4; posted on #701).
 
+#### 4.4.1 What #728 shipped, and the pilot still to run
+
+- **Cards and checks.** A card lives in `[tool.devkit] papers_dir` (default `docs/research/papers`), one per paper,
+  in the schema of §4.4 ([devkit/cards.py](../../devkit/cards.py)). A claim cites fields inside its citation,
+  `card [e1, lim1](papers/arxiv-2507.00788.toml)`, and then needs no quote of its own. cite-check runs three checks
+  on it:
+  - A: each field's quote, through the same check a note's own quotes get. That includes the rule that the abstract
+    cannot back a numeric field when the full text is reachable, and the pinned arXiv version (#701).
+  - C: each number in a field's value, interval, `given` or outcome is in that field's quotes. The prototype checked
+    the value alone; a number in `given` would otherwise reach a claim unquoted.
+  - B: as prototyped.
+- **Test results.** The 7 prototype cards, rewritten into the shipped schema, and r1's 10 claims give the prototype's
+  result (VERIFIED, `tests/test_cards.py` and `tests/test_cards_citecheck.py`):
+  - C flags the same 4 fields;
+  - B flags both wrong-N claims and the superseded version, and passes the 6 supported claims;
+  - B still passes C8, the over-generalisation.
+- **The blind reader's tools.** `uv run dev research card <card> --blind` prints the paper, the version and each
+  field's id, kind, locators, outcome and table cell, each with an open question. It prints no value, quote, `given`
+  or effect population. `--diff <answers.toml>` compares the reader's answers with the card by number and population,
+  and draws one agreed field to re-read in full. The draw is seeded by the answers.
+- **The pilot is not run yet.** It needs spawned agents in a history-free repository, the §4.3.1 protocol.
+- **One adoption branch cannot fire.** The auditor alone now catches 17 of 18 plants at Blocking (§4.3.1), so cards
+  cannot add the 2 Blocking catches that branch asks for. Adoption therefore rests on the other branch: at least 17
+  of 18 at Blocking, with at most 2 primary false alarms, in at most 88 auditor tool calls over the two runs. That is
+  a 30 % cut from runs C and D's 127 (68 + 59) (VERIFIED arithmetic).
+
 ### 4.5 Parsers and vision reads
 
 No parser joins devkit's core (r3 §A5, BELIEVED from VERIFIED licence and install data): every candidate that reads
@@ -586,7 +612,8 @@ prompt changes with no new reading cost.
    card plus $0.015-0.04 a blind read (ASSUMED parameters); the prototype flagged 2 of r1's 4 wrong claims with 0 of 6
    false flags, but its cards were written by a rater who knew the errors, so this is not a rate. Adopt for
    recommendation-driving claims only if, on #726's 18 plants, they add at least 2 Blocking catches or cut the
-   auditor's tool calls by at least 30 % at equal catches.
+   auditor's tool calls by at least 30 % at equal catches. The mechanism has shipped and the pilot is pending. After
+   §4.3.1's 17 of 18, only the tool-call branch can still fire (§4.4.1).
 7. **Read receipts as a note (#729, P3).** Value: checkable text for 21 of 58 received quotes on papers `dev lit`
    cannot fetch, and section-read evidence; expected direct catches of r1's errors 0 of 4. Promote to a local FAIL only
    if at most 1 in 10 refusals over 10 researcher runs is false (ASSUMED threshold).
