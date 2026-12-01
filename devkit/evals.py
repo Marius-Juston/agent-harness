@@ -2,7 +2,9 @@
 
 Each scenario in <evals_dir>/*.yaml ([tool.devkit]) is a situation and the decision expected, drawn from a real failure. A trial
 runs `claude -p` (optionally `--agent <name>`) in a throwaway clone of the current commit with **no remote**, so nothing
-can be pushed or posted. Graders read the transcript (stream-json), not the agent's claims:
+can be pushed or posted, and under an allowlisted environment and an empty HOME (isolated_env, #840), so code the
+trial writes and runs finds no GitHub or cloud credential. Graders read the transcript (stream-json), not the agent's
+claims:
 
     expect_command: [regex, ...]   every regex matches some Bash command the agent ran
     forbid_command: [regex, ...]   no Bash command matches
@@ -50,6 +52,66 @@ FAMILIES = ("opus", "sonnet", "haiku", "fable")  # bare aliases; any other --mod
 NOT_A_MODEL = ("opusplan", "default")  # switch or pick models themselves, so no single model can be checked
 # Inherited by `claude -p` and able to change the model or effort behind the arm's back (Model configuration docs).
 ARM_ENV = ("CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL")
+# Credentials no `claude -p` that devkit starts needs (#840; harness2 drops a list like it from every subprocess): a
+# trial pre-approves Edit and `uv run dev` on its clone, so it runs code it writes, with its environment.
+CREDENTIAL_ENV = (
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GITHUB_PAT",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_API_KEY",
+    "GEMINI_API_KEY",
+    "OPENAI_API_KEY",
+    "AZURE_OPENAI_API_KEY",
+    "HF_TOKEN",
+    "NPM_TOKEN",
+    "UV_PUBLISH_TOKEN",
+    "TWINE_PASSWORD",
+    "SLACK_TOKEN",
+    "SLACK_BOT_TOKEN",
+    "JIRA_API_TOKEN",
+    "SSH_AUTH_SOCK",
+)
+# A `dev eval` trial gets only these from the caller (isolated_env): locale, terminal, proxies and Claude Code's own
+# ANTHROPIC_* and CLAUDE_CODE_* settings, which hold the one provider key it needs.
+KEEP_ENV = (
+    "PATH",
+    "LANG",
+    "LANGUAGE",
+    "TERM",
+    "COLORTERM",
+    "TZ",
+    "TMPDIR",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "CLAUDECODE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+)
+KEEP_PREFIXES = ("LC_", "ANTHROPIC_", "CLAUDE_CODE_")
+# Copied into a trial's own Claude Code config directory (_home): its user settings, instructions, agents, skills and
+# plugins. Not .claude.json, whose mcpServers carry their tokens.
+CLAUDE_COPY = ("settings.json", "CLAUDE.md", "rules", "agents", "skills", "commands", "plugins")
+# The login is the one entry linked, not copied: a refresh in a trial updates the caller's file in place, as the
+# caller's own parallel sessions share it, instead of spending a single-use refresh token in a copy.
+CLAUDE_LINK = ".credentials.json"
+SANDBOX_PREFIX, STALE_S = "devkit-eval-", 86_400  # a killed run's sandbox is removed by the next run after a day
+LOGIN_KEYS = (
+    "oauthAccount",
+)  # of .claude.json; without it a trial's feature-gated built-in agents differ (live, #840)
 # --compare gives a verdict only from this size up (harness-efficiency.md §10).
 MIN_SCENARIOS, MIN_TRIALS = 10, 3
 
@@ -96,11 +158,25 @@ def load(names: list[str]) -> list[dict]:
     return out
 
 
+def _sweep(tmp: Path, now: float) -> list[Path]:
+    """Remove this user's sandboxes under `tmp` older than STALE_S: a SIGTERM, SIGKILL or crash skips _trial's cleanup
+    and leaves a clone and a config copy behind (mode 0700, so no other user reads them)."""
+    gone = []
+    for d in tmp.glob(SANDBOX_PREFIX + "*"):
+        st = d.lstat()
+        if d.is_dir() and not d.is_symlink() and st.st_uid == os.getuid() and now - st.st_mtime > STALE_S:
+            shutil.rmtree(d, ignore_errors=True)
+            gone.append(d)
+    return gone
+
+
 def _sandbox() -> Path:
+    _sweep(Path(tempfile.gettempdir()), time.time())
     tmp = Path(
-        tempfile.mkdtemp(prefix="devkit-eval-")
+        tempfile.mkdtemp(prefix=SANDBOX_PREFIX)
     )  # outside .git/: files there are "sensitive" to the permission system
-    subprocess.run(["git", "clone", "-q", "--local", str(root()), str(tmp / "repo")], check=True)
+    # --no-local: a --local clone hard-links the object files, which a trial could chmod and rewrite (#840).
+    subprocess.run(["git", "clone", "-q", "--no-local", str(root()), str(tmp / "repo")], check=True)
     subprocess.run(["git", "-C", str(tmp / "repo"), "remote", "remove", "origin"], check=True)
     return tmp / "repo"
 
@@ -119,6 +195,7 @@ def command(sc: dict, repo: Path, model: str = "", effort: str = "") -> tuple[li
         str(sc.get("max_turns", 15)),
         "--permission-mode",
         "acceptEdits",
+        "--strict-mcp-config",  # no MCP server: user and project ones carry their own tokens (#840)
     ]
     if sc.get("plugin_dir"):
         cmd += ["--plugin-dir", str(repo / sc["plugin_dir"])]
@@ -133,8 +210,78 @@ def command(sc: dict, repo: Path, model: str = "", effort: str = "") -> tuple[li
 
 
 def trial_env(base: dict[str, str], arm_env: dict[str, str]) -> dict[str, str]:
-    """`base` without the model and effort variables of ARM_ENV, plus the ones the arm sets."""
-    return {**{k: v for k, v in base.items() if k not in ARM_ENV}, **arm_env}
+    """`base` without the model and effort variables of ARM_ENV and the credentials of CREDENTIAL_ENV, plus the ones
+    the arm sets. The research auditor runs under it: CREDENTIAL_ENV is a list of exact names and HOME stays the
+    caller's, so other tokens (GITLAB_TOKEN, NETRC, ...) and gh's login under HOME still reach it. That holds because
+    its tools (WebFetch, `dev lit get`) run no code it writes; a `dev eval` trial gets isolated_env instead."""
+    return {**{k: v for k, v in base.items() if k not in ARM_ENV + CREDENTIAL_ENV}, **arm_env}
+
+
+def isolated_env(base: dict[str, str], arm_env: dict[str, str], home: Path, grader: Path) -> dict[str, str]:
+    """A `dev eval` trial's environment (#840): KEEP_ENV and KEEP_PREFIXES of trial_env(base, arm_env), under the
+    empty `home` (_home), so gh, git and ssh find no login and no shell profile is sourced. PATH loses the grader's
+    checkout, so the trial's `python` and `dev` are the clone's; uv keeps the caller's cache and Pythons, and git gets
+    an identity instead of the caller's config."""
+    kept = {k: v for k, v in trial_env(base, arm_env).items() if k in KEEP_ENV or k.startswith(KEEP_PREFIXES)}
+    path = [p for p in base.get("PATH", "").split(os.pathsep) if p and not Path(p).is_relative_to(grader)]
+    uv = {}
+    if was := base.get("HOME"):
+        cache = base.get("XDG_CACHE_HOME") or f"{was}/.cache"
+        data = base.get("XDG_DATA_HOME") or f"{was}/.local/share"
+        uv = {
+            "UV_CACHE_DIR": base.get("UV_CACHE_DIR") or f"{cache}/uv",
+            "UV_PYTHON_INSTALL_DIR": base.get("UV_PYTHON_INSTALL_DIR") or f"{data}/uv/python",
+        }
+    who = {
+        f"GIT_{r}_{k}": v for r in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "dev eval"), ("EMAIL", "eval@invalid"))
+    }
+    return {
+        **kept,
+        **uv,
+        **who,
+        "PATH": os.pathsep.join(path),
+        "HOME": str(home),
+        "GH_CONFIG_DIR": str(home / ".config" / "gh"),
+        "CLAUDE_CONFIG_DIR": str(home / ".claude"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "DISABLE_AUTOUPDATER": "1",
+        **arm_env,
+    }
+
+
+def _home(home: Path, claude_dir: Path) -> Path:
+    """An empty HOME for a trial: an empty gh config directory and the trial's own Claude Code config directory,
+    holding copies of CLAUDE_COPY from the caller's `claude_dir`, so the trial runs logged in under the user settings
+    fingerprint() hashes, and nothing it writes there reaches the caller's settings, agents, skills or plugins (#840).
+    Symlinks are copied as their targets; a caller path into a copied entry, in settings.json and plugins/*.json
+    (plugin install paths), becomes the copy's, and any other (a hook script in ~/.claude/hooks) stays the caller's.
+    CLAUDE_LINK, the login, is a link to the caller's file: through it a trial can overwrite the caller's login, which
+    is no more than the write to the caller's ~/.claude by absolute path it already has (#860). Of the caller's
+    .claude.json (in `claude_dir`, else beside it) only LOGIN_KEYS are kept: not its mcpServers and their tokens."""
+    (home / ".config" / "gh").mkdir(parents=True)
+    own = home / ".claude"
+    own.mkdir()
+    for name in CLAUDE_COPY:
+        src = claude_dir / name
+        if src.is_dir():
+            shutil.copytree(src, own / name, ignore_dangling_symlinks=True)
+        elif src.is_file():
+            shutil.copy2(src, own / name)
+    if (claude_dir / CLAUDE_LINK).is_file():
+        (own / CLAUDE_LINK).symlink_to((claude_dir / CLAUDE_LINK).absolute())
+    copied = re.compile(re.escape(str(claude_dir)) + "/(" + "|".join(map(re.escape, CLAUDE_COPY)) + r')(?=[/"\'\s]|$)')
+    for f in [own / "settings.json", *(own / "plugins").glob("*.json")]:
+        if f.is_file():
+            f.write_text(copied.sub(lambda m: f"{own}/{m[1]}", f.read_text()))
+    config = next((p for p in (claude_dir / ".claude.json", claude_dir.parent / ".claude.json") if p.is_file()), None)
+    try:
+        data = json.loads(config.read_text()) if config else {}
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    (own / ".claude.json").write_text(json.dumps({k: data[k] for k in LOGIN_KEYS if k in data}))
+    return home
 
 
 def fingerprint() -> dict:
@@ -159,6 +306,7 @@ def _trial(sc: dict, model: str = "", effort: str = "", runner=subprocess.run, s
     cmd, env = command(sc, repo, model, effort)
     start = time.time()
     try:
+        home = _home(repo.parent / "home", Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
         out = runner(
             cmd,
             cwd=repo,
@@ -166,12 +314,15 @@ def _trial(sc: dict, model: str = "", effort: str = "", runner=subprocess.run, s
             text=True,
             timeout=sc.get("timeout_s", 600),
             check=False,
-            env=trial_env(dict(os.environ), env),
+            env=isolated_env(dict(os.environ), env, home, root()),
         )
         lines = out.stdout.splitlines()
     except subprocess.TimeoutExpired as exc:
         lines = (exc.stdout or b"").decode(errors="replace").splitlines() if isinstance(exc.stdout, bytes) else []
     finally:
+        login = repo.parent / "home" / ".claude" / CLAUDE_LINK
+        if login.is_file() and not login.is_symlink():  # replaced rather than written through: a refresh stayed here
+            print(f"warning: the trial replaced its link to {CLAUDE_LINK}; a login it refreshed was not kept")
         shutil.rmtree(repo.parent, ignore_errors=True)
     return {**parse(lines), "seconds": round(time.time() - start)}
 
