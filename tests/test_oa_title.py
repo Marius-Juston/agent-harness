@@ -28,6 +28,7 @@ KYBERNETIKA = (
     "leader- following consensus in second-order\nmulti-agent systems\nKybernetika, Vol. 54 (2018), No. 1, 61-78\n"
     "1. INTRODUCTION\n" + BODY + "\nREFERENCES\n[1] S. Boyd, L. El Ghaoui, E. Feron and V. Balakrishnan: " + BOOK
 )
+EGO = "A Multilab Preregistered Replication of the Ego-Depletion Effect"
 JAMES = "Distributions of Matrix Variates and Latent Roots Derived from Normal Samples"
 JAMES_DOI = "10.1214/aoms/1177703550"
 OKTABA = (  # the copy CORE served for James 1964: the paper that cites it
@@ -123,6 +124,7 @@ def test_a_record_title_in_tex_is_read_as_the_page_prints_it(title, page):
         ),
         (BOOK, "Consensus\nAs in Linear Matrix Inequalities in System and Control Theory, we"),  # quoted in prose
         ("Deep Learning: A Survey of Methods", "Deep Learning for Robots"),
+        (EGO, "A Multilab Replication of the Ego\nDepletion Effect"),  # one word fewer: another paper (2021)
     ],
 )
 def test_a_citing_or_other_papers_title_block_is_not_the_records(title, page):
@@ -145,10 +147,14 @@ def test_a_main_title_alone_is_the_paper_only_beside_an_author_of_the_record(tit
 
 
 def test_a_commentary_or_reply_titled_after_the_paper_is_not_it():
-    for page in ("Commentary: A Multilab Preregistered Replication of the Ego-Depletion Effect",
-                 "A Multilab Preregistered Replication of the Ego-Depletion Effect: A Reply"):  # fmt: skip
-        ft = text(page + "\n1 Introduction\n" + BODY)
-        assert not oa.names_paper(ft, "A Multilab Preregistered Replication of the Ego-Depletion Effect", "")
+    for page in (f"Commentary: {EGO}", f"{EGO}: A Reply"):
+        assert not oa.names_paper(text(page + "\n1 Introduction\n" + BODY), EGO, "")
+    # a Frontiers general commentary, as a lit cache held it (review round 1 of #908): its reviewer is an author of
+    # the paper it comments on, and its citation line wraps the paper's title after a dropped 'A'
+    frontiers = ("GENERAL COMMENTARY\nReviewed by:\nNikos Chatzisarantis,\nCitation:\nDang J (2016) Commentary: A\n"
+                 "Multilab Preregistered Replication of\nthe Ego-Depletion Effect.\nCommentary: A Multilab\n"
+                 "Preregistered Replication of the\nEgo-Depletion Effect\nJunhua Dang *\nKeywords: ego depletion\n")  # fmt: skip
+    assert not oa.names_paper(text(frontiers + BODY), EGO, "", ["Martin S. Hagger", "Nikos Chatzisarantis"])
 
 
 def test_a_short_title_needs_an_author_of_the_record_in_the_title_block():

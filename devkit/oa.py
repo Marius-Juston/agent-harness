@@ -203,14 +203,17 @@ def names_paper(ft: fulltext.FullText, title: str, doi: str, authors: tuple[str,
 
 
 def _same_words(want: list[str], got: list[str]) -> bool:
-    """`got` is `want` in other words: TITLE_SHARE of the words of both alike and in order, every other word of
-    `got` standing for one of `want`'s ('AI' for 'Artificial Intelligence'), never one added before, inside or
-    after it ('Commentary: X' for X)."""
+    """`got` is `want` in other words: TITLE_SHARE of the words of both alike and in order, each other word of
+    either side standing in for words of the other ('AI' for 'Artificial Intelligence'), never a word only one side
+    has: added ('Commentary: X' for X) or dropped ('A Multilab Replication' for 'A Multilab Preregistered
+    Replication', another paper: measured in a lit cache, review round 1 of #908)."""
     if not want or not TITLE_SHARE * len(want) <= len(got) <= len(want) / TITLE_SHARE:
         return False
     run = difflib.SequenceMatcher(None, want, got, autojunk=False)
     same = sum(b.size for b in run.get_matching_blocks())
-    return same >= TITLE_SHARE * max(len(want), len(got)) and all(op != "insert" for op, *_ in run.get_opcodes())
+    return same >= TITLE_SHARE * max(len(want), len(got)) and all(
+        op in ("equal", "replace") for op, *_ in run.get_opcodes()
+    )
 
 
 def checked(ident: str, ft: fulltext.FullText, lookup: Callable[[str], tuple[Any, list[str]]]) -> bool | None:
