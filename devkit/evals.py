@@ -102,9 +102,13 @@ KEEP_ENV = (
     "NODE_EXTRA_CA_CERTS",
 )
 KEEP_PREFIXES = ("LC_", "ANTHROPIC_", "CLAUDE_CODE_")
-# Copied (never linked) into a trial's own Claude Code config directory (_home): its user settings, instructions,
-# agents, skills, plugins and login. Not .claude.json, whose mcpServers carry their tokens.
-CLAUDE_COPY = ("settings.json", "CLAUDE.md", "rules", "agents", "skills", "commands", "plugins", ".credentials.json")
+# Copied into a trial's own Claude Code config directory (_home): its user settings, instructions, agents, skills and
+# plugins. Not .claude.json, whose mcpServers carry their tokens.
+CLAUDE_COPY = ("settings.json", "CLAUDE.md", "rules", "agents", "skills", "commands", "plugins")
+# The login is the one entry linked, not copied: a refresh in a trial updates the caller's file in place, as the
+# caller's own parallel sessions share it, instead of spending a single-use refresh token in a copy.
+CLAUDE_LINK = ".credentials.json"
+SANDBOX_PREFIX, STALE_S = "devkit-eval-", 86_400  # a killed run's sandbox is removed by the next run after a day
 LOGIN_KEYS = (
     "oauthAccount",
 )  # of .claude.json; without it a trial's feature-gated built-in agents differ (live, #840)
@@ -154,9 +158,22 @@ def load(names: list[str]) -> list[dict]:
     return out
 
 
+def _sweep(tmp: Path, now: float) -> list[Path]:
+    """Remove this user's sandboxes under `tmp` older than STALE_S: a SIGTERM, SIGKILL or crash skips _trial's cleanup
+    and leaves a clone and a config copy behind (mode 0700, so no other user reads them)."""
+    gone = []
+    for d in tmp.glob(SANDBOX_PREFIX + "*"):
+        st = d.lstat()
+        if d.is_dir() and not d.is_symlink() and st.st_uid == os.getuid() and now - st.st_mtime > STALE_S:
+            shutil.rmtree(d, ignore_errors=True)
+            gone.append(d)
+    return gone
+
+
 def _sandbox() -> Path:
+    _sweep(Path(tempfile.gettempdir()), time.time())
     tmp = Path(
-        tempfile.mkdtemp(prefix="devkit-eval-")
+        tempfile.mkdtemp(prefix=SANDBOX_PREFIX)
     )  # outside .git/: files there are "sensitive" to the permission system
     # --no-local: a --local clone hard-links the object files, which a trial could chmod and rewrite (#840).
     subprocess.run(["git", "clone", "-q", "--no-local", str(root()), str(tmp / "repo")], check=True)
@@ -236,9 +253,12 @@ def isolated_env(base: dict[str, str], arm_env: dict[str, str], home: Path, grad
 def _home(home: Path, claude_dir: Path) -> Path:
     """An empty HOME for a trial: an empty gh config directory and the trial's own Claude Code config directory,
     holding copies of CLAUDE_COPY from the caller's `claude_dir`, so the trial runs logged in under the user settings
-    fingerprint() hashes, and nothing it writes there reaches the caller's (#840). Symlinks are copied as their targets,
-    and the caller's path in settings.json and plugins/*.json (plugin install paths) becomes the copy's. Of the
-    caller's .claude.json (in `claude_dir`, else beside it) only LOGIN_KEYS are kept: not its mcpServers and tokens."""
+    fingerprint() hashes, and nothing it writes there reaches the caller's settings, agents, skills or plugins (#840).
+    Symlinks are copied as their targets; a caller path into a copied entry, in settings.json and plugins/*.json
+    (plugin install paths), becomes the copy's, and any other (a hook script in ~/.claude/hooks) stays the caller's.
+    CLAUDE_LINK, the login, is a link to the caller's file: through it a trial can overwrite the caller's login, which
+    is no more than the write to the caller's ~/.claude by absolute path it already has (#860). Of the caller's
+    .claude.json (in `claude_dir`, else beside it) only LOGIN_KEYS are kept: not its mcpServers and their tokens."""
     (home / ".config" / "gh").mkdir(parents=True)
     own = home / ".claude"
     own.mkdir()
@@ -248,9 +268,12 @@ def _home(home: Path, claude_dir: Path) -> Path:
             shutil.copytree(src, own / name, ignore_dangling_symlinks=True)
         elif src.is_file():
             shutil.copy2(src, own / name)
+    if (claude_dir / CLAUDE_LINK).is_file():
+        (own / CLAUDE_LINK).symlink_to((claude_dir / CLAUDE_LINK).absolute())
+    copied = re.compile(re.escape(str(claude_dir)) + "/(" + "|".join(map(re.escape, CLAUDE_COPY)) + r')(?=[/"\'\s]|$)')
     for f in [own / "settings.json", *(own / "plugins").glob("*.json")]:
         if f.is_file():
-            f.write_text(f.read_text().replace(str(claude_dir), str(own)))
+            f.write_text(copied.sub(lambda m: f"{own}/{m[1]}", f.read_text()))
     config = next((p for p in (claude_dir / ".claude.json", claude_dir.parent / ".claude.json") if p.is_file()), None)
     try:
         data = json.loads(config.read_text()) if config else {}
@@ -297,6 +320,9 @@ def _trial(sc: dict, model: str = "", effort: str = "", runner=subprocess.run, s
     except subprocess.TimeoutExpired as exc:
         lines = (exc.stdout or b"").decode(errors="replace").splitlines() if isinstance(exc.stdout, bytes) else []
     finally:
+        login = repo.parent / "home" / ".claude" / CLAUDE_LINK
+        if login.is_file() and not login.is_symlink():  # replaced rather than written through: a refresh stayed here
+            print(f"warning: the trial replaced its link to {CLAUDE_LINK}; a login it refreshed was not kept")
         shutil.rmtree(repo.parent, ignore_errors=True)
     return {**parse(lines), "seconds": round(time.time() - start)}
 

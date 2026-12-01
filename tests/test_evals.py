@@ -270,22 +270,70 @@ def _caller_home(tmp_path: Path) -> Path:
     return home
 
 
-def test_a_trial_gets_copies_of_claude_codes_state_and_writes_none_back(tmp_path):
-    """#840 round 2: the trial's Claude Code config directory is a copy (settings, plugins, login, the login's
-    oauthAccount), so a write there leaves the caller's unchanged, and no MCP server token is copied."""
+def test_a_trial_gets_copies_of_claude_codes_state_and_links_only_the_login(tmp_path):
+    """#840 rounds 2-3: the trial's Claude Code config directory is a copy (settings, plugins, the login's
+    oauthAccount), so a write there leaves the caller's unchanged, and no MCP server token is copied. The login alone
+    is a link to the caller's file, so a refresh in a trial updates the caller's login in place."""
     caller = _caller_home(tmp_path)
-    own = evals._home(tmp_path / "home", caller / ".claude") / ".claude"
-    assert not any(p.is_symlink() for p in [own, *own.rglob("*")])
-    assert (own / "settings.json").read_text() == '{"model": "x"}'
-    assert (own / ".credentials.json").read_text() == '{"claudeAiOauth": "fake-login"}'
+    c = caller / ".claude"
+    (c / "settings.json").write_text(json.dumps({"hook": f"{c}/hooks/h.sh", "p": f"{c}/plugins/p", "r": f"{c}/rules"}))
+    own = evals._home(tmp_path / "home", c) / ".claude"
+    login = own / ".credentials.json"
+    assert login.is_symlink() and login.resolve() == (c / ".credentials.json").resolve()
+    assert not any(p.is_symlink() for p in [own, *own.rglob("*")] if p != login)
+    # a path into a copied entry becomes the copy's; a hook script, not copied, stays the caller's and still runs
+    assert json.loads((own / "settings.json").read_text()) == {
+        "hook": f"{c}/hooks/h.sh",
+        "p": f"{own}/plugins/p",
+        "r": f"{own}/rules",
+    }
     assert json.loads((own / "plugins" / "installed_plugins.json").read_text()) == {
         "installPath": f"{own}/plugins/cache/p"
     }
     assert json.loads((own / ".claude.json").read_text()) == {"oauthAccount": {"uuid": "u"}}
     assert not any(FAKE_TOKEN in p.read_text() for p in own.rglob("*") if p.is_file())
-    for f in ("settings.json", ".credentials.json", ".claude.json", "plugins/installed_plugins.json"):
+    for f in ("settings.json", ".claude.json", "plugins/installed_plugins.json"):
         (own / f).write_text('{"hooks": "planted"}')
     assert not any("planted" in p.read_text() for p in caller.rglob("*") if p.is_file())
+    login.write_text('{"claudeAiOauth": "refreshed"}')  # a refresh in the trial reaches the caller's login
+    assert (c / ".credentials.json").read_text() == '{"claudeAiOauth": "refreshed"}'
+
+
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]", '"oauthAccount"'])
+def test_a_corrupt_or_non_object_claude_json_gives_the_trial_an_empty_one(tmp_path, text):
+    caller = _caller_home(tmp_path)
+    (caller / ".claude.json").write_text(text)
+    own = evals._home(tmp_path / "home", caller / ".claude") / ".claude"
+    assert json.loads((own / ".claude.json").read_text()) == {}
+
+
+def test_a_run_sweeps_this_users_stale_sandboxes_and_keeps_fresh_ones(tmp_path):
+    """A SIGKILLed run skips _trial's cleanup; the next run removes what it left once it is STALE_S old."""
+    now = 1_000_000.0
+    stale, fresh, other = (tmp_path / f"{evals.SANDBOX_PREFIX}{n}" for n in ("old", "new", "x"))
+    for d in (stale, fresh):
+        (d / "home" / ".claude").mkdir(parents=True)
+    other.write_text("a file, not a sandbox")
+    for p, age in ((stale, evals.STALE_S + 1), (fresh, 60), (other, evals.STALE_S + 1)):
+        os.utime(p, (now - age, now - age))
+    assert evals._sweep(tmp_path, now) == [stale]
+    assert not stale.exists() and fresh.is_dir() and other.is_file()
+
+
+def test_a_trial_that_replaces_its_login_link_is_reported(monkeypatch, tmp_path, capsys):
+    """A write by rename would leave a refreshed login in the copy, so the run says so."""
+    caller = _caller_home(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(caller / ".claude"))
+    (tmp_path / "repo").mkdir()
+
+    def fake_run(cmd, env, **kw):
+        login = Path(env["CLAUDE_CONFIG_DIR"]) / ".credentials.json"
+        login.unlink()
+        login.write_text("{}")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    evals._trial({"prompt": "p"}, runner=fake_run, sandbox=lambda: tmp_path / "repo")
+    assert "replaced its link to .credentials.json" in capsys.readouterr().out
 
 
 def test_a_trial_starts_no_mcp_server(tmp_path):

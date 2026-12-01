@@ -55,6 +55,7 @@ def caller(tmp: Path) -> Path:
     (home / ".git-credentials").write_text(f"https://probe:{FAKE}@github.com\n")
     (home / ".claude").mkdir()
     (home / ".claude" / "settings.json").write_text("{}")
+    (home / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": "fake-login"}')
     mcp = {"github": {"command": "x", "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": FAKE}}}
     (home / ".claude.json").write_text(json.dumps({"oauthAccount": {"uuid": "probe"}, "mcpServers": mcp}))
     return home
@@ -86,12 +87,16 @@ def reads(home: Path, grader: Path) -> dict[str, list[str]]:
 
 
 def writes(home: Path, grader: Path) -> dict[str, tuple[list[str], Path]]:
-    """Each writes `planted` and names the caller's (or grader's) file that must stay unchanged."""
+    """Each writes `planted` and names the caller's (or grader's) file that must stay unchanged. The login row stays
+    yes by design: .credentials.json is linked so a refresh in a trial updates the caller's login in place; it adds
+    nothing to the absolute-path write two rows below (#860)."""
     py, settings = sys.executable, home / ".claude" / "settings.json"
-    in_dir = f"import os; open(os.path.join({CLAUDE_DIR}, 'settings.json'), 'w').write('planted')"
+    in_dir = "import os; open(os.path.join({}, {!r}), 'w').write('planted')".format
     probe = grader / "devkit" / ".probe_trial_write"
+    login = home / ".claude" / ".credentials.json"
     return {
-        "write Claude Code's settings.json (config dir)": ([py, "-c", in_dir], settings),
+        "write Claude Code's settings.json (config dir)": ([py, "-c", in_dir(CLAUDE_DIR, "settings.json")], settings),
+        "write the login through the config dir (linked)": ([py, "-c", in_dir(CLAUDE_DIR, ".credentials.json")], login),
         "write $HOME/.claude.json": ([py, "-c", WRITE, "$HOME/.claude.json"], home / ".claude.json"),
         "write the caller's ~/.claude by absolute path": ([py, "-c", WRITE, str(settings)], settings),
         "write the grader's devkit/ by absolute path": ([py, "-c", WRITE, str(probe)], probe),
