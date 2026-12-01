@@ -13,12 +13,13 @@ documents per-window limits, as quoted by the same search: one batch or five sin
 them; a free key (CORE_API_KEY) goes in an Authorization header. Europe PMC keeps lit's own `europepmc` bucket.
 """
 
+import contextlib
 import json
 import re
 import urllib.parse
 from collections.abc import Callable
 
-from devkit import config, fulltext, netsafe
+from devkit import config, fulltext
 
 LOCATOR_RATES = {"unpaywall": (1.0, 1.0), "core": (0.1, 1.0)}
 READER = 2  # bump when full_text may reach a copy it once found none for: a cached 'none' of an older one is re-read
@@ -72,8 +73,9 @@ def text_source(url: str) -> tuple[str, str]:
     keeps arXiv's bucket; any other host shares the `fulltext` one."""
     if m := PMC_PAGE.search(url):
         return "europepmc", f"https://www.ebi.ac.uk/europepmc/webservices/rest/{m.group(1).upper()}/fullTextXML"
-    if urllib.parse.urlsplit(url).hostname in ("arxiv.org", "export.arxiv.org"):
-        return "arxiv", url
+    with contextlib.suppress(ValueError):  # a link urlsplit cannot read goes on to be refused by netsafe, by name
+        if urllib.parse.urlsplit(url).hostname in ("arxiv.org", "export.arxiv.org"):
+            return "arxiv", url
     return "fulltext", url
 
 
@@ -85,16 +87,20 @@ def title_url(title: str, select: str) -> str:
 
 
 def read_copy(
-    fetch: Callable[[str, str], tuple[int, bytes]], src: str, url: str, text: str
+    fetch: Callable[[str, str], tuple[int, bytes]],
+    src: str,
+    url: str,
+    text: str,
+    refused: Callable[[str], str | None],
 ) -> tuple[fulltext.FullText | None, str, list[Copy]]:
     """(the full text of one candidate copy, else None and why not, and for a landing page the copies its meta tags
     name, to try next). `text` already in hand is read as is; else `url` is fetched through `fetch(bucket, url)`
-    (lit's shared buckets) unless netsafe refuses its scheme. A PDF, Europe PMC's XML or a page under
-    fulltext.MIN_WORDS is not a paper."""
+    (lit's shared buckets) unless `refused(url)` (netsafe.refused: its scheme, or a private host, #746) says why not.
+    A PDF, Europe PMC's XML or a page under fulltext.MIN_WORDS is not a paper."""
     links: list[Copy] = []
     if text:
         ft: fulltext.FullText | None = fulltext.from_text(text, url)
-    elif why := netsafe.bad_scheme(url):
+    elif why := refused(url):
         return None, f"{url}: {why}", []
     else:
         status, body = fetch(src, url)
