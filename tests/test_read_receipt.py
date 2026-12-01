@@ -6,6 +6,7 @@ import concurrent.futures
 import hashlib
 import importlib.util
 import json
+import re
 import statistics
 import subprocess
 import sys
@@ -150,9 +151,9 @@ READ = "uv run dev lit read 2605.15184 --section 3"
         f"{READ}\ncat notes.md",
         f"{READ} $(cat notes.md)",
         f"{READ} `cat notes.md`",
-        f"{READ} | head -40",
+        f"{READ} | head -40 notes.md",  # #836 takes `| head -40` and `2>&1` (test_read_receipt_forms.py), not these
         f"{READ} > out.txt",
-        f"{READ} 2>&1",
+        f"{READ} 2>&1 > out.txt",
         f"{READ} < notes.md",
         f"cat notes.md; {READ}",
         f"{READ}; grep -r 'the quote' docs/research",
@@ -326,8 +327,11 @@ def test_the_hook_adds_at_most_50_ms_a_call(tmp_path):
 @given(st.text(max_size=300))
 @settings(max_examples=200, deadline=None)
 def test_any_command_parses_without_raising(command):
+    """A line taken holds no `;`, `<`, backtick, `$(`, `||` or newline anywhere, and at most one pipe (#836)."""
     read = hook.bash_read(command)
-    assert read is None or (read[0] and read[1] and not hook.SHELL.search(command))
+    assert read is None or (
+        read[0] and read[1] and not re.search(r"[;<`\n\r]|\$\(|\|\|", command) and command.count("|") <= 1
+    )
 
 
 @given(
