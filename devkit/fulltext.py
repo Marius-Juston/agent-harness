@@ -487,12 +487,13 @@ class Printed:
     url: str
     pages: list[str]
 
-    def numbers(self, kind: str, words: str) -> list[tuple[str, int]]:
-        """(number, page) of each place the PDF prints a `kind` heading ('Theorem') whose item opens with `words`
-        within WINDOW characters, with no other heading between; [] when `words` is ''."""
+    def places(self, kind: str, words: str) -> list[tuple[str, int, int]]:
+        """(number, page, where on the page) of each place the PDF prints a `kind` heading ('Theorem') whose item
+        opens with `words` within WINDOW characters, with no other heading between; [] when `words` is ''. A heading
+        starts a line and ends its number with '.', ':', '(' or the line ('Theorem 1 we let' is a reference)."""
         word = PRINTED_KINDS.get(kind.casefold(), re.escape(kind.casefold()))
         want, head = normalise(words), re.compile(rf"{LINE}(?:{word}){PRINTED_NUMBER}")
-        found: list[tuple[str, int]] = []
+        found: list[tuple[str, int, int]] = []
         for page, text in enumerate(self.pages, 1):
             flat = normalise("".join(LINE + line + "\n" for line in text.splitlines()))
             keep = [i for i, ch in enumerate(flat) if ch != LINE]  # the words are found across line starts
@@ -500,22 +501,41 @@ class Printed:
             at = prose.find(want) if want else -1
             while at >= 0:
                 start = keep[at]
-                heads = [m for m in ANY_HEAD.finditer(flat, max(0, start - WINDOW), start) if m.end() <= start]
+                heads = [m for m in ANY_HEAD.finditer(flat, max(0, start - WINDOW), start) if _heading(flat, m, start)]
                 if heads and head.fullmatch(heads[-1][0]) and start - heads[-1].end() <= WINDOW:
-                    found.append((heads[-1][1].upper(), page))
+                    found.append((heads[-1][1].upper(), page, heads[-1].start()))
                 at = prose.find(want, at + 1)
         return list(dict.fromkeys(found))
 
-    def labelled(self, number: str, words: list[str]) -> int:
-        """The page whose one line ends with an equation label '(number)' and holds every word of `words` (an
-        equation's names), 0 when none does or `words` is empty."""
-        label = f"({number})".casefold()
-        for page, text in enumerate(self.pages, 1):
-            for line in text.splitlines():
-                flat = normalise(line)
-                if words and flat.endswith(label) and all(normalise(w) in flat for w in words):
-                    return page
-        return 0
+    def numbers(self, kind: str, words: str) -> list[tuple[str, int]]:
+        """(number, page) of each place `places` finds."""
+        return list(dict.fromkeys((n, page) for n, page, _ in self.places(kind, words)))
+
+    def labelled(self, number: str, content: str, others: list[str]) -> int:
+        """The page of the one line that ends with the equation label '(number)' and holds `content` (an equation's
+        whole text, normalised) and no text of `others` (the other equations); 0 when no line, or more than one,
+        does, or when `content` is under LABELLED_MIN characters (too short to tell one equation from another)."""
+        label, want = f"({number})".casefold(), normalise(content)
+        rivals = [x for x in map(normalise, others) if x]
+        pages = [
+            page
+            for page, text in enumerate(self.pages, 1)
+            for flat in map(normalise, text.splitlines())
+            if flat.endswith(label) and want in flat[: -len(label)] and not any(x in flat for x in rivals)
+        ]
+        return pages[0] if len(want) >= LABELLED_MIN and len(pages) == 1 else 0
+
+
+LABELLED_MIN = 5  # normalised characters an equation needs before its printed line can confirm its label
+
+
+def _heading(flat: str, m: re.Match, before: int) -> bool:
+    """`m` (an ANY_HEAD match) is a printed heading before position `before`: its number ends at '.', ':', '(' or
+    the line's end, or, for an algorithm (whose caption runs on: 'Algorithm 1 Greedy pruning'), at a letter."""
+    after = flat[m.end() : m.end() + 1]
+    return m.end() <= before and (
+        after in (".", ":", "(", LINE, "") or (m[0][1:].startswith("algorithm") and after.isalpha())
+    )
 
 
 def from_text(text: str, url: str, kind: str = "text") -> FullText:

@@ -655,31 +655,35 @@ def _escape(s: str) -> str:
     return re.sub(r"(?<!\\)%", r"\\%", s)
 
 
-NAMES = re.compile(r"[A-Za-z0-9]{2,}")  # an equation's names and numbers that its printed line keeps as written
-
-
 def unprinted(src: Source, env: Env, locator: str) -> str:
     """Why the paper's PDF does not confirm that `env` is what `locator` names, '' when it does (#851). A float: its
     printed heading ('Table 2', 'Fig. 2') before its caption's opening words, which no other caption of its kind
-    shares; an equation: its label '(3)' ending a printed line that holds its names. The source's own numbering is a
-    reading of LaTeX that a class, a .sty or a conditional can change, so it never decides alone."""
+    shares, and no other caption printed under that number; an equation: its label '(3)' ending the one printed line
+    that holds its whole text and no other equation's. The source's own numbering is a reading of LaTeX that a
+    class, a .sty or a conditional can change, so it never decides alone."""
     if src.printed is None:
         return src.no_pdf
     m = ENV_LOCATOR.match(locator.strip())
     number = (m.group(2) if m else env.numbers[0] if len(env.numbers) == 1 else "").upper()
+    alike = [e for e in src.envs if e.kind == env.kind and e is not env]
     if env.kind == "Eq.":
-        if number and any(src.printed.labelled(number, NAMES.findall(row[0])) for row in env.rows if row):
+        rows = [r[0] for r in env.rows if r]
+        others = [r[0] for e in alike for r in e.rows if r]
+        if number and any(src.printed.labelled(number, r, others + [x for x in rows if x != r]) for r in rows):
             return ""
-        return f"{src.printed.url} prints no line labelled ({number}) that holds this equation's names"
-    peers = [e.caption for e in src.envs if e.kind == env.kind and e is not env]
-    words = fulltext.opening(env.caption, peers, least=2)
-    printed = {n for n, _ in src.printed.numbers(env.kind, words)}
-    if printed == {number}:
+        return f"{src.printed.url} prints no one line labelled ({number}) that holds this equation whole"
+    printed = _printed_as(src, env, alike)
+    if printed == {number} and not any(number in _printed_as(src, e, [x for x in alike if x is not e] + [env])
+                                       for e in alike):  # fmt: skip
         return ""
+    if printed == {number}:
+        return f"{src.printed.url} prints another {env.kind.lower()}'s caption under {env.kind} {number} too"
     if printed:
         return f"{src.printed.url} prints its caption under {env.kind} {', '.join(sorted(printed))}"
-    if not words:
-        return (
-            f"its caption has no run of plain words that its kind's other captions lack, to find in {src.printed.url}"
-        )
-    return f"{src.printed.url} prints no {env.kind} heading before its caption's opening words, {words!r}"
+    return f"{src.printed.url} prints no {env.kind} heading before words of its caption that no other caption holds"
+
+
+def _printed_as(src: Source, env: Env, alike: list[Env]) -> set[str]:
+    """The numbers the PDF prints `env`'s caption under (fulltext.Printed.numbers), its words its own among `alike`."""
+    words = fulltext.opening(env.caption, [e.caption for e in alike], least=2)
+    return {n for n, _ in src.printed.numbers(env.kind, words)} if src.printed and words else set()

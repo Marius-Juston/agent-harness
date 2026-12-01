@@ -5,6 +5,7 @@ layer prints the heading before that statement's own words (#887's reconsider ve
 stands with a note to read the page. The fixtures are excerpts of that paper's arXiv HTML and of its PDF's text
 layer as pypdf reads it, fetched on 2026-12-01, plus small generated PDFs. No network."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -167,10 +168,13 @@ def test_a_printed_number_is_the_heading_starting_a_line_nearest_before_the_word
 
 def test_figures_and_tables_print_abbreviated_and_an_equation_by_its_label():
     pr = fulltext.Printed(PDF_URL, ["Fig. 2. The absolute value function (left)\nTable 1: Scores on two test sets.\n"
-                                    "score(q) = 1/n sum s_i (1)\nscore(q) alone"])  # fmt: skip
+                                    "score(q) = 1/n sum s_i (1)\nscore(q) alone\nx = y (2)\nx = y (2)"])  # fmt: skip
     assert pr.numbers("Figure", "The absolute value function") == [("2", 1)]
     assert pr.numbers("Table", "Scores on two test sets.") == [("1", 1)]
-    assert pr.labelled("1", ["score"]) == 1 and pr.labelled("2", ["score"]) == 0 and pr.labelled("1", []) == 0
+    assert pr.labelled("1", "score(q) = 1/n sum s_i", []) == 1 and pr.labelled("2", "score(q) = 1/n sum s_i", []) == 0
+    assert pr.labelled("1", "score(q) = 1/n sum s_i", ["sum s_i"]) == 0  # another equation fits that line too
+    assert pr.labelled("1", "s_i", []) == 0  # too short to tell one equation from another
+    assert pr.labelled("2", "x = y", []) == 0  # two lines print it: neither is its alone
 
 
 # ---- the paper's number: confirmed on the PDF, or the HTML's with a note ----
@@ -218,7 +222,7 @@ GAMMA = "Gamma statement words for the second section"
         # \@addtoreset{theorem}{section}: the PDF prints Theorem 1 twice, so its 'Theorem 1' names no one statement
         ([("Theorem 1", "Alpha statement words for the first section"), ("Theorem 2", GAMMA)],
          f"Theorem 1. Alpha statement words for the first section.\n2 Next\nTheorem 1. {GAMMA}.", "Theorem 1",
-         "Theorem 1", "two statements print it"),
+         "Theorem 1", "--page N"),
         # \setcounter{secnumdepth}{0} with [section]
         ([("Theorem 1.1", THM)], f"Theorem 0.1. {THM}.", "Theorem 0.1", "Theorem 1.1", "is the paper's number"),
         # a .sty's lemma shares the theorem counter: the visible theorem prints as 2
@@ -329,7 +333,7 @@ def test_a_caption_with_no_words_of_its_own_is_unconfirmed():
     tex = "\\begin{document}" + "\\begin{figure}\\caption{A neural network that implements it}\\end{figure}" * 2
     src = eprint.parse(tex + "\\end{document}", EPRINT)
     src.printed = fulltext.Printed(PDF_URL, ["Fig. 1. A neural network that implements it"])
-    assert "its caption has no run of plain words" in eprint.unprinted(src, src.envs[0], "Figure 1")
+    assert "before words of its caption that no other caption holds" in eprint.unprinted(src, src.envs[0], "Figure 1")
 
 
 def test_the_cli_reads_a_statement_locator_through_the_pdf(monkeypatch, capsys, tmp_path):
@@ -400,3 +404,97 @@ def test_cite_check_without_a_pdf_uses_the_htmls_numbering_with_a_note():
         [claim("Theorem 4.1")], lambda _id: (html(), ""), sources=lambda _id: (None, "the e-print is a PDF")
     )
     assert problems == [] and "the e-print is a PDF" in notes[0]
+
+
+def test_cite_check_reads_the_pdf_through_its_default_source(tmp_path, monkeypatch):
+    """The production path: sources left default (printed.source over lit.client()), so the PDF confirms."""
+    from tests.test_lit_eprint import tar_gz
+
+    tex = b"\\documentclass{svproc}\\begin{document}\\section{A}\\end{document}"
+    answers = {
+        HTML_URL: (200, HUSTER_HTML.encode()),
+        PDF_URL: (200, PAGE_7_PDF),
+        EPRINT: (200, tar_gz({"ms.tex": tex})),
+    }
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+    monkeypatch.setattr(citecheck, "_get", lambda url, timeout=20: (200, {}, ""))
+    monkeypatch.setattr(citecheck.lit, "client", lambda: client(tmp_path / "lit", answers))
+    note = tmp_path / "n.md"
+    note.write_text(
+        f'# x\n\n- Bound: "{THEOREM}" (SOURCED, [Limits](https://arxiv.org/abs/{ID}), Huster 2018, Theorem 1).\n'
+    )
+    _, _, notes = citecheck.check_notes([note])
+    assert any(f"Theorem 1 is the paper's number ({PDF_URL}, p. 1)" in n for n in notes), notes
+
+
+def test_the_pages_cache_is_kept_only_for_the_same_pdf(tmp_path):
+    c = huster_client(tmp_path)
+    first, _ = printed.pages(c, ID)
+    (cache,) = tmp_path.glob("pdf/*.pages.json")
+    rec = json.loads(cache.read_text())
+    cache.write_text(json.dumps({**rec, "pages": ["kept"]}))
+    assert printed.pages(c, ID)[0] == fulltext.Printed(PDF_URL, ["kept"])  # the same PDF: its pages are kept
+    cache.write_text(json.dumps({"sha256": "0" * 64, "pages": ["another version's"]}))
+    assert printed.pages(c, ID)[0] == first  # another PDF's pages are read again
+
+
+# #887 new-cycle round 1: a line-start reference stood in for a heading the text layer splits ('Theorem' / '2.')
+T1_WORDS = "Let H be a finite group acting on a set. Then the orbits partition it."
+T2_WORDS = "Let G be a connected graph with n vertices and m edges. Then G has a spanning tree."
+SPLIT = (
+    "Theorem 1. {t1}\nAs in\nTheorem 1 we let G be a connected graph with n vertices and m edges.\nTheorem\n2. "
+    + T2_WORDS
+)
+
+
+@pytest.mark.parametrize("t1", [T1_WORDS, "$x^2 + y^2 = z^2$ for all integers"])  # the true Theorem 1 opens with math
+def test_a_line_start_reference_never_stands_in_for_a_hidden_heading(t1):
+    ft = outline(("Theorem 1", t1), ("Theorem 2", T2_WORDS))
+    pr = fulltext.Printed(PDF_URL, [SPLIT.format(t1=t1)])
+    head, note = printed.placed(pr, "", ft, "Theorem 2", ID)
+    assert head == "Theorem 2" and "cite" not in note.split(":")[0] and "--page N" in note
+    head, note = printed.placed(pr, "", ft, "Theorem 1", ID)
+    assert head == "Theorem 1" and "Theorem 2" not in note
+
+
+@pytest.mark.parametrize(
+    ("page", "why"),
+    [
+        (f"Theorem 2. {T1_WORDS}\nTheorem 1. {T2_WORDS}", "out of order"),  # numbers fall in reading order
+        (f"Theorem 1. {T2_WORDS}\nTheorem 1. {T1_WORDS}", "printed after"),  # positions cross the full text's order
+        (f"Theorem 1. {T1_WORDS}\nTheorem 1. {T2_WORDS}", "one number twice"),
+    ],
+)
+def test_a_map_that_is_not_one_to_one_and_in_order_confirms_none_of_it(page, why):
+    ft = outline(("Theorem 1", T1_WORDS), ("Theorem 2", T2_WORDS))
+    assert printed.paper(fulltext.Printed(PDF_URL, [page]), "Theorem", list(ft.sections)) == {}, why
+    for loc in ("Theorem 1", "Theorem 2"):
+        assert "--page N" in printed.placed(fulltext.Printed(PDF_URL, [page]), "", ft, loc, ID)[1], why
+
+
+def test_a_full_text_without_statement_headings_says_so():
+    """1412.6980 (Adam): its full text is the PDF, whose outline has no 'Theorem 4.1' heading."""
+    ft = fulltext.FullText(PDF_URL, "pdf", [("1 Introduction", "words"), ("4 Convergence analysis", "Theorem 4.1")])
+    head, note = printed.placed(huster_pdf(), "", ft, "Theorem 4.1", ID)
+    assert head is None and f"{PDF_URL} has no Theorem headings to match the PDF's with" in note
+
+
+def test_an_equation_another_equation_could_be_is_not_confirmed():
+    """#887 new-cycle round 1: a never-typeset \\iffull equation 'x = 2k' took the PDF's '(1)' line by its one name;
+    an equation is confirmed only by its whole text, so the correct quote of the typeset one is never failed."""
+    tex = "\\newif\\iffull\\fullfalse\\begin{document}\\section{A}\\iffull\\begin{equation}x = 2k\\end{equation}\\fi"
+    tex += "\\begin{equation}y \\leq 2k + 7\\end{equation}\\end{document}"
+    src = eprint.parse(tex, EPRINT)
+    src.printed = fulltext.Printed(PDF_URL, ["1 Intro\ny ≤ 2k + 7 (1)\nwhere y is the load."])
+    ft = fulltext.from_text("1 Introduction\n" + "We study the load here. " * 60 + "\ny ≤ 2k + 7 (1)", HTML_URL, "html")
+    c = citecheck.Claim(Path("n.md"), 1, f"https://arxiv.org/abs/{ID}", ID, "Eq. 1", "y ≤ 2k + 7", "y", frozenset())
+    problems, notes, _ = citecheck.check_quotes([c], lambda _id: (ft, ""), sources=lambda _id: (src, ""))
+    assert problems == [] and "prints no one line labelled (1)" in notes[0]
+
+
+def test_a_number_two_captions_print_under_is_not_confirmed():
+    tex = "\\begin{document}\\begin{table}\\caption{Scores on the first set}\\end{table}"
+    tex += "\\begin{table}\\caption{Costs on the second set}\\end{table}\\end{document}"
+    src = eprint.parse(tex, EPRINT)
+    src.printed = fulltext.Printed(PDF_URL, ["Table 1: Scores on the first set\nTable 1: Costs on the second set"])
+    assert "prints another table's caption under Table 1 too" in eprint.unprinted(src, src.envs[0], "Table 1")

@@ -110,7 +110,7 @@ def client(tmp_path, net: Net) -> lit.Client:
 # confirms them (#851: the source's numbering never decides alone)
 PRINTED = [
     "Table 1: Scores on two test sets.\nTable 2: BLEU and cost. Empty cells were not reported.",
-    "score(q) = 1/n sum_i s_i (1)\nAlgorithm 1 Greedy pruning\nkeep the 10 best candidates",
+    "score(q) = 1/n∑_i s_i (1)\nAlgorithm 1 Greedy pruning\nkeep the 10 best candidates",
 ]
 
 
@@ -406,9 +406,9 @@ def test_an_equation_and_an_algorithm_are_checked_in_their_environment():
         # #723: the source's Table 2 is the paper's Table 3 (a class numbering otherwise): a note, never a problem
         (["Table 1: Scores on two test sets.\nTable 3: BLEU and cost. Empty cells were not reported."], "Table 2",
          "prints its caption under Table 3"),
-        (["Table 1: Scores on two test sets."], "Table 2", "prints no Table heading before its caption's opening words"),
+        (["Table 1: Scores on two test sets."], "Table 2", "prints no Table heading before words of its caption"),
         (None, "Table 2", "no PDF text was read"),
-        (["score(q) = 1/n sum_i s_i (4)"], "Eq. 1", "prints no line labelled (1)"),
+        (["score(q) = 1/n∑_i s_i (4)"], "Eq. 1", "prints no one line labelled (1)"),
     ],
 )  # fmt: skip
 def test_a_number_the_pdf_does_not_print_falls_back_to_the_full_text_with_a_note(pages, locator, why):

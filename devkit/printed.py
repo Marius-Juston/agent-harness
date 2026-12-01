@@ -14,7 +14,9 @@ or algorithm to the LaTeX cells only when the PDF confirms the source's number (
 
 import contextlib
 import hashlib
+import itertools
 import json
+import re
 
 from devkit import eprint, fulltext, lit, netsafe, pdfpage
 
@@ -52,9 +54,8 @@ def source(c: lit.Client, ident: str) -> tuple[eprint.Source | None, str]:
 def placed(printed: fulltext.Printed | None, why: str, ft: fulltext.FullText, locator: str, ident: str = "<id>"
            ) -> tuple[str | None, str]:  # fmt: skip
     """(the heading of `ft` holding the statement `locator` names, or None; a note, '' when `ft` and the PDF number
-    it alike). Each of `ft`'s statement headings of that kind is read off the PDF: its opening words, shared by no
-    other, after one printed heading, give the paper's number. The locator is the paper's number first; else
-    `ft`'s, named with the paper's; else unconfirmed, so `ft`'s numbering with a note. `why`: why there is no PDF."""
+    it alike). The locator is the paper's number first (`paper`), else `ft`'s named with the paper's, else `ft`'s
+    with a note to read the page. `why`: why there is no PDF."""
     said = fulltext.statement(locator)
     if said is None:
         return None, ""
@@ -64,24 +65,49 @@ def placed(printed: fulltext.Printed | None, why: str, ft: fulltext.FullText, lo
               f"`uv run dev lit read {ident} --page N`, and cite the number printed there")  # fmt: skip
     if printed is None:
         return (found[0] if found else None), unsure.format(why or "no PDF text")
-    heads = [(h, t, s[1]) for h, t in ft.sections if (s := fulltext.statement(h)) and s[0] == k]
-    texts = [t for _, t, _ in heads]
-    paper: dict[str, tuple[str, int, str]] = {}  # heading -> (the number its PDF prints, the page, ft's number)
-    for i, (h, t, theirs) in enumerate(heads):
-        hits = printed.numbers(k, fulltext.opening(t, texts[:i] + texts[i + 1 :], most=8))
-        if len({n for n, _ in hits}) == 1:
-            paper[h] = (*hits[0], theirs)
-    mine = [h for h, (n, _, _) in paper.items() if n == num.upper()]
-    if len(mine) == 1:
-        _, page, theirs = paper[mine[0]]
+    heads = [(h, t) for h, t in ft.sections if (s := fulltext.statement(h)) and s[0] == k]
+    if not heads:
+        return (found[0] if found else None), unsure.format(f"{ft.url} has no {k} headings to match the PDF's with")
+    pages = paper(printed, k, heads)
+    mine = [i for i, (n, _) in pages.items() if n == num.upper()]
+    if mine:
+        (h, _), page = heads[mine[0]], pages[mine[0]][1]
+        theirs = (fulltext.statement(h) or ("", ""))[1]
         moved = f"{k} {num} is the paper's number ({printed.url}, p. {page}); {ft.url} numbers it {k} {theirs}"
-        return mine[0], "" if theirs.upper() == num.upper() else moved
-    if not mine and found and found[0] in paper:
-        n, page, _ = paper[found[0]]
+        return h, "" if theirs.upper() == num.upper() else moved
+    at = next((i for i, (h, _) in enumerate(heads) if found and h == found[0]), None)
+    if at in pages:
+        n, page = pages[at]
         told = f"{k} {num} is {ft.url}'s number; the paper prints it {k} {n} ({printed.url}, p. {page}): cite {k} {n}"
-        return found[0], told
-    reason = "two statements print it" if mine else f"{printed.url} does not print it before that statement's words"
-    return (found[0] if found else None), unsure.format(reason)
+        return heads[at][0], told
+    return (found[0] if found else None), unsure.format(f"{printed.url} does not print it clearly before its words")
+
+
+def paper(printed: fulltext.Printed, kind: str, heads: list[tuple[str, str]]) -> dict[int, tuple[str, int]]:
+    """Index of each of `heads` (a full text's `kind` statements in reading order) -> (the number the PDF prints it
+    under, the page), for those the whole map confirms: its own opening words after one printed number, a number no
+    other statement takes, and numbers in the same reading order as the full text's (a statement out of order, and
+    the one it crosses, are dropped)."""
+    texts = [t for _, t in heads]
+    hits: dict[int, tuple[str, int, int]] = {}
+    for i, (_, t) in enumerate(heads):
+        got = printed.places(kind, fulltext.opening(t, texts[:i] + texts[i + 1 :], most=8))
+        if got and len({n for n, _, _ in got}) == 1:
+            hits[i] = got[0]
+    taken = [n for n, _, _ in hits.values()]
+    bad = {i for i, (n, _, _) in hits.items() if taken.count(n) > 1}
+    for i, j in itertools.combinations(sorted(hits), 2):
+        (ni, pi, ai), (nj, pj, aj) = hits[i], hits[j]
+        if (pi, ai) >= (pj, aj) or _later(ni, nj):  # j reads after i in the full text: it must print after it
+            bad |= {i, j}
+    return {i: (n, p) for i, (n, p, _) in hits.items() if i not in bad}
+
+
+def _later(a: str, b: str) -> bool:
+    """`a` numbers after `b` ('3' after '2', '2.1' after '1.4'); False when either is lettered (an appendix's A.1)."""
+    if not (re.fullmatch(r"\d+(?:\.\d+)*", a) and re.fullmatch(r"\d+(?:\.\d+)*", b)):
+        return False
+    return tuple(map(int, a.split("."))) > tuple(map(int, b.split(".")))
 
 
 def read_statement(c: lit.Client, ident: str, section: str) -> tuple[int, str]:
