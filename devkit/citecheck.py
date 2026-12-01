@@ -54,7 +54,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 
-from devkit import backoff, cards, config, diffparse, eprint, fulltext, lit, netsafe, receipts
+from devkit import backoff, cards, config, diffparse, eprint, fulltext, lit, netsafe, oa, receipts
 from devkit.paths import root, state_dir
 
 CACHE_DAYS = 14
@@ -827,8 +827,9 @@ def check_quotes(
 ) -> tuple[list[str], list[str], dict[str, dict[str, int]]]:
     """(problems, notes, counts per note) for the claims' quotes against their sources' full texts, and a claim
     located at a table, equation or algorithm against that environment in the LaTeX source when `sources` has one
-    (#699). A source that could not be reached now is a problem, or a note when `lenient` (CI, --offline-ok). A
-    claim `strict` refuses (one on a line the branch did not touch) reports its problems as notes."""
+    (#699). A source that could not be reached now is a problem, or a note when `lenient` (CI, --offline-ok); so is
+    one whose every copy refused this client or served under fulltext.MIN_WORDS (oa.blocked: a CI runner's address,
+    #867), while a quote absent from a text that was read fails in any mode. A claim `strict` refuses (one on a line the branch did not touch) reports its problems as notes."""
     problems, notes = [], []
     counts: dict[str, dict[str, int]] = {}
     seen: dict[str, tuple[fulltext.FullText | None, str, str]] = {}
@@ -850,6 +851,10 @@ def check_quotes(
                 seen[c.ident] = (*texts(c.ident), "")
             except (lit.SourceError, OSError) as exc:  # a timeout, 5xx or 429 that outlived its retry
                 seen[c.ident] = (None, "", f"full text not reachable now ({exc})")
+            ft, why, _ = seen[c.ident]
+            if lenient and ft is None and (hosts := oa.blocked(why)):  # the runner's address, not the paper (#867)
+                said = f"full text not readable from this machine ({', '.join(hosts)}): quote unchecked here"
+                seen[c.ident] = (None, why, said)
         ft, why, transient = seen[c.ident]
         if not plot and ((ft is None and not transient) or c.abstract()):
             n["abstract-only"] += 1
