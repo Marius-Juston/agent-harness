@@ -13,7 +13,7 @@ import pytest
 import yaml
 from copier import run_copy, run_update
 
-from devkit import checks, config, frontmatter
+from devkit import checks, config, frontmatter, setup
 from devkit.paths import root
 from tests.test_config import as_ci_run, ci_check_commands
 
@@ -261,6 +261,7 @@ def test_copier_update_never_conflicts_on_project_owned_files(tmp_path):
     source = py["tool"]["uv"]["sources"]["agent-harness"]
     assert source == {"git": "https://github.com/Marius-Juston/agent-harness", "tag": f"v{version()}"}
     assert py["tool"]["devkit"]["plugins"]["harness-ops@agent-harness"] == f"Marius-Juston/agent-harness@v{version()}"
+    setup.sync_settings(dest, py["tool"]["devkit"]["plugins"])  # settings.json is the project's: setup moves the ref
     market = json.loads((dest / ".claude/settings.json").read_text())["extraKnownMarketplaces"]["agent-harness"]
     assert market["source"]["ref"] == f"v{version()}"
     assert "harness_ref" not in yaml.safe_load((dest / ".copier-answers.yml").read_text())
@@ -467,7 +468,8 @@ def _head_commit() -> str:
 def test_copier_update_keeps_the_owners_subagent_cap(tmp_path, old_ref):
     """A project from an earlier render set its own cap, 7, in the git-ignored settings.local.json. Updating to HEAD
     leaves that file byte-identical and settings.json without a cap, so nothing overrides the owner. Releases up to
-    v0.1.14 pinned 12 in settings.json, which the update must drop; later ones pin nothing, as HEAD does (#402)."""
+    v0.1.14 pinned 12 in settings.json; later ones pin nothing, as HEAD does (#402). Since #816 an update leaves
+    settings.json to the project, so such an old pin stays until its owner drops it."""
     dest = tmp_path / "prev"
     data = {"project_name": "demo-project", "description": "A demo."}
     run_copy(str(ROOT), dest, data=data, defaults=True, vcs_ref=old_ref(), unsafe=False, quiet=True)

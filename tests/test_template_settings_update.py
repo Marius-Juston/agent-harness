@@ -1,120 +1,106 @@
-"""`copier update` and a project's own top-level keys in .claude/settings.json (#816).
+"""`copier update` and a project's .claude/settings.json (#816).
 
-Copier merges a file as text: it applies the project's diff to the new render, and where a hunk misses it runs
-`git merge-file` against a render of the new release in an empty directory. A project that added "hooks" where the
-template had none, far from where the template adds its own, got both: JSON.parse keeps the last, so one side's hooks
-were dropped. So the template moves its top-level keys until no seam between two keys of such a release (the line
-pair where a project inserts a key) is a line pair of the new layout: a project's insertion then always touches a
-template change, and git stops with a conflict instead of writing a second key."""
+Copier merged the file as text. A project that had added "hooks" where the template had none got a second top-level
+"hooks" from v0.1.21 (JSON.parse keeps the last, dropping one side), and reordering the template's keys to force a
+conflict instead brought back keys a project had deleted. So the file is the project's after its first render
+(`_skip_if_exists`), and `uv run dev setup` adds what a later release needs there, through the parsed JSON."""
 
 import json
-import re
 import subprocess
-from itertools import pairwise
+import tomllib
 from pathlib import Path
 
+import pytest
 import yaml
 from copier import run_copy, run_update
 
-from devkit import strictjson
-from tests.test_template import ROOT
+from devkit import setup, strictjson
+from tests.test_template import ROOT, _previous_release, version
 
 SETTINGS = ".claude/settings.json"
-TOP_KEY = re.compile(r'^  "')
+DATA = {"project_name": "demo-project", "description": "A demo."}
+OWN = [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo own"}]}]
 
 
-def _git(*args: str, cwd: Path = ROOT) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+def _plugins(project: Path) -> dict[str, str]:
+    return tomllib.loads((project / "pyproject.toml").read_text())["tool"]["devkit"]["plugins"]
 
 
-def _releases() -> dict[str, str]:
-    """Each release tag's settings template, oldest first (CI checks out with fetch-depth 0)."""
-    tags = _git("tag", "--list", "v*", "--sort=v:refname", "--no-contains", "HEAD").split()
-    assert tags, "no earlier release tag"
-    return {tag: _git("show", f"{tag}:template/{SETTINGS}.jinja") for tag in tags}
+def _last_release_without_hooks() -> str:
+    tags = subprocess.run(
+        ["git", "tag", "--list", "v*", "--sort=-v:refname", "--no-contains", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    show = ["git", "show"]
+    texts = {
+        t: subprocess.run([*show, f"{t}:template/{SETTINGS}.jinja"], cwd=ROOT, capture_output=True, text=True)
+        for t in tags
+    }
+    return next(t for t in tags if texts[t].returncode == 0 and "hooks" not in json.loads(texts[t].stdout))
 
 
-def _lacking(head: str) -> dict[str, str]:
-    """The releases whose settings lack a top-level key the template has now: there a project may have added it."""
-    keys = set(json.loads(head))
-    return {tag: text for tag, text in _releases().items() if keys - set(json.loads(text))}
+def test_a_fresh_render_already_holds_what_setup_adds(tmp_path, capsys):
+    dest = tmp_path / "fresh"
+    run_copy(str(ROOT), dest, data=DATA, defaults=True, vcs_ref="HEAD", unsafe=False, quiet=True)
+    before = (dest / SETTINGS).read_bytes()
+    assert setup.sync_settings(dest, _plugins(dest)) == []
+    assert (dest / SETTINGS).read_bytes() == before
+    assert capsys.readouterr().out == f"ok   {SETTINGS} holds what this release needs\n"
+    # setup's entry is the template's own: one definition each, held equal here
+    assert json.loads(before)["hooks"]["SessionStart"] == [setup.PLUGIN_CHECK_ENTRY]
 
 
-def seams(text: str) -> list[int]:
-    """The line indexes a project inserts a top-level key before: each top-level key and the closing brace."""
-    lines = text.splitlines()
-    return [i for i, line in enumerate(lines) if TOP_KEY.match(line)] + [len(lines) - 1]
+def test_the_settings_are_project_owned_after_the_first_render():
+    assert SETTINGS in yaml.safe_load((ROOT / "copier.yml").read_text())["_skip_if_exists"]
 
 
-def test_no_seam_of_a_release_lacking_a_key_is_a_line_pair_of_the_layout_now():
-    head = (ROOT / f"template/{SETTINGS}.jinja").read_text()
-    lines = head.splitlines()
-    pairs = set(pairwise(lines))
-    older = _lacking(head)
-    assert "v0.1.20" in older  # the last release without "hooks"
-    for tag, text in older.items():
-        old = text.splitlines()
-        kept = [(old[i - 1], old[i]) for i in seams(text) if (old[i - 1], old[i]) in pairs]
-        assert not kept, f"{tag}: a key a project inserts at {kept} merges cleanly, beside the template's own"
-
-
-OWN = [
-    '  "hooks": {',
-    '    "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo own"}]}]',
-    "  }",
-]
-
-
-def _insert(text: str, at: int) -> str:
-    lines, block = text.splitlines(), list(OWN)
-    if at == len(lines) - 1:  # after the last key
-        lines[at - 1] += ","
-    else:
-        block[-1] += ","
-    return "\n".join([*lines[:at], *block, *lines[at:]]) + "\n"
-
-
-def test_copier_update_stops_with_a_conflict_or_merges_a_project_that_added_its_own_hooks(tmp_path):
-    """A project rendered from the last release without "hooks" adds its own at each top-level seam. Updating to HEAD
-    either leaves settings.json unmerged in git with conflict markers, or merges both events into one "hooks"; never
-    a second "hooks" key. An edit inside a block the template keeps in place still merges cleanly."""
-    head = (ROOT / f"template/{SETTINGS}.jinja").read_text()
-    release = list(_lacking(head))[-1]
-    data = {"project_name": "demo-project", "description": "A demo."}
+@pytest.mark.parametrize("old_ref", [_last_release_without_hooks, _previous_release], ids=["no-hooks", "previous"])
+def test_update_then_setup_keeps_deleted_keys_deleted_and_merges_the_hook_into_the_projects_own(tmp_path, old_ref):
+    """The project deleted `enableAllProjectMcpServers` (auto-approval of every .mcp.json server) and `$schema`, and
+    added its own PreToolUse hook. The update leaves the file byte for byte; setup then adds the plugin_check entry to
+    the one "hooks" object and moves the marketplace ref to the pin, and changes nothing else."""
+    dest, release = tmp_path / "proj", old_ref()
+    run_copy(str(ROOT), dest, data=DATA, defaults=True, vcs_ref=release, unsafe=False, quiet=True)
+    settings = dest / SETTINGS
+    mine = json.loads(settings.read_text())
+    del mine["enableAllProjectMcpServers"], mine["$schema"]
+    mine.setdefault("hooks", {})["PreToolUse"] = OWN  # where Claude Code's /hooks puts a new key: last
+    settings.write_text(json.dumps(mine, indent=2) + "\n")
+    text = settings.read_text()
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-    cases = [f"seam {i}" for i in seams(_git("show", f"{release}:template/{SETTINGS}.jinja"))] + ["allow rule"]
-    outcomes = {}
-    for case in cases:
-        dest = tmp_path / case.replace(" ", "-")
-        run_copy(str(ROOT), dest, data=data, defaults=True, vcs_ref=release, unsafe=False, quiet=True)
-        settings = dest / SETTINGS
-        old = settings.read_text()
-        if case == "allow rule":
-            mine = old.replace('      "Bash(nproc)",\n', '      "Bash(nproc)",\n      "Bash(make own)",\n')
-        else:
-            mine = _insert(old, int(case.split()[1]))
-        assert mine != old and json.loads(mine)
-        settings.write_text(mine)
-        _git("init", "-q", "-b", "main", cwd=dest)
-        _git("add", "-A", cwd=dest)
-        subprocess.run([*git, "commit", "-q", "-m", f"{release}, own settings"], cwd=dest, check=True)
-        run_update(dest, data=data, defaults=True, overwrite=True, vcs_ref="HEAD", unsafe=False, quiet=True)
-        text = settings.read_text()
-        if "<<<<<<< before updating" in text:
-            assert SETTINGS in _git("diff", "--name-only", "--diff-filter=U", cwd=dest).split(), case
-            outcomes[case] = "conflict"
-            continue
-        merged = strictjson.loads(text)  # raises on a second "hooks"
-        assert "SessionStart" in merged["hooks"], case
-        if case == "allow rule":
-            assert "Bash(make own)" in merged["permissions"]["allow"]
-        else:
-            assert "PreToolUse" in merged["hooks"], case
-        outcomes[case] = "merged"
-    assert outcomes["allow rule"] == "merged"
-    assert len(outcomes) == len(cases) > 8, outcomes
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=dest, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=dest, check=True)
+    subprocess.run([*git, "commit", "-q", "-m", f"{release}, own settings"], cwd=dest, check=True)
+    run_update(dest, data=DATA, defaults=True, overwrite=True, vcs_ref="HEAD", unsafe=False, quiet=True)
+    assert settings.read_text() == text
+    assert (dest / setup.PLUGIN_CHECK).is_file()
+
+    changes = setup.sync_settings(dest, _plugins(dest))
+    after = strictjson.loads(settings.read_text())  # one "hooks": a second would raise
+    assert "enableAllProjectMcpServers" not in after and "$schema" not in after
+    assert after["hooks"]["PreToolUse"] == OWN
+    assert setup.PLUGIN_CHECK_ENTRY in after["hooks"]["SessionStart"]
+    assert after["extraKnownMarketplaces"]["agent-harness"]["source"]["ref"] == f"v{version()}"
+    untouched = {"hooks", "extraKnownMarketplaces"}
+    assert {k: v for k, v in after.items() if k not in untouched} == {
+        k: v for k, v in mine.items() if k not in untouched
+    }
+    had_ref = mine["extraKnownMarketplaces"]["agent-harness"]["source"]["ref"]
+    expected = (
+        [f"hooks.SessionStart: added the {setup.PLUGIN_CHECK} entry"] if "SessionStart" not in mine["hooks"] else []
+    )
+    if had_ref != f"v{version()}":
+        expected.append(f"extraKnownMarketplaces.agent-harness.source.ref: {had_ref} -> v{version()}")
+    assert changes == expected
+    assert after["hooks"]["SessionStart"][: len(mine["hooks"].get("SessionStart", []))] == mine["hooks"].get(
+        "SessionStart", []
+    )
+    assert setup.sync_settings(dest, _plugins(dest)) == []  # nothing left to add
 
 
-def test_copier_says_after_an_update_how_to_resolve_a_json_conflict_and_to_run_doctor():
+def test_copier_says_after_an_update_to_run_setup_then_doctor():
     message = yaml.safe_load((ROOT / "copier.yml").read_text())["_message_after_update"]
-    assert "git status" in message and "same key twice" in message and "uv run dev doctor" in message
+    assert "uv run dev setup" in message and SETTINGS in message and "uv run dev doctor" in message

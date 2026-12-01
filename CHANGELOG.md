@@ -4,6 +4,21 @@ Notable changes of each release (a `vX.Y.Z` tag), newest first. A project moves 
 `uvx copier update`; read the entries between its pinned tag and the new one first. v0.1.0 to v0.1.4 predate this
 file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness/releases).
 
+## Unreleased
+
+### Upgrading a project
+`.claude/settings.json` is now the project's after its first render: `copier update` leaves it byte for byte. Run
+`uv run dev setup` after the update. It adds what a release needs there, through the parsed JSON, and prints each
+change. Today that is the plugin_check SessionStart entry, merged into the project's one `hooks` object, and the
+harness marketplace ref moved to the pin. It adds or changes nothing else, so other template changes to that file
+(a new allow rule, say) no longer reach an existing project. `uv run dev doctor` names anything setup would add.
+
+### Fixed
+- A project that kept its own `hooks` in `.claude/settings.json` and updated to v0.1.21 could get a second top-level
+  `hooks` key, not a conflict. Claude Code keeps only one of them, so either the project's hooks or the plugin_check
+  hook were dropped silently. The gate's settings check and `dev doctor` now fail a JSON file that repeats a key, and
+  doctor names a file left with conflict markers instead of crashing on `.mcp.json`. (#816)
+
 ## v0.1.21 (2026-11-30)
 
 A reading-fidelity release. `dev lit read` now reads a paper's tables, equations and algorithms from its arXiv LaTeX
@@ -27,7 +42,8 @@ attention:
   settings enable the plugin while it is installed only for another project used to start with no guards and no
   agents, silently; now it prints one line saying so. The template's ruff config ignores S603/S607 under
   `.claude/hooks/**`. A project that keeps its own `hooks` block in `.claude/settings.json` should merge the entry
-  in by hand if copier reports a conflict. (#705, #711, #714, #717)
+  in by hand. Copier may write a second top-level `hooks` key instead of reporting a conflict (#816). (#705, #711,
+  #714, #717)
 - **Install poppler's `pdftoppm` to use `dev lit read <id> --page N`.** It renders page N of a paper's PDF to a PNG
   under `.scratch/` for an agent to Read: a figure, or a PDF-only paper's math. It is optional: `dev doctor` now
   prints a WARN line when it is missing (`apt install poppler-utils` / `brew install poppler`) and nothing else
