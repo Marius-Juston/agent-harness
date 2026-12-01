@@ -27,6 +27,7 @@ from devkit import (
     eprint,
     evals,
     fixloop,
+    fulltext,
     gate,
     handoff,
     lit,
@@ -358,8 +359,8 @@ def build() -> Parser:
     )
     x.add_argument("id", help="a DOI or arXiv id")
     x.add_argument(
-        "--section", default="", help="a locator: abstract, 3.2, Results, 'Appendix B'; with --source also "
-        "'Table 2', 'Eq. 1', 'Algorithm 1' or a \\label key"
+        "--section", default="", help="a locator: abstract, 3.2, Results, 'Appendix B', 'Theorem 1' (the paper's own "
+        "numbering, its LaTeX source's); with --source also 'Table 2', 'Eq. 1', 'Algorithm 1' or a \\label key"
     )  # fmt: skip
     x.add_argument(
         "--source", action="store_true", help="the arXiv e-print's LaTeX instead: tables, equations and algorithms "
@@ -878,7 +879,9 @@ def run_lit(a: argparse.Namespace) -> int:
             print(text)
             return code
         elif a.sub == "read":
-            code, text = (eprint.read if a.source else lit.read)(lit.client(), a.id, a.section)
+            # a theorem, lemma or definition by the paper's own numbering, its LaTeX source's (#851)
+            reader = eprint.read if a.source else eprint.read_statement if fulltext.statement(a.section) else lit.read
+            code, text = reader(lit.client(), a.id, a.section)
             print(text)
             return code
         elif a.sub == "snowball":

@@ -42,13 +42,22 @@ SECTION_NUMBER = rf"(?:{ROMAN}-[A-Z]\d*|\d+|[A-Z]|{ROMAN})(?:\.\d+)*"
 # One table or figure number, and a list or range of them after a plural: 'Tables 2 and 4', 'Figs. 1-3' (#743)
 TABLE_NUMBER = rf"(?:[A-Z]?\d+|{ROMAN}\b)"
 TABLES = rf"[ \t]*{TABLE_NUMBER}(?:[ \t]*(?:,|and|&|to|[-–—])[ \t]*{TABLE_NUMBER})*"
+# A numbered statement (a theorem-like environment) as notes write it, each word to the kind it names (#851)
+STATEMENT_KINDS = {"theorem": "Theorem", "thm": "Theorem", "lemma": "Lemma", "lem": "Lemma", "proposition":
+                   "Proposition", "prop": "Proposition", "corollary": "Corollary", "cor": "Corollary", "definition":
+                   "Definition", "defn": "Definition", "def": "Definition", "conjecture": "Conjecture", "assumption":
+                   "Assumption", "remark": "Remark"}  # fmt: skip
+STATEMENT_NUMBER = r"(?:[A-Z]\.)?\d+(?:\.\d+)*(?![\w-])"  # 1, 4.1, A.2: never 'Theorem 1' of 'Theorem 10'
+STATEMENT_WORD = r"(?:Theorem|Thm\.?|Lemma|Lem\.?|Proposition|Prop\.?|Corollary|Cor\.?|Definition|Defn?\.?|Conjecture|Assumption|Remark)"
+STATEMENT = re.compile(rf"(?i)^\s*({STATEMENT_WORD})[ \t]*({STATEMENT_NUMBER})")
 # A locator as notes write it: "abstract", "§3.2", "§V-E2", "§Results", "Section 4", "Appendix B", "Table 2",
-# "Tables 2 and 4", "Fig. 3", "Eq. (1)", "Algorithm 1", "p. 7".
+# "Tables 2 and 4", "Fig. 3", "Eq. (1)", "Algorithm 1", "p. 7", "Theorem 1", "Lemma 4.2".
 LOCATOR = re.compile(
     r"\babstract\b|§\s*[A-Za-z0-9][\w.]*(?:-[A-Za-z]\w*)*(?-i:(?:(?<![\d.])[ \t]+[A-Z][a-z]+)*)"
     r"|\b(?:Section|Sec\.)[ \t]+[\w.]+(?:-[A-Za-z]\w*)*|\bAppendix[ \t]+[A-Z0-9][\w.]*"
     rf"|\b(?:Tables|Figures|Figs\.){TABLES}|\b(?:Table|Tab\.|Figure|Fig\.)[ \t]*{TABLE_NUMBER}|\bpp?\.[ \t]*\d+"
-    r"|\b(?:Equation|Eqn?\.|Algorithm|Alg\.)[ \t]*\(?[A-Z]?\d+(?:\.\d+)*[a-z]?\)?",
+    r"|\b(?:Equation|Eqn?\.|Algorithm|Alg\.)[ \t]*\(?[A-Z]?\d+(?:\.\d+)*[a-z]?\)?"
+    rf"|\b{STATEMENT_WORD}[ \t]*{STATEMENT_NUMBER}",
     re.I,
 )
 # captions, equations, algorithms and pages: the whole text (and the LaTeX source's environment, devkit.eprint)
@@ -82,6 +91,9 @@ class FullText:
         if SECTIONLESS.match(loc):
             return None
         heads = [h for h, _ in self.sections]
+        if said := statement(loc):  # 'Theorem 1': the heading that numbers it so, never 'Theorem 1.1' (#851)
+            start = next((i for i, h in enumerate(heads) if statement(h) == said), None)
+            return None if start is None else (heads[start], self.sections[start][1])
         if loc.lower() == "abstract":
             start = next((i for i, h in enumerate(heads) if re.search(r"\babstract\b", h, re.I)), None)
             return None if start is None else (heads[start], self.sections[start][1])
@@ -123,6 +135,13 @@ def from_record(rec: dict) -> FullText | None:
     if rec.get("format", 1) != FORMAT and rec["kind"] in MARKUP:
         raise KeyError("format")  # markup parsed by another parser version: read the paper again
     return FullText(rec["url"], rec["kind"], [tuple(s) for s in rec["sections"]], rec.get("levels") or [])
+
+
+def statement(locator: str) -> tuple[str, str] | None:
+    """(kind, number) of a numbered statement a locator or heading names: ('Theorem', '4.1') of 'Thm. 4.1' or of
+    'Theorem 4.1 (Bound).'; None for anything else."""
+    m = STATEMENT.match(locator)
+    return (STATEMENT_KINDS[m.group(1).rstrip(".").lower()], m.group(2)) if m else None
 
 
 def _number(heading: str) -> str:

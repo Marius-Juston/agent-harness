@@ -12,6 +12,11 @@ MAX_MEMBERS members, MAX_TEX bytes per .tex file, MAX_TEXT bytes in all). Commen
 counters as LaTeX sets them: one per float `\\caption` (a subfloat's does not count), one per numbered line of an
 equation environment, `\\numberwithin` a section; a class that numbers otherwise can be off, so cite-check takes a
 locator the source lacks as a note, never a problem.
+
+Numbered statements (theorems, lemmas, definitions: #851) number as the paper's `\\newtheorem`, `\\spnewtheorem` and
+`\\declaretheorem` lines, or its llncs or svproc class, say. That is the paper's numbering, which arXiv's HTML can
+lack, so `dev lit read <id> --section 'Theorem 1'` and cite-check find a statement by it (placed) and say when the
+HTML numbers it otherwise.
 """
 
 import contextlib
@@ -53,6 +58,20 @@ COUNTER = {"Table": "table", "Figure": "figure", "Algorithm": "algorithm", "Eq."
 ENV_LOCATOR = re.compile(
     r"(?i)^(table|tab|figure|fig|equation|eqn|eq|algorithm|alg)\.?\s*\(?([A-Z]?\d+(?:\.\d+)*[a-z]?)\)?$"
 )
+WITHIN = re.compile(r"\\(?:numberwithin|counterwithin)\*?\{(\w+)\}\{(section|subsection)\}")
+# \newtheorem{env}[shared]{Title}[within], amsthm's alike, and Springer's \spnewtheorem (its fonts follow); a star:
+# unnumbered
+NEWTHEOREM = re.compile(
+    r"\\(?:sp)?newtheorem(\*?)\s*\{\s*([\w*]+)\s*\}\s*(?:\[\s*(\w+)\s*\]\s*)?\{((?:[^{}]|\{[^{}]*\})*)\}"
+    r"(?:\s*\[\s*(\w+)\s*\])?"
+)
+DECLARETHEOREM = re.compile(r"\\declaretheorem\s*(?:\[([^\]]*)\])?\s*\{([^{}]+)\}(?:\s*\[([^\]]*)\])?")  # thmtools
+# Classes that number statements without a \newtheorem in the paper. llncs (llncs.cls on CTAN): each its own
+# counter, all sharing theorem's with the envcountsame option, within sections with envcountsect, reset at each
+# section with envcountreset; svproc numbers alike (arXiv 1807.09705's PDF: Theorem 1 after Lemma 2, Definition 5).
+SPRINGER = {"llncs", "svproc"}
+SPRINGER_STATEMENTS = ("theorem", "case", "conjecture", "corollary", "definition", "example", "exercise", "lemma",
+                       "note", "problem", "property", "proposition", "question", "solution", "remark")  # fmt: skip
 SEP = "\ue000"  # a cell boundary in compared text: a private-use character normalise() keeps
 CELL_BAR = re.compile(r"(?<!\\)&|\|")  # a cell boundary as a quote writes it: ` | ` (the HTML) or ` & ` (the LaTeX)
 NUMBERS = re.compile(r"\d+(?:[.,]\d+)*")
@@ -238,8 +257,10 @@ class Source:
 
     def outline(self) -> str:
         count = {k: sum(len(e.numbers) for e in self.envs if e.kind == k) for k in ("Table", "Eq.", "Algorithm")}
+        said = sum(len(e.numbers) for e in self.envs if e.kind not in COUNTER)
         lines = [f"{self.url} (LaTeX source, {self.main} of {self.nfiles} .tex files; "
-                 f"{count['Table']} tables, {count['Eq.']} equations, {count['Algorithm']} algorithms)"]  # fmt: skip
+                 f"{count['Table']} tables, {count['Eq.']} equations, {count['Algorithm']} algorithms, "
+                 f"{said} numbered statements)"]  # fmt: skip
         for i, (head, body) in enumerate(self.text.sections):
             lines.append(f"  {head or '(front matter)'} ({len(body.split())} words)")
             for e in (e for e in self.envs if e.section == i):
@@ -248,10 +269,15 @@ class Source:
         return "\n".join(lines)
 
     def find(self, locator: str) -> Env | None:
-        """The environment a locator names: 'Table 2', 'Eq. (3)', 'Algorithm 1', or one of its \\label keys."""
+        """The environment a locator names: 'Table 2', 'Eq. (3)', 'Algorithm 1', 'Theorem 1', or one of its \\label
+        keys."""
         loc = locator.strip()
         if m := ENV_LOCATOR.match(loc):
             return next((e for e in self.envs if e.kind == kind(loc) and m.group(2) in e.numbers), None)
+        if said := fulltext.statement(loc):
+            return next(
+                (e for e in self.envs if e.kind.casefold() == said[0].casefold() and said[1] in e.numbers), None
+            )
         key = re.sub(r"^\\(?:ref|eqref|label)\{(.*)\}$", r"\1", loc)
         return next((e for e in self.envs if key in e.labels), None)
 
@@ -328,6 +354,45 @@ def _text(conv: latex2text.LatexNodes2Text, latex: str) -> str:
     return latex
 
 
+def _statements(doc: str, within: dict[str, int], reset: dict[str, int]) -> dict[str, tuple[str, str]]:
+    """env -> (title, counter) of each statement environment the paper declares or its class predefines, the
+    counter '' when it is unnumbered; `within` and `reset` gain each counter numbered within, or reset at, a
+    heading (level). One its preamble cannot show (a .sty file, another class) is not numbered, so not found."""
+    found: dict[str, tuple[str, str]] = {}
+    cls = re.search(r"\\documentclass\s*(?:\[([^\]]*)\])?\s*\{([^{}]+)\}", doc)
+    if cls and cls[2].strip() in SPRINGER:
+        options = {o.strip() for o in (cls[1] or "").split(",")}
+        for env in SPRINGER_STATEMENTS:
+            counter = "theorem" if "envcountsame" in options else env
+            found[env] = (env.capitalize(), counter)
+            if "envcountsect" in options:
+                within[counter] = 1
+            elif "envcountreset" in options:
+                reset[counter] = 1
+    for m in sorted([*NEWTHEOREM.finditer(doc), *DECLARETHEOREM.finditer(doc)], key=lambda m: m.start()):
+        if m.re is NEWTHEOREM:
+            star, env, shared, title, parent = m.groups()
+            declared = [(env.strip(), title, bool(star), shared, parent)]
+        else:
+            keys = dict(
+                (k.strip().lower(), v.strip())
+                for k, _, v in (kv.partition("=") for kv in f"{m[1] or ''},{m[3] or ''}".split(","))
+            )
+            shared = keys.get("sibling") or keys.get("numberlike") or keys.get("sharenumber")
+            parent = keys.get("numberwithin") or keys.get("parent") or keys.get("within")
+            declared = [
+                (env.strip(), keys.get("name") or keys.get("title") or env.strip().capitalize(),
+                 keys.get("numbered") == "no", shared, parent)
+                for env in m[2].split(",") if env.strip()
+            ]  # fmt: skip
+        for env, title, unnumbered, shared, parent in declared:
+            counter = "" if unnumbered else found.get(shared, ("", shared))[1] if shared else env
+            found[env] = (" ".join(re.sub(r"\\[a-zA-Z]+|[{}]", " ", title).split()), counter)
+            if counter and not shared and parent in HEADS:
+                within[counter] = HEADS[parent]
+    return found
+
+
 class _Walk:
     """One pass over the document in reading order, numbering sections, floats and equations as LaTeX does."""
 
@@ -336,7 +401,10 @@ class _Walk:
         self.count: dict[str, int] = {}
         self.sec = [0, 0, 0]
         self.appendix = False
-        self.within = {m.group(1) for m in re.finditer(r"\\(?:numberwithin|counterwithin)\*?\{(\w+)\}\{section\}", doc)}
+        # counter -> the heading level it is numbered within (1 section, 2 subsection), and those only reset there
+        self.within = {m[1]: HEADS[m[2]] for m in WITHIN.finditer(doc)}
+        self.reset: dict[str, int] = {}
+        self.statements = _statements(doc, self.within, self.reset)
         self.envs: list[Env] = []
         self.heads: list[tuple[int, int, str, int]] = []  # (position, where its text starts, heading, level)
         self.sub_eq: list = []  # [number, lines so far] inside subequations
@@ -352,7 +420,9 @@ class _Walk:
     def next(self, counter: str) -> str:
         self.count[counter] = self.count.get(counter, 0) + 1
         n = str(self.count[counter])
-        return f"{self.secnum()}.{n}" if counter in self.within else n
+        if level := self.within.get(counter, 0):
+            return ".".join([self.secnum(), *map(str, self.sec[1:level]), n])
+        return n
 
     def secnum(self) -> str:
         return chr(64 + self.sec[0]) if self.appendix and 0 < self.sec[0] <= 26 else str(self.sec[0])
@@ -377,8 +447,8 @@ class _Walk:
             if not starred:
                 self.sec[level - 1] += 1
                 self.sec[level:] = [0] * (3 - level)
-                if level == 1:
-                    self.count = {k: v for k, v in self.count.items() if k not in self.within}
+                within = self.within | self.reset
+                self.count = {k: v for k, v in self.count.items() if within.get(k, 0) < level}
                 title = ".".join([self.secnum(), *map(str, self.sec[1:level])]) + " " + title
             self.heads.append((n.pos, n.pos + n.len, title, level))
         elif name == "appendix":
@@ -410,6 +480,14 @@ class _Walk:
             self.sub_eq = []
         elif name in EQUATION_ONE or name in EQUATION_ROWS:
             self.equation(n, name in EQUATION_ROWS)
+        elif self.statements.get(name, ("", ""))[1] and env is None:  # a numbered theorem, lemma, definition (#851)
+            title, counter = self.statements[name]
+            named = re.match(r"\\begin\{[^{}]*\}\s*\[([^\]]*)\]", self.latex(n))
+            new = Env(title, [self.next(counter)], [], _text(self.conv, named[1]).strip() if named else "",
+                      self.latex(n), [], len(self.heads))  # fmt: skip
+            self.envs.append(new)
+            self.visit(n.nodelist, env, sub)
+            new.labels, new.rows = self.labels(n.nodelist, shallow=True), [[self.text(n.nodelist)]]
         else:
             self.visit(n.nodelist, env, sub)
 
@@ -592,6 +670,75 @@ def read(c: lit.Client, ident: str, section: str = "") -> tuple[int, str]:
     if not ENV_LOCATOR.match(section.strip()) and (found := src.text.locate(section)):
         return 0, found[1]
     return 1, f"{section!r} is not in the LaTeX outline:\n{src.outline()}"
+
+
+# ---- a numbered statement by the paper's own numbering (#851) ----
+# arXiv's HTML (LaTeXML) can number a theorem as the paper does not: 1807.09705's Theorem 1 is its HTML's Theorem
+# 4.1, since LaTeXML does not know the class that numbers it. The LaTeX source's numbering is the paper's.
+
+
+def pairs(src: Source, ft: fulltext.FullText) -> list[tuple[str, str, str]]:
+    """(kind, the source's number, the full text's heading) of each numbered statement, paired in reading order
+    kind by kind; a kind the two count differently (a statement restated, one the source does not number) pairs
+    none."""
+    heads = [(said, h) for h, _ in ft.sections if (said := fulltext.statement(h))]
+    out = []
+    for k in dict.fromkeys(e.kind for e in src.envs if e.kind not in COUNTER):
+        mine = [n for e in src.envs if e.kind == k for n in e.numbers]
+        theirs = [h for said, h in heads if said[0].casefold() == k.casefold()]
+        if len(mine) == len(theirs):
+            out += [(k, n, h) for n, h in zip(mine, theirs, strict=True)]
+    return out
+
+
+def placed(src: Source | None, why: str, ft: fulltext.FullText, locator: str) -> tuple[str | None, str]:
+    """(the heading of `ft` holding the statement `locator` names, or None; which numbering found it, '' when `ft`
+    and the paper number it alike). The paper's numbering, its LaTeX source's, decides when the source numbers
+    statements of that kind; `ft`'s own otherwise. `why`: why there is no source ('' when none was asked)."""
+    said = fulltext.statement(locator)
+    if said is None:
+        return None, ""
+    k, num = said
+    paired = [(n, h) for kk, n, h in (pairs(src, ft) if src else []) if kk.casefold() == k.casefold()]
+    if src is not None and src.find(locator):
+        head = next((h for n, h in paired if n == num), None)
+        theirs = f"numbers its {k.lower()}s otherwise, so none is paired with it" if head is None else ""
+        if head is not None and fulltext.statement(head) != said:
+            theirs = f"numbers it {k} {fulltext.statement(head)[1]}"  # type: ignore[index]
+        return head, theirs and f"{k} {num} is the paper's number (its LaTeX source, {src.url}); {ft.url} {theirs}"
+    if src is not None:
+        if (mine := next((n for n, h in paired if fulltext.statement(h) == said), None)) is not None:
+            head = next(h for n, h in paired if n == mine)
+            return head, (f"{k} {num} is {ft.url}'s number; the paper's LaTeX source ({src.url}) numbers it "
+                          f"{k} {mine}: cite {k} {mine}")  # fmt: skip
+        why = f"{src.url} numbers no {k} {num}"
+    found = ft.locate(locator)
+    return found[
+        0
+    ] if found else None, why and f"{k} {num} numbered as {ft.url} numbers it, not by the paper's LaTeX source ({why})"
+
+
+def read_statement(c: lit.Client, ident: str, section: str) -> tuple[int, str]:
+    """`dev lit read <id> --section 'Theorem 1'`: (exit code, text): the statement the paper numbers so, found by
+    its LaTeX source's numbering when it has one, its full text's otherwise, under a line naming the numbering."""
+    try:
+        src, why = source(c, ident)
+    except lit.SourceError as exc:
+        src, why = None, f"the e-print was not reachable now ({exc})"
+    env = src.find(section) if src is not None else None
+    ours = f"{env.name()}: the paper's number (its LaTeX source, {src.url})" if src is not None and env else ""
+    ft, no_text = c.full_text(ident)
+    if ft is None and env is not None:
+        return 0, f"{ours}; no full text ({no_text}), so its LaTeX as written:\n{env.latex}"
+    if ft is None:
+        return 1, f"no full text for {ident}: {no_text}"
+    head, note = placed(src, why, ft, section)
+    note = note or (f"{ours}, and {ft.url}'s" if ours else f"{head}: numbered as {ft.url} numbers it")
+    if found := ft.locate(head) if head else None:
+        return 0, f"{note}\n{found[1]}"
+    if env is not None:
+        return 0, f"{note}; its LaTeX as written:\n{env.latex}"
+    return 1, f"{note}\n{section!r} is not in the outline:\n{ft.outline()}"
 
 
 # ---- a quote against an environment's cells ----

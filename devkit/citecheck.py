@@ -864,7 +864,8 @@ def check_quotes(
         for q in c.quotes() or ("",):  # each quote (#781); what they share (no locator, no full text) is said once
             one = dataclasses.replace(c, quote=q, more=())
             src = None
-            if sources is not None and eprint.kind(c.locator) in CELLS and ft and not fulltext.too_short(q):
+            asks = eprint.kind(c.locator) in CELLS or fulltext.statement(c.locator)  # cells, or a theorem's number
+            if sources is not None and asks and ft and not fulltext.too_short(q):
                 if c.ident not in latex:  # asked only for a claim the source can decide
                     try:
                         latex[c.ident] = sources(c.ident)
@@ -933,6 +934,8 @@ def _judge(
             f"{c.where()}: a {kind} claim rests on the abstract, but the full text is reachable "
             f"({ft.url}): read it and cite the section that reports it"
         ], False
+    if fulltext.statement(c.locator):
+        return _statement(c, ft, src or (None, ""), notes), True
     if src is not None and (bad := _in_cells(c, *src, notes)) is not None:
         return bad, True
     return _placed(c, ft, notes), True
@@ -961,6 +964,21 @@ def _in_cells(c: Claim, src: "eprint.Source | None", why: str, notes: list[str])
         f"{c.where()}: the quote's numbers are in {env.name()} of the LaTeX source ({src.url}), but not in the quoted "
         f"cells: a number in another column? Quote an empty cell between two as ` | `: {c.quote[:80]!r}"
     ]
+
+
+def _statement(c: Claim, ft: fulltext.FullText, src: "tuple[eprint.Source | None, str]", notes: list[str]) -> list[str]:
+    """A quote at a theorem, lemma or definition, found by the paper's own numbering (its LaTeX source's) when the
+    source has one, its full text's otherwise (#851): a note says when the two number it differently."""
+    head, said = eprint.placed(*src, ft, c.locator)
+    notes += [f"{c.where()}: {said}"] if said else []
+    if head is not None:
+        return _placed(dataclasses.replace(c, locator=head), ft, notes)
+    notes.append(f"{c.where()}: {c.locator!r} is no heading of {ft.url}; checked against the whole text")
+    return (
+        []
+        if fulltext.contains(ft.whole(), c.quote)
+        else [f"{c.where()}: quote not found in the full text ({ft.url}): {c.quote[:80]!r}"]
+    )
 
 
 def _placed(c: Claim, ft: fulltext.FullText, notes: list[str]) -> list[str]:
