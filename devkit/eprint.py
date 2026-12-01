@@ -223,10 +223,31 @@ class Env:
     latex: str  # as written, comments dropped
     rows: list[list[str]]  # each row's cells as plain text (the caption is a row of one cell); equations: a line each
     section: int  # index of the section it sits in
+    # an equation's, per number: the indices of its rows in reading order (the \nonumber rows before its own, and
+    # after the last numbered one, continue it), and of the row its label is printed on; [] when its rows are not
+    # its own (subequations)
+    groups: list[list[int]] = dataclasses.field(default_factory=list)
+    at: list[int] = dataclasses.field(default_factory=list)
 
     def name(self) -> str:
         nums = ", ".join(self.numbers) or "unnumbered"
         return f"{self.kind} {nums}" + (f" [{', '.join(self.labels)}]" if self.labels else "")
+
+    def numbered(self, locator: str) -> "Env | None":
+        """An equation narrowed to the rows of the one number `locator` names ('Eq. 2', or the \\label key of a
+        one-number equation); None when no one number's rows can be told apart. Any other environment is itself
+        (#889: an align's row (1) is not its Eq. 2)."""
+        if self.kind != "Eq.":
+            return self
+        m = ENV_LOCATOR.match(locator.strip())
+        number = m.group(2) if m else self.numbers[0] if len(self.numbers) == 1 else ""
+        if self.numbers.count(number) != 1 or len(self.groups) != len(self.numbers):
+            return None
+        k = self.numbers.index(number)
+        group = self.groups[k]
+        rows = [self.rows[i] for i in group]
+        return dataclasses.replace(self, numbers=[number], rows=rows, groups=[list(range(len(rows)))],
+                                   at=[group.index(self.at[k])])  # fmt: skip
 
 
 @dataclasses.dataclass
@@ -435,20 +456,26 @@ class _Walk:
 
     def equation(self, n, per_line: bool) -> None:
         lines = _split(n.nodelist, lambda x: _is_macro(x, "\\")) if per_line else [n.nodelist]
-        numbers, labels, rows = [], [], []
+        numbers, labels, rows, groups, at, pending = [], [], [], [], [], []
         for line in lines:
             text = self.text([x for x in line if not _is_special(x, "&")])
             if not text:
                 continue
             rows.append([text])
+            pending.append(len(rows) - 1)
             tag = next((x for x in line if _is_macro(x, "tag")), None)
             if tag is not None and tag.nodeargd and tag.nodeargd.argnlist:
                 numbers.append(self.text(tag.nodeargd.argnlist[-1:]).strip("()"))
             elif not any(_is_macro(x, "nonumber") or _is_macro(x, "notag") for x in line):
                 numbers.append(self.equation_number())
             labels += self.labels(line)
+            if len(numbers) > len(groups):
+                groups.append(pending)
+                at.append(len(rows) - 1)
+                pending = []
         if numbers:
-            self.envs.append(Env("Eq.", numbers, labels, "", self.latex(n), rows, len(self.heads)))
+            groups[-1] += pending  # unnumbered rows after the last number continue it
+            self.envs.append(Env("Eq.", numbers, labels, "", self.latex(n), rows, len(self.heads), groups, at))
 
     def table_rows(self, nodes: list) -> list[list[str]]:
         rows: list[list[str]] = []

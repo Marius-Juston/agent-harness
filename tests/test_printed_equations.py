@@ -156,3 +156,101 @@ def test_a_superscript_moves_only_to_just_before_its_subscript():
     assert not printed.typeset("V_a^b(f) + 1", "V a(f) b + 1")  # nor past what follows it
     far = "x_" + "a" * (printed.SCRIPT_MAX + 1)
     assert not printed.typeset(f"{far}^b + 1", f"x b {far[2:]} + 1")  # a subscript is short
+
+
+def test_a_hidden_twin_with_its_scripts_swapped_confirms_neither():
+    """#909 review round 1: the swap went one way only, so only the hidden x_2^{-1} fit a printed 'x −1 2'."""
+    for hidden, shown in [("y = x_{2}^{-1} + k", "y = x^{2}_{-1} + k"), ("y = x^{2}_{-1} + k", "y = x_{2}^{-1} + k")]:
+        src = _source(f"\\iffull{_eq(hidden)}\\fi{_eq(shown)}", ["y = x −1 2 + k (1)"], IFFULL)
+        assert all(printed.unprinted(src, e, f"Eq. {e.numbers[0]}") != "" for e in src.envs)
+    assert printed.typeset("y = x^{2}_{-1} + k", "y = x −1 2 + k")
+    assert printed.typeset("y = x_{2}^{-1} + k", "y = x 2 −1 + k")
+
+
+# ---- a multi-row display: Eq. N is the row numbered N, and a quote is held to that row (#909 review round 1) ----
+
+SUMS = "1 Introduction\n" + "We study sums of reals in detail here. " * 60
+ALIGN = "\\begin{align}a + b &= c + 1 \\\\ e + f &= g + 2\\end{align}"
+PAGE = "a + b = c + 1 (1)\ne + f = g + 2 (2)"
+
+
+def _check(src: eprint.Source, locator: str, quote: str, page: str) -> tuple[list[str], list[str]]:
+    ft = fulltext.from_text(f"{SUMS}\n{page}", HTML_URL, "html")
+    c = citecheck.Claim(Path("n.md"), 1, f"https://arxiv.org/abs/{ID}", ID, locator, quote, quote, frozenset())
+    problems, notes, _ = citecheck.check_quotes([c], lambda _id: (ft, ""), sources=lambda _id: (src, ""))
+    return problems, notes
+
+
+def test_a_row_quoted_at_its_neighbours_number_is_a_problem():
+    """Reviewer's reproduction (b): the paper prints the align's rows (1), (2); row (1) cited as 'Eq. 2' passed
+    silently, as the line (2) printed a row of that align and the quote was held to the whole display."""
+    src = _source(ALIGN, [f"1 Intro\n{PAGE}\nwhere all are reals."])
+    problems, _ = _check(src, "Eq. 2", "a + b = c + 1", PAGE)
+    assert "1 not in the cells of Eq. 2" in problems[0]
+    assert _check(src, "Eq. 2", "e + f = g + 2", PAGE) == ([], [])
+    assert _check(src, "Eq. 1", "a + b = c + 1", PAGE) == ([], [])
+
+
+def test_a_hidden_iffull_equation_shifting_an_aligns_rows_confirms_neither_row():
+    """Reviewer's reproduction (a): a never-typeset \\iffull equation makes the source number the align's rows 2, 3
+    while the paper prints (1), (2). Its Eq. 2 (row (1)) was confirmed by row (2)'s line; now neither row is."""
+    src = _source(f"\\iffull{_eq('h = 0')}\\fi{ALIGN}", [f"1 Intro\n{PAGE}\nwhere all are reals."], IFFULL)
+    problems, notes = _check(src, "Eq. 2", "a + b = c + 1", PAGE)
+    assert problems == [] and "prints no one line labelled (2)" in notes[0]
+    assert printed.unprinted(src, src.envs[-1], "Eq. 3") != ""
+
+
+@pytest.mark.parametrize(
+    ("tex", "page"),
+    [
+        (ALIGN, PAGE),
+        ("\\begin{gather}a + b = c + 1 \\\\ e + f = g + 2\\end{gather}", PAGE),
+        ("\\begin{eqnarray}a + b &=& c + 1 \\\\ e + f &=& g + 2\\end{eqnarray}", PAGE),
+        ("\\begin{flalign}a + b &= c + 1 \\\\ e + f &= g + 2\\end{flalign}", PAGE),
+        ("\\begin{align}a + b &= c + 1 \\tag{1} \\\\ e + f &= g + 2 \\tag{2}\\end{align}", PAGE),
+        ("\\begin{align}a + b &= c + 1 \\\\ z &= 0 \\nonumber \\\\ e + f &= g + 2\\end{align}",
+         "a + b = c + 1 (1)\nz = 0\ne + f = g + 2 (2)"),
+        ("\\begin{align}a + b &= c + 1 \\\\ z &= 0 \\notag \\\\ e + f &= g + 2\\end{align}",
+         "a + b = c + 1 (1)\nz = 0\ne + f = g + 2 (2)"),
+        ("\\begin{subequations}\\begin{align}a + b &= c + 1 \\\\ e + f &= g + 2\\end{align}\\end{subequations}",
+         PAGE.replace("(1)", "(1a)").replace("(2)", "(1b)")),
+    ],
+)  # fmt: skip
+def test_every_multi_row_display_confirms_a_number_by_its_own_row(tex, page):
+    src = _source(tex, [page])
+    one, two = ("Eq. 1a", "Eq. 1b") if "subequations" in tex else ("Eq. 1", "Eq. 2")
+    assert _check(src, one, "a + b = c + 1", page) == ([], [])
+    assert _check(src, two, "e + f = g + 2", page) == ([], [])
+    problems, _ = _check(src, two, "a + b = c + 1", page)
+    assert f"1 not in the cells of {two}" in problems[0]
+    problems, _ = _check(src, one, "e + f = g + 2", page)
+    assert f"2 not in the cells of {one}" in problems[0]
+
+
+def test_a_multline_is_one_number_over_all_its_lines():
+    src = _source("\\begin{multline}a + b + c \\\\ + d + e = 1\\end{multline}", ["a + b + c + d + e = 1 (1)"])
+    assert printed.unprinted(src, src.envs[0], "Eq. 1") == ""
+
+
+def test_unnumbered_rows_belong_to_the_number_they_continue():
+    tex = (
+        "\\begin{align}a + b &= c + 1 \\nonumber \\\\ &= g + 2 \\\\ e + f &= h + 3 \\\\ &= k + 4 \\nonumber\\end{align}"
+    )
+    (env,) = _source(tex, []).envs
+    one, two = env.numbered("Eq. 1"), env.numbered("Eq. 2")
+    assert one is not None and [r[0] for r in one.rows] == ["a + b = c + 1", "= g + 2"] and one.at == [1]
+    assert two is not None and [r[0] for r in two.rows] == ["e + f = h + 3", "= k + 4"] and two.at == [0]
+    assert env.numbered("Eq. 3") is None and env.numbered("eq:none") is None  # two numbers: a label names neither
+
+
+def test_a_subequations_parent_number_has_no_row_of_its_own():
+    tex = "\\begin{subequations}\\begin{align}a + b &= c + 1 \\\\ e + f &= g + 2\\end{align}\\end{subequations}"
+    src = _source(tex, ["a + b = c + 1 (1)"])
+    env = src.find("Eq. 1")
+    assert env is not None and "has no one numbered row" in printed.unprinted(src, env, "Eq. 1")
+
+
+def test_a_one_number_equation_named_by_its_label_key_is_confirmed():
+    src = _source(_eq("y \\leq 2k + 7 \\label{eq:load}"), ["y ≤ 2k + 7 (1)"])
+    env = src.find("eq:load")
+    assert env is not None and printed.unprinted(src, env, "eq:load") == ""

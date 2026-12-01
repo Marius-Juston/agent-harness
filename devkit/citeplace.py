@@ -164,6 +164,7 @@ def _in_cells(c: "Claim", src: "eprint.Source | None", why: str, notes: list[str
     if unsure := printed.unprinted(src, env, c.locator):  # the source's number, unconfirmed by the paper's PDF (#851)
         notes.append(f"{fallback} (fallback: the paper's PDF does not print {env.name()} so: {unsure})")
         return None
+    env = env.numbered(c.locator) or env  # an equation's number: its own rows, not the whole display's (#889)
     if missing := eprint.missing_numbers(src, env, c.quote):  # whatever the cells' order says
         return [f"{c.where()}: {', '.join(missing)} not in the cells of {env.name()} in the LaTeX source ({src.url})"]
     if eprint.holds(src, env, c.quote):

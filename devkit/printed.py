@@ -55,25 +55,27 @@ def source(c: lit.Client, ident: str) -> tuple[eprint.Source | None, str]:
 
 def unprinted(src: eprint.Source, env: eprint.Env, locator: str) -> str:
     """Why the paper's PDF does not confirm that `env` is what `locator` names, '' when it does (unprinted).
-    An equation: its label '(3)' ending one printed line, the only such line on its page, that prints the source's
-    rendering of one of its rows symbol by symbol and in order (typeset), and no other equation's (#889)."""
+    An equation: the row the source numbers as `locator` names it (eprint.Env.numbered), printed symbol by symbol
+    and in order (typeset) on the one line ending with its label '(3)', the only such line on its page, which no
+    other row of any equation fits (#889). cite-check then holds the quote to that number's rows alone."""
     if env.kind != "Eq." or src.printed is None:
         return eprint.unprinted(src, env, locator)
-    m = eprint.ENV_LOCATOR.match(locator.strip())
-    number = m.group(2) if m else env.numbers[0] if len(env.numbers) == 1 else ""
-    rows = [r[0] for r in env.rows if r]
-    others = [r[0] for e in src.envs if e.kind == "Eq." and e is not env for r in e.rows if r]
-    if number and labelled(src.printed, number, rows, others):
+    one = env.numbered(locator)
+    if one is None:
+        return f"{env.name()} has no one numbered row that {locator!r} names"
+    row = one.rows[one.at[0]]
+    others = [r[0] for e in src.envs if e.kind == "Eq." for r in e.rows if r and r is not row]
+    if labelled(src.printed, one.numbers[0], row[0], others):
         return ""
-    return (f"{src.printed.url} prints no one line labelled ({number}) that holds this equation's symbols in order "
-            "and no other equation's")  # fmt: skip
+    return (f"{src.printed.url} prints no one line labelled ({one.numbers[0]}) that holds this equation's symbols in "
+            "order and no other equation's")  # fmt: skip
 
 
-def labelled(printed: fulltext.Printed, number: str, rows: list[str], others: list[str]) -> int:
-    """The page of the one printed line ending with the label '(number)' that prints exactly one of `rows` (an
-    equation's, as the source renders them) and none of `others` (every other equation's rows), when no other line
-    on that page ends with that label; else 0. Two equations alike in every symbol, the never-typeset `\\iffull` one
-    among them, thus confirm neither."""
+def labelled(printed: fulltext.Printed, number: str, row: str, others: list[str]) -> int:
+    """The page of the one printed line ending with the label '(number)' that prints `row` (an equation's line as
+    the source renders it) and none of `others` (every other equation's rows), when no other line on that page ends
+    with that label; else 0. Two equations alike in every symbol, the never-typeset `\\iffull` one among them, thus
+    confirm neither."""
     label = f"({number})".casefold()
     lines = [
         (page, line[: -len(label)])
@@ -81,15 +83,15 @@ def labelled(printed: fulltext.Printed, number: str, rows: list[str], others: li
         for line in (x.rstrip() for x in text.splitlines())
         if line.casefold().endswith(label) and line[: -len(label)][-1:] in ("", " ", "\t")  # not 'f(1)'
     ]
-    hits = [(page, body) for page, body in lines if any(typeset(r, body) for r in rows)]
+    hits = [(page, body) for page, body in lines if typeset(row, body)]
     if len(hits) != 1:
         return 0
     page, body = hits[0]
     alone = sum(p == page for p, _ in lines) == 1
-    return page if alone and sum(typeset(r, body) for r in rows + others) == 1 else 0
+    return page if alone and not any(typeset(r, body) for r in others) else 0
 
 
-SCRIPT_MAX = 12  # characters of a superscript the PDF may print before the subscript beside it ('V ∞ −∞' for V_-∞^∞)
+SCRIPT_MAX = 12  # characters of a script the PDF may print before the other script on its base ("V ∞ −∞" for V_-∞^∞)
 TYPESET_MAX = 250  # characters of a printed line past which an equation is not compared (the matcher recurses)
 # a symbol as a PDF's text layer spells it -> as the LaTeX source renders it (\mapsto, \longrightarrow, \cong, \neq,
 # \mathbb{1}, \star, \ast, \cdots)
@@ -103,8 +105,8 @@ def typeset(row: str, body: str) -> bool:
     """`body` (a printed line, its label cut off) prints `row` (an equation's line as the LaTeX source renders it,
     'V_-∞^∞(f')') symbol by symbol in the same order, but for what the two text forms cannot both hold: spaces,
     braces, bars ('‖x‖' renders as 'x', '|x|' as '⏐x⏐'), the slash of a fraction (printed as a stacked '2 c') and
-    trailing punctuation; and with a superscript printed before the subscript it shares a base with ('V ∞ −∞',
-    'f ′ i'), as a text layer reads them. `_` and `^` in `row` mark scripts; a `_` may also be printed as itself
+    trailing punctuation; and with either of a base's two scripts printed first ('V ∞ −∞' for V_-∞^∞, 'f ′ i'), as
+    a text layer reads them. `_` and `^` in `row` mark scripts; a `_` may also be printed as itself
     ('step_num'). A line under fulltext.LABELLED_MIN characters is too short to tell one equation from another."""
     s, t = _flat(row).replace("'", "^'"), _flat(body)
     bare = (s.replace("^", "").replace("_", ""), t.replace("_", ""))
@@ -116,16 +118,17 @@ def typeset(row: str, body: str) -> bool:
         """Where in `t` a match of s[i:end] that starts at t[j] can end."""
         if i == end:
             return frozenset({j})
-        if s[i] == "^":
-            return ends(i + 1, j, end)
-        if s[i] != "_":
+        if s[i] not in "_^":
+            # (with the multiset check above, '>=' here would match only what '==' does: every symbol of `t` is
+            # matched once, so a symbol matched by a larger one leaves one unmatched)
             return ends(i + 1, j + 1, end) if t[j : j + 1] == s[i] else frozenset()
-        got = set(ends(i + 1, j, end)) | (ends(i + 1, j + 1, end) if t[j : j + 1] == "_" else set())
-        sup = s.find("^", i + 1, end)  # the superscript after this subscript, printed before it
-        if 0 < sup - i <= SCRIPT_MAX + 1:
-            for stop in range(sup + 2, min(end, sup + 1 + SCRIPT_MAX) + 1):
-                for j1 in ends(sup + 1, j, stop):
-                    for j2 in ends(i + 1, j1, sup):
+        got = set(ends(i + 1, j, end)) | (ends(i + 1, j + 1, end) if s[i] + t[j : j + 1] == "__" else set())
+        # the other script on this base ('x_2^{-1}' or 'x^{-1}_2'), printed first: either order, so twins alike
+        other = s.find("^" if s[i] == "_" else "_", i + 1, end)
+        if 0 < other - i <= SCRIPT_MAX + 1:
+            for stop in range(other + 2, min(end, other + 1 + SCRIPT_MAX) + 1):
+                for j1 in ends(other + 1, j, stop):
+                    for j2 in ends(i + 1, j1, other):
                         got |= ends(stop, j2, end)
         return frozenset(got)
 
