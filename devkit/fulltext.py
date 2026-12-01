@@ -36,17 +36,25 @@ MAX_PAGES = 120
 QUOTE_MIN_WORDS = 3  # a quote shorter than this proves little
 PIECE_MIN_WORDS = 4  # each fragment of an elided quote ("a ... b", "[x] b")
 
-# A locator as notes write it: "abstract", "§3.2", "§Results", "Section 4", "Appendix B", "Table 2", "Fig. 3",
-# "Eq. (1)", "Algorithm 1", "p. 7".
+ROMAN = r"(?-i:(?=[IVX])X{0,3}(?:IX|IV|V?I{0,3}))"  # I to XXXIX: an IEEE section or table number
+# A section number: 3.2, A.1, or an IEEE one, a Roman section with a lettered subsection and a numbered one (V-E2)
+SECTION_NUMBER = rf"(?:{ROMAN}-[A-Z]\d*|\d+|[A-Z]|{ROMAN})(?:\.\d+)*"
+# One table or figure number, and a list or range of them after a plural: 'Tables 2 and 4', 'Figs. 1-3' (#743)
+TABLE_NUMBER = rf"(?:[A-Z]?\d+|{ROMAN}\b)"
+TABLES = rf"[ \t]*{TABLE_NUMBER}(?:[ \t]*(?:,|and|&|to|[-–—])[ \t]*{TABLE_NUMBER})*"
+# A locator as notes write it: "abstract", "§3.2", "§V-E2", "§Results", "Section 4", "Appendix B", "Table 2",
+# "Tables 2 and 4", "Fig. 3", "Eq. (1)", "Algorithm 1", "p. 7".
 LOCATOR = re.compile(
-    r"\babstract\b|§\s*[A-Za-z0-9][\w.]*(?-i:(?:(?<![\d.])[ \t]+[A-Z][a-z]+)*)|\b(?:Section|Sec\.)[ \t]+[\w.]+"
-    r"|\bAppendix[ \t]+[A-Z0-9][\w.]*|\b(?:Table|Tab\.|Figure|Fig\.)[ \t]*[A-Z]?\d+|\bpp?\.[ \t]*\d+"
+    r"\babstract\b|§\s*[A-Za-z0-9][\w.]*(?:-[A-Za-z]\w*)*(?-i:(?:(?<![\d.])[ \t]+[A-Z][a-z]+)*)"
+    r"|\b(?:Section|Sec\.)[ \t]+[\w.]+(?:-[A-Za-z]\w*)*|\bAppendix[ \t]+[A-Z0-9][\w.]*"
+    rf"|\b(?:Tables|Figures|Figs\.){TABLES}|\b(?:Table|Tab\.|Figure|Fig\.)[ \t]*{TABLE_NUMBER}|\bpp?\.[ \t]*\d+"
     r"|\b(?:Equation|Eqn?\.|Algorithm|Alg\.)[ \t]*\(?[A-Z]?\d+(?:\.\d+)*[a-z]?\)?",
     re.I,
 )
 # captions, equations, algorithms and pages: the whole text (and the LaTeX source's environment, devkit.eprint)
-SECTIONLESS = re.compile(r"^(?:Table|Tab\.|Figure|Fig\.|Equation|Eqn?\.|Algorithm|Alg\.|pp?\.)", re.I)
-NUMBER = re.compile(r"^\s*((?:\d+|[A-Z])(?:\.\d+)*)\.?(?:\s|$)")
+SECTIONLESS = re.compile(r"^(?:Table|Tab\.|Figure|Figs?\.|Equation|Eqn?\.|Algorithm|Alg\.|pp?\.)", re.I)
+NUMBER = re.compile(rf"^\s*({SECTION_NUMBER})\.?(?:\s|$)")
+NUMBERED = rf"(?:\d+|{ROMAN})(?:-[A-Z]\d*)?(?:\.\d+)*(?=[\s.]|$)"  # a locator's number before its name
 BACK_MATTER = re.compile(r"\b(references|bibliography|acknowledge?ments?)\b", re.I)
 
 
@@ -78,22 +86,31 @@ class FullText:
             start = next((i for i, h in enumerate(heads) if re.search(r"\babstract\b", h, re.I)), None)
             return None if start is None else (heads[start], self.sections[start][1])
         app = re.match(r"(?i)appendix\s+(\S+)", loc)
-        key = (app.group(1) if app else loc).rstrip(".")
-        if num := re.match(r"\d+(?:\.\d+)*(?=[\s.]|$)", key):  # "3.1 Resampling" -> 3.1
-            key = num.group(0)
+        key = (app.group(1) if app else loc).rstrip(".:")
+        number = re.fullmatch(SECTION_NUMBER, key) or re.match(NUMBERED, key)  # "3.1 Resampling" -> 3.1
         start = None
-        if re.fullmatch(r"(?:\d+|[A-Z])(?:\.\d+)*", key):
-            start = next((i for i, h in enumerate(heads) if _number(h) == key), None)
-            if start is None and app:
-                start = next((i for i, h in enumerate(heads) if re.search(rf"(?i)\bappendix\s+{key}\b", h)), None)
-        else:
+        if app:  # a heading that says so before a subsection numbered alike: 'Appendix B: Details', not 'B. Model'
+            start = next(
+                (i for i, h in enumerate(heads) if re.search(rf"(?i)\bappendix\s+{re.escape(key)}\b", h)), None
+            )
+        if start is None and number:  # by number only: X-A is never IX-A, nor VI III-A (#800, #759)
+            same = [i for i, h in enumerate(heads) if _number(h) == number.group(0)]
+            name = _fold(loc[number.end() :]) if not app else ""  # numbered twice (an appendix's own I, II): by name
+            start = next((i for i in same if name and f" {name}" in f" {_fold(heads[i])}"), same[0] if same else None)
+        if start is None and not re.fullmatch(SECTION_NUMBER, key):  # by name, from the start of a word
             want = _fold(key)
-            start = next((i for i, h in enumerate(heads) if want and want in _fold(h)), None)
+            start = next((i for i, h in enumerate(heads) if want and f" {want}" in f" {_fold(h)}"), None)
         if start is None:
             return None
-        levels = self.levels if len(self.levels) == len(heads) else [_depth(h) for h in heads]
+        flat = len(self.levels) != len(heads)  # no levels kept: a cache record from before them
+        levels = [_depth(h) for h in heads] if flat else self.levels
+        # there every heading looks top-level, so an unnumbered one (a LaTeX \paragraph, which arXiv's HTML nests one
+        # level deeper) belongs to the numbered section before it (#736)
+        numbered = flat and bool(_number(heads[start]))
         end = start + 1
-        while end < len(heads) and levels[end] > levels[start] and not BACK_MATTER.search(heads[end]):
+        while end < len(heads) and not BACK_MATTER.search(heads[end]):
+            if not (levels[end] > levels[start] or (numbered and not _number(heads[end]))):
+                break
             end += 1
         return heads[start], "\n".join(f"{h}\n{t}" for h, t in self.sections[start:end])
 
@@ -115,8 +132,9 @@ def _number(heading: str) -> str:
 
 
 def _depth(heading: str) -> int:
-    """A heading's depth from its number alone: 1 for '3 Method' or an unnumbered heading, 2 for '3.2 Results'."""
-    return _number(heading).count(".") + 1
+    """A heading's depth from its number alone: 1 for '3 Method', 'V Results' or an unnumbered heading, 2 for
+    '3.2 Results' or 'V-E Variants', 3 for 'V-E2 Models'."""
+    return len(re.findall(r"[.-]|(?<=[A-Z])(?=\d)", _number(heading))) + 1
 
 
 def _fold(s: str) -> str:
@@ -129,21 +147,26 @@ DASHES = {ord(c): "-" for c in "‐‑‒–—−"}
 TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "­": None, "|": None, "$": None}) | DASHES
 LATEX_ESCAPE = re.compile(r"\\([%&_#$])")  # LaTeXML math reads as its alttext (#698), so 54% is '54\%' there (#763)
 GAP = re.compile(r"\s*(?:\.\.\.|…|\[[^\]]*\])\s*")  # an ellipsis or an editorial [insertion] in a quote
+DECIMAL_GAP = re.compile(r"(?<=\d)(\s*)([.,])(\s*)(?=\d)")  # a decimal mark between digits, with the space beside it
+KEPT = "\u2060"  # marks a space normalise() keeps; a format character, so the text holds none by then
 
 
 def normalise(s: str) -> str:
     """Compatibility forms (ligatures), one quote and dash style, table cell bars dropped, a hyphen between letters dropped (line-break
     hyphenation, 'well-known' = 'wellknown'), case folded, format characters (LaTeXML's zero-width spaces) and
     whitespace dropped: PDF and HTML text of the same sentence then compare equal. Digits keep their hyphens and the
-    space between them, so '3-5%' and '3 5' never read as '35'. A LaTeX escape of a plain character ('54\\%') reads as
-    the character and '$' (a math delimiter or currency sign) is dropped, so '$54\\%$' = '54%', but between two digits
-    it is a space ('5$10' is '5 10', never '510')."""
-    s = re.sub(r"(?<=\d)[\s$]*\$[\s$]*(?=\d)", " ", LATEX_ESCAPE.sub(r"\1", s))  # '5$10' keeps two numbers
-    s = unicodedata.normalize("NFKC", s).translate(TRANSLATE)
+    space between them, so '3-5%' and '3 5' never read as '35', and the space beside a decimal mark between them, so
+    '5 .5', '5. 5' and '1, 2' never read as '5.5' or '1,2' (#780: in the cached full texts that space is a sentence's
+    end, a list or two table cells far more often than a break inside one number). A LaTeX escape of a plain
+    character ('54\\%') reads as the character and '$' (a math delimiter or currency sign) is dropped, so '$54\\%$' =
+    '54%', but between two digits it is a space ('5$10' is '5 10', never '510'), also with a zero-width space beside
+    it or as a fullwidth '＄'."""
+    s = unicodedata.normalize("NFKC", LATEX_ESCAPE.sub(r"\1", s))
     s = "".join(c for c in s if unicodedata.category(c) != "Cf")
-    s = re.sub(r"(?<=[^\W\d])-\s*(?=[^\W\d])", "", s)
-    s = re.sub(r"(?<=\d)\s+(?=\d)", " ", s.casefold())
-    return re.sub(r"(?<!\d)\s+|\s+(?!\d)", "", s)
+    s = re.sub(r"(?<=\d)[\s$]*\$[\s$]*(?=\d)", " ", s).translate(TRANSLATE)  # '5$10' keeps two numbers
+    s = re.sub(r"(?<=\d)\s+(?=\d)", KEPT, re.sub(r"(?<=[^\W\d])-\s*(?=[^\W\d])", "", s).casefold())
+    s = DECIMAL_GAP.sub(lambda m: f"{KEPT * bool(m[1])}{m[2]}{KEPT * bool(m[3])}", s)
+    return re.sub(r"\s+", "", s).replace(KEPT, " ")
 
 
 def too_short(quote: str) -> str:
