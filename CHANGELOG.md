@@ -4,6 +4,115 @@ Notable changes of each release (a `vX.Y.Z` tag), newest first. A project moves 
 `uvx copier update`; read the entries between its pinned tag and the new one first. v0.1.0 to v0.1.4 predate this
 file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness/releases).
 
+## v0.1.21 (2026-11-30)
+
+A reading-fidelity release. `dev lit read` now reads a paper's tables, equations and algorithms from its arXiv LaTeX
+source (`--source`) and renders a PDF page as an image (`--page`). cite-check sees every paper claim and checks every
+quote in it. A table, equation or algorithm quote is checked against the LaTeX cells, an arXiv link pins a version,
+and a docs or web quote is checked against the raw page. Per-paper extraction cards and a read-receipt log back
+claims with evidence of reading. The researcher and research-auditor agents read the body section a numeric claim
+rests on before writing or holding it. Two security fixes: `dev lit` no longer fetches loopback or private
+addresses, and the secret scrubber no longer lets tokens through at their edges. Nineteen research notes had their
+SOURCED paper claims re-checked against the full text.
+
+### Upgrading a project
+Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. These can need
+attention:
+- **Run `uv run dev setup` once after the update.** It now runs the plugin install steps in the main checkout, not
+  in the worktree it was started from. An install recorded only for a worktree loaded nothing once that worktree was
+  removed. `dev doctor` counts an install recorded for any live worktree of the repository. (#705, #711, #715, #716)
+- **A new SessionStart hook in the project's settings says when the harness-ops plugin is not loaded.** The update
+  adds `.claude/hooks/plugin_check.py` and its `hooks.SessionStart` entry in `.claude/settings.json`. A session whose
+  settings enable the plugin while it is installed only for another project used to start with no guards and no
+  agents, silently; now it prints one line saying so. The template's ruff config ignores S603/S607 under
+  `.claude/hooks/**`. A project that keeps its own `hooks` block in `.claude/settings.json` should merge the entry
+  in by hand if copier reports a conflict. (#705, #711, #714, #717)
+- **Install poppler's `pdftoppm` to use `dev lit read <id> --page N`.** It renders page N of a paper's PDF to a PNG
+  under `.scratch/` for an agent to Read: a figure, or a PDF-only paper's math. It is optional: `dev doctor` now
+  prints a WARN line when it is missing (`apt install poppler-utils` / `brew install poppler`) and nothing else
+  needs it. It runs under a time and memory limit, since the PDF is untrusted input. (#700, #771)
+- **New `[tool.devkit] papers_dir` (default `docs/research/papers`).** One TOML extraction card per paper lives
+  there (`uv run dev research card`). A card outside it is refused and its file name must be the paper's slug. A
+  project with no cards needs no change. (#728, #789)
+- **The read-receipt hook arrives with the plugin.** harness-ops adds a fail-open `PostToolUse` hook on
+  `Bash|WebFetch|mcp__arxiv__.*`. It logs only paper reads (a Bash line that is exactly one `dev lit read <id>`, a
+  WebFetch of an arXiv, doi.org or publisher `/doi/` URL, the arxiv MCP's read tools) with the text they served, to
+  `<git-common-dir>/devkit/receipts/<branch>.jsonl` (rotated at 16 MB, two generations kept). It prints nothing and
+  adds about 18 ms a call. cite-check reads this branch's log outside CI and produces notes only: a quote on a
+  paper `dev lit` cannot fetch is looked up in the text the reads served, and a section claim with no read of that
+  section is named. (#729, #810)
+- **cite-check reports more on lines a branch touches.** It now sees a claim whose label follows a `;`, a claim
+  written after its link, and arXiv/DOI links with no label beside a number, and it checks every quote in a claim,
+  not only the first. On a changed line each is a problem; on an untouched line it is a note, so an old note keeps
+  passing until someone edits it. Expect the first edit to an old research note to surface work. (#725, #745, #781,
+  #802)
+- **arXiv citations should pin a version.** A SOURCED claim's arXiv link with no `vN` is a note naming the latest
+  version to link, and a pinned version older than the latest is a note. A pinned version past the latest is a
+  problem. Quotes are checked in the pinned version's text. (#701, #754)
+- **devkit adds `pylatexenc` (>=2.11)** for the e-print reader; `uv sync` installs it. (#699, #721)
+
+### Added
+- `dev lit read <id> --source [--section 'Table 2' | 'Eq. 1' | 'Algorithm 1' | <label>]` reads the arXiv e-print's
+  LaTeX in memory, never extracted, under caps (200 MB unpacked, 10,000 members, 5 MB per .tex file, 20 MB of .tex
+  in all). It drops comments, resolves `\input`/`\include`/`\import`, numbers floats by caption and equations by
+  line, and expands the paper's own macros. cite-check checks a quote located at a Table, Eq. or Algorithm against
+  that environment's cells: a number absent from the cells fails it. (#699, #721)
+- `dev lit read <id> --page N` and a `read-from-plot` tag: a value read off a figure is never quote-checked, but a
+  caption quote it carries is. (#700, #771)
+- `dev research card` checks a per-paper extraction card (design, population, effects with intervals, limitations,
+  not reported, conflicts) or prints its blind view for a second reader. A SOURCED claim may cite
+  `card [e1, lim1](papers/<paper>.toml)` instead of an inline quote; cite-check then checks the card's schema, each
+  field's quote in the full text, and the claim's own words against the card. A changed card re-checks the notes
+  citing it. (#728, #789)
+- cite-check checks a SOURCED quote cited to a docs or web page against the page's raw HTML, not WebFetch's model
+  extract. (#703, #734)
+- `dev lit read` follows a landing page's `citation_pdf_url` / `citation_fulltext_html_url` one hop, prefers a
+  Europe PMC JATS copy over a PDF, and finds a DOI by exact title for a record without one. (#706, #735)
+- `dev lit read` names a 403 or 202 answer `refused by the site (HTTP <code>); a person may read it in their own
+  browser`, never retries it, and reads figshare items through figshare's API (an embargo is reported as such). The
+  researcher agent and the research skill never browse past a refusal; the gaps file lists each refused URL for the
+  owner. (#707, #713, #712, #797)
+
+### Changed
+- Paper HTML keeps its numbers: LaTeXML math reads as its `alttext`, each table row is one line with ` | ` between
+  cells (empty cells kept), and footnotes read `[footnote N: ...]`. Cached texts from the old parser are read
+  again. (#698, #704)
+- researcher: tables, equations, algorithms and numbers come from the LaTeX source (`get_paper_latex_section`) or,
+  for a PDF-only paper, the rendered page. A numeric claim is drafted from quotes: the researcher first derives the
+  open questions the claim depends on, quotes each answer, then writes the claim. (#698, #704, #727, #741, #700, #771)
+- research-auditor: audits in full every claim with a Table, Fig., Eq. or Algorithm locator or a number, and
+  samples the rest. A claim its source only partly supports through a wrong number, N, population, condition or
+  version is Blocking. It holds a numeric claim only after reading the cited body section, writing its own answer
+  first, and re-reads a read-from-plot claim on its rendered page. A planted-error rerun on two notes is scored in
+  `reading-due-diligence.md` §4.3.1. (#702, #710, #714, #717, #726, #742, #757, #772, #808)
+- guard_bash no longer refuses harmless compound commands: a Python heredoc that only edits files, or a heredoc or
+  loop beside git. A script is checked as able to spawn unless it imports only a short safe list and holds no
+  process call, exec, eval, getattr or dunder. (#690, #693)
+
+### Fixed
+- **Security:** `dev lit` fetched loopback, private and link-local addresses (cloud metadata included), because
+  netsafe checked only a URL's scheme. It now refuses a literal non-public address, `localhost`, and a name any of
+  whose resolved addresses is non-public, on every redirect and meta-tag hop. (#746, #751)
+- **Security:** `scrubbed()` let a token through when a word character, an ANSI colour code, a JSON escape (`\n`,
+  `\"`), `%3D` or `_` sat right before it, or when `, ) ] } & / > ? :` followed a gitleaks-ported token, and never
+  cut a token split by an ANSI escape. Each rule now ends on its own token characters, and escapes are read three
+  ways so a split token reads whole. (#778, #784, #788, #799)
+- cite-check: a quote with `54%` failed against arXiv HTML whose math reads `54\%`; LaTeX escapes of plain
+  characters now fold on both sides. (#763, #777)
+
+### Research
+- New note `docs/research/reading-due-diligence.md`: researchers read full text for 24 % of newly cited papers, and
+  4 of 15 sampled merged claims were not fully supported; its ranked recommendations were filed as #725-#729. TICK/STICK
+  read in full (§3.6). (#708, #737, #740, #764)
+- `tdm-compliance.md`: no browser fallback for open-access copies that refuse scripts; Wiley, ACM and Taylor &
+  Francis terms read and 97 of 97 quotes spot-checked. (#707, #713, #600, #748)
+- SOURCED paper claims re-checked with verbatim quotes in the full text in agent-harness.md,
+  architecture-consolidation.md, architecture-grading.md, command-sequences.md, decision-records-and-drift.md,
+  devkit-reuse-survey.md, docs-current.md, fix-now-vs-defer.md, gate-speed.md, harness-efficiency.md,
+  harness-gap-survey.md, harness-metrics.md, issue-pr-automation.md, lit-search-quality.md, research-eval.md,
+  semantic-code-search.md, software-discovery.md, test-floors-and-coverage.md and test-suite-design.md. (#556-#567,
+  #597-#599, #732; #756, #758, #760, #761, #762, #765, #769, #770, #779, #783, #786, #787, #791, #793, #794, #803)
+
 ## v0.1.20 (2026-11-23)
 
 A speed release. Session start (`dev orient`, run by the SessionStart hook) takes 6-8 s instead of 18-40 s. A lone
