@@ -19,9 +19,9 @@ about the page, so it is reported as unverified, never as ok.
 
 Then each SOURCED claim resting on a paper must quote it verbatim with a locator, and the quote must be in that
 section of the paper's full text (check_quotes, #512), the pinned version's when an arXiv link pins one (#701); a
-note line per file counts its abstract-only claims, and its `read-from-plot` ones (a value read
-off a rendered page's figure, never quote-checked, #700). A quote located at a table, equation or algorithm is held to that
-environment's cells in the arXiv e-print's LaTeX, column by column, when the paper has one (devkit.eprint, #699).
+note line per file counts its abstract-only claims, and its `read-from-plot` ones (a value read off a rendered page's
+figure: the value has no text to check, a quote beside it is checked, #700). A quote located at a table, equation or
+algorithm is held to that environment's cells in the arXiv e-print's LaTeX, column by column, when the paper has one (devkit.eprint, #699).
 Each such claim also records one search for contrary findings or failed replications on an `against:` line (#592). A
 SOURCED quote on a docs or web page is checked against the page's raw HTML, not a model's extract of it (check_pages,
 #703). An arXiv or DOI link in body text whose citation carries no label, in a sentence holding a number, is a claim
@@ -431,7 +431,8 @@ def check_notes(
 # paper's full text (lit.Client.full_text). The abstract cannot back a numeric, method or limitation claim when the
 # full text is reachable; with none reachable, the claim says so with the `abstract-only` tag. A value read off a figure
 # (or a PDF-only paper's rendered page, `dev lit read --page`, #700) is in no text: it takes the `read-from-plot` tag,
-# its figure and its page, and is counted per note, never quote-checked; the auditor's re-read of the page is its proof.
+# its figure and its page, and is counted per note, never as quoted; a quote it carries (a caption) is checked like any
+# other. The auditor's re-read of the page is the value's proof.
 PLOT = "read-from-plot"
 TAGS = ("abstract-only", "single-source", PLOT)
 PLOT_FIGURE = re.compile(r"\b(?:Figure|Fig\.)[ \t]*[A-Z]?\d", re.I)
@@ -763,18 +764,12 @@ def check_quotes(
     for c in found:
         n = counts.setdefault(str(c.path), {"claims": 0, "quoted": 0, "abstract-only": 0, "in full text": 0})
         n["claims"] += 1
-        if PLOT in c.tags:  # read off a rendered page: no text to hold a quote to, and none fetched
+        plot = PLOT in c.tags
+        bad = _plot_problems(c) if plot else []
+        if plot:
             n[PLOT] = n.get(PLOT, 0) + 1
-            n["quoted"] += bool(c.quote)
-            if not (PLOT_FIGURE.search(c.locator) and PLOT_PAGE.search(c.locator)):
-                bad = (
-                    f"{c.where()}: a `{PLOT}` claim names its figure and its page (Fig. 3, p. 7): "
-                    f"`uv run dev lit read {c.ident} --page N` renders the page to read it from"
-                )
-                if strict(c):
-                    problems.append(bad)
-                else:
-                    notes.append(f"{bad} {UNTOUCHED}")
+        if plot and not c.quote:  # a value read off a rendered page: no text to hold it to, so nothing is fetched
+            _route(bad, c, strict, problems, notes)
             continue
         if c.ident not in seen:
             try:
@@ -782,9 +777,9 @@ def check_quotes(
             except (lit.SourceError, OSError) as exc:  # a timeout, 5xx or 429 that outlived its retry
                 seen[c.ident] = (None, "", f"full text not reachable now ({exc})")
         ft, why, transient = seen[c.ident]
-        if (ft is None and not transient) or c.abstract():
+        if not plot and ((ft is None and not transient) or c.abstract()):
             n["abstract-only"] += 1
-        n["quoted"] += bool(c.quote)
+        n["quoted"] += bool(c.quote) and not plot  # a plot claim's quote (a caption) is checked, its value not quoted
         src = None
         if sources is not None and eprint.kind(c.locator) in CELLS and ft and not fulltext.too_short(c.quote):
             if c.ident not in latex:  # asked only for a claim the source can decide
@@ -793,13 +788,32 @@ def check_quotes(
                 except (lit.SourceError, OSError) as exc:
                     latex[c.ident] = (None, f"the e-print was not reachable now ({exc})")
             src = latex[c.ident]
-        bad, read = _judge(c, ft, why, transient, notes if lenient else None, notes, src)
+        judged, read = _judge(c, ft, why, transient, notes if lenient else None, notes, src)
         n["in full text"] += read
-        if strict(c):
-            problems += bad
-        else:
-            notes += [f"{x} {UNTOUCHED}" for x in bad]
+        _route(bad + judged, c, strict, problems, notes)
     return problems, notes, counts
+
+
+def _plot_problems(c: Claim) -> list[str]:
+    """A `read-from-plot` claim names its figure and its page, and is not also `abstract-only` (a rendered page means
+    the paper's PDF was reachable). Any quote it carries (a caption) takes the normal quote check."""
+    out = []
+    if not (PLOT_FIGURE.search(c.locator) and PLOT_PAGE.search(c.locator)):
+        out.append(
+            f"{c.where()}: a `{PLOT}` claim names its figure and its page (Fig. 3, p. 7): "
+            f"`uv run dev lit read {c.ident} --page N` renders the page to read it from"
+        )
+    if "abstract-only" in c.tags:
+        out.append(f"{c.where()}: `{PLOT}` and `abstract-only` contradict: a rendered page means the PDF was reachable")
+    return out
+
+
+def _route(bad: list[str], c: Claim, strict: Callable[[Claim], bool], problems: list[str], notes: list[str]) -> None:
+    """A claim's problems: problems when `strict` takes it, else notes marked UNTOUCHED."""
+    if strict(c):
+        problems += bad
+    else:
+        notes += [f"{x} {UNTOUCHED}" for x in bad]
 
 
 def _judge(

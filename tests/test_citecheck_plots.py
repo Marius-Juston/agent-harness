@@ -1,10 +1,10 @@
 """A value read off a figure, or a PDF-only paper's rendered page (#700): the page is an image with no text, so
-cite-check never quote-checks a `read-from-plot` claim; it holds the claim to a figure and a page and counts it per
-note, like `abstract-only`. No network."""
+cite-check never quote-checks the value of a `read-from-plot` claim (a quote it carries is checked like any other); it
+holds the claim to a figure and a page and counts it per note, like `abstract-only`. No network."""
 
 from pathlib import Path
 
-from devkit import citecheck, frontmatter
+from devkit import citecheck, frontmatter, fulltext, lit
 
 NOTE = """# Research: x
 
@@ -79,3 +79,55 @@ def test_the_researcher_is_told_the_form_cite_check_holds_a_figure_claim_to():
     cited = "- x (SOURCED, [T](https://arxiv.org/abs/1707.06347), Fig. 3, p. 7, `read-from-plot`)."
     problems, _, _ = citecheck.check_quotes(citecheck.claims(Path("n.md"), cited), texts_never_asked)
     assert problems == []
+
+
+# ---- review round 1: a quote on a read-from-plot claim is checked, never trusted ----
+
+PAGE = (
+    "<html><body><h2>3 Clipped Surrogate Objective</h2><p>Figure 1: Plots showing one term of the surrogate function "
+    "as a function of the probability ratio, for positive and negative advantages.</p></body></html>"
+)
+TAG = "`read-from-plot`"
+
+
+def ppo() -> fulltext.FullText:
+    return fulltext.from_markup(PAGE, "https://arxiv.org/html/1707.06347")
+
+
+def plot_claim(quote: str) -> str:
+    return f'- x "{quote}" (SOURCED, [PPO](https://arxiv.org/abs/1707.06347), Schulman 2017, Fig. 1, p. 3, {TAG}).'
+
+
+def test_a_made_up_quote_on_a_read_from_plot_claim_fails_and_is_never_counted_as_quoted():
+    found = citecheck.claims(Path("n.md"), plot_claim("the clipping range epsilon is set to 0.9 in all runs"))
+    problems, _, counts = citecheck.check_quotes(found, lambda _i: (ppo(), ""))
+    assert len(problems) == 1 and "quote not found in the full text" in problems[0]
+    assert counts["n.md"]["quoted"] == 0 and counts["n.md"]["read-from-plot"] == 1
+
+
+def test_a_caption_quote_on_a_read_from_plot_claim_is_checked_and_passes():
+    found = citecheck.claims(Path("n.md"), plot_claim("Plots showing one term of the surrogate function"))
+    problems, _, counts = citecheck.check_quotes(found, lambda _i: (ppo(), ""))
+    assert problems == []
+    assert counts["n.md"] == {"claims": 1, "quoted": 0, "abstract-only": 0, "in full text": 1, "read-from-plot": 1}
+
+
+def test_every_tagged_claim_with_a_quote_is_fetched():
+    """The reviewer's probe: with a text source that raises, each quoted read-from-plot claim reaches it."""
+    asked: list[str] = []
+
+    def down(ident: str):
+        asked.append(ident)
+        raise lit.SourceError("arxiv: unreachable after 2 tries")
+
+    found = citecheck.claims(Path("n.md"), plot_claim("the clipping range epsilon is set to 0.9 in all runs") + NOTE)
+    problems, _, _ = citecheck.check_quotes(found, down)
+    assert [c.ident for c in found if citecheck.PLOT in c.tags and c.quote] == ["1707.06347"]
+    assert asked == ["1707.06347"] and any("full text not reachable now" in p for p in problems)
+
+
+def test_read_from_plot_and_abstract_only_together_are_refused():
+    text = f"- x (SOURCED, [PPO](https://arxiv.org/abs/1707.06347), Fig. 1, p. 3, {TAG}, `abstract-only`)."
+    problems, _, counts = citecheck.check_quotes(citecheck.claims(Path("n.md"), text), texts_never_asked)
+    assert len(problems) == 1 and "`read-from-plot` and `abstract-only` contradict" in problems[0]
+    assert counts["n.md"]["abstract-only"] == 0

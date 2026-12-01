@@ -61,8 +61,8 @@ def _get(c: lit.Client, url: str) -> tuple[bytes | None, list[str], str]:
 
 def _locate(c: lit.Client, ident: str) -> tuple[bytes | None, str, str]:
     """(the paper's PDF and its URL, or None and why there is none): arXiv's PDF for an arXiv id or arXiv DOI (the
-    version kept when the id names one), else the open-access link of the paper's record, or a PDF its landing page
-    names. Raises lit.SourceError when an answer was transient."""
+    version kept when the id names one), then for a DOI the open-access link of the paper's record, or a PDF its
+    landing page names. Raises lit.SourceError when an answer was transient."""
     ax = eprint.arxiv_id(ident)
     if ax:
         urls = [f"https://arxiv.org/pdf/{ax}"]
@@ -73,7 +73,8 @@ def _locate(c: lit.Client, ident: str) -> tuple[bytes | None, str, str]:
                 raise lit.SourceError(f"no record for {ident} ({'; '.join(notes)})")
             return None, "", f"no record for {ident}"
         aid = paper.ids.get("arxiv", "")
-        urls = [f"https://arxiv.org/pdf/{aid}"] if aid else [paper.oa_url] if paper.oa_url else []
+        urls = [f"https://arxiv.org/pdf/{aid}"] if aid else []
+        urls += [paper.oa_url] if paper.oa_url else []  # after arXiv's, should that one 404
     tried: list[str] = []
     for url in urls:
         data, links, why = _get(c, url)

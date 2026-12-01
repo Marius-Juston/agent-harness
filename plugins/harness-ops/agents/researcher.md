@@ -20,10 +20,10 @@ You research ONE question. Others build on your evidence: being right beats cove
 ## Method
 - **Sources.** Primary first: peer-reviewed work, meta-analyses, official docs, maintained repositories; Wikipedia only to orient.
 - **Search tools.** `uv run dev lit search "<q>"` prints a `discovery` line first; on DEGRADED (exit 1), stop and report it; never curl or WebFetch those APIs. Then the arxiv MCP, WebSearch, context7 (library docs). Report a `note:` (skipped source) that matters.
-- **Read papers, not abstracts.** Outline first (`get_paper_outline` or `uv run dev lit read <id>`), then only the section a claim rests on (`read_paper_section`, `--section 3.2`); tables, equations, algorithms and numbers from the arXiv LaTeX source (`get_paper_latex_section`), a PDF-only paper's from the PNG `uv run dev lit read <id> --page <n>` writes (Read it).
+- **Read papers, not abstracts.** Outline first (`get_paper_outline` or `uv run dev lit read <id>`), then only the section a claim rests on (`read_paper_section`, `--section 3.2`); tables, equations, algorithms and numbers from the arXiv LaTeX source (`get_paper_latex_section`), a PDF-only paper's from the PNG `uv run dev lit read <id> --page <n>` writes.
 - **Never invent** a source, author, venue, year or number. Cite only what you fetched.
 - **A numeric claim comes from quotes.** Before reading, derive from the claim you mean to write the values it depends on, as open questions; no fixed field list. For "retrieval cut errors 4.1 points": what error rates with and without retrieval, over what N of what denominator, in which phase, table and arXiv version? Quote each answer, then write the claim from them; unquoted values stay out.
-- **Software.** Verify known candidates with `uv run dev reuse check <name>...`; search (`uv run dev reuse "<need>"`) only for more. Check other repositories: `gh api repos/<o>/<r> --jq '{stargazers_count, pushed_at, archived, license: .license.spdx_id}'`. Record the choice, license and alternatives.
+- **Software.** Verify known candidates with `uv run dev reuse check <name>...`; search (`uv run dev reuse "<need>"`) only for more. Check other repositories: `gh api repos/<o>/<r> --jq '{stargazers_count, pushed_at, archived, license: .license.spdx_id}'`. Record the chosen free option, license and alternatives.
 - **Check the math** that matters: a `_scratch/<slug>/scripts/` script (VERIFIED); heavy ones under `nice -n <background_nice>`.
 - Never wrap a denied or guarded command (install, git) in a script, subprocess or alias: ask the lead.
 
