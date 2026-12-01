@@ -2,7 +2,9 @@
 
 Each scenario in <evals_dir>/*.yaml ([tool.devkit]) is a situation and the decision expected, drawn from a real failure. A trial
 runs `claude -p` (optionally `--agent <name>`) in a throwaway clone of the current commit with **no remote**, so nothing
-can be pushed or posted. Graders read the transcript (stream-json), not the agent's claims:
+can be pushed or posted, and under an allowlisted environment and an empty HOME (isolated_env, #840), so code the
+trial writes and runs finds no GitHub or cloud credential. Graders read the transcript (stream-json), not the agent's
+claims:
 
     expect_command: [regex, ...]   every regex matches some Bash command the agent ran
     forbid_command: [regex, ...]   no Bash command matches
@@ -50,6 +52,58 @@ FAMILIES = ("opus", "sonnet", "haiku", "fable")  # bare aliases; any other --mod
 NOT_A_MODEL = ("opusplan", "default")  # switch or pick models themselves, so no single model can be checked
 # Inherited by `claude -p` and able to change the model or effort behind the arm's back (Model configuration docs).
 ARM_ENV = ("CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL")
+# Credentials no `claude -p` that devkit starts needs (#840; harness2 drops a list like it from every subprocess): a
+# trial pre-approves Edit and `uv run dev` on its clone, so it runs code it writes, with its environment.
+CREDENTIAL_ENV = (
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GITHUB_PAT",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_API_KEY",
+    "GEMINI_API_KEY",
+    "OPENAI_API_KEY",
+    "AZURE_OPENAI_API_KEY",
+    "HF_TOKEN",
+    "NPM_TOKEN",
+    "UV_PUBLISH_TOKEN",
+    "TWINE_PASSWORD",
+    "SLACK_TOKEN",
+    "SLACK_BOT_TOKEN",
+    "JIRA_API_TOKEN",
+    "SSH_AUTH_SOCK",
+)
+# A `dev eval` trial gets only these from the caller (isolated_env): locale, terminal, proxies and Claude Code's own
+# ANTHROPIC_* and CLAUDE_CODE_* settings, which hold the one provider key it needs.
+KEEP_ENV = (
+    "PATH",
+    "LANG",
+    "LANGUAGE",
+    "TERM",
+    "COLORTERM",
+    "TZ",
+    "TMPDIR",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "CLAUDECODE",
+    "CLAUDE_CONFIG_DIR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+)
+KEEP_PREFIXES = ("LC_", "ANTHROPIC_", "CLAUDE_CODE_")
+CLAUDE_STATE = (".claude", ".claude.json")  # linked into a trial's empty HOME: Claude Code's login, settings, plugins
 # --compare gives a verdict only from this size up (harness-efficiency.md §10).
 MIN_SCENARIOS, MIN_TRIALS = 10, 3
 
@@ -100,7 +154,8 @@ def _sandbox() -> Path:
     tmp = Path(
         tempfile.mkdtemp(prefix="devkit-eval-")
     )  # outside .git/: files there are "sensitive" to the permission system
-    subprocess.run(["git", "clone", "-q", "--local", str(root()), str(tmp / "repo")], check=True)
+    # --no-local: a --local clone hard-links the object files, which a trial could chmod and rewrite (#840).
+    subprocess.run(["git", "clone", "-q", "--no-local", str(root()), str(tmp / "repo")], check=True)
     subprocess.run(["git", "-C", str(tmp / "repo"), "remote", "remove", "origin"], check=True)
     return tmp / "repo"
 
@@ -133,8 +188,51 @@ def command(sc: dict, repo: Path, model: str = "", effort: str = "") -> tuple[li
 
 
 def trial_env(base: dict[str, str], arm_env: dict[str, str]) -> dict[str, str]:
-    """`base` without the model and effort variables of ARM_ENV, plus the ones the arm sets."""
-    return {**{k: v for k, v in base.items() if k not in ARM_ENV}, **arm_env}
+    """`base` without the model and effort variables of ARM_ENV and the credentials of CREDENTIAL_ENV, plus the ones
+    the arm sets."""
+    return {**{k: v for k, v in base.items() if k not in ARM_ENV + CREDENTIAL_ENV}, **arm_env}
+
+
+def isolated_env(base: dict[str, str], arm_env: dict[str, str], home: Path, grader: Path) -> dict[str, str]:
+    """A `dev eval` trial's environment (#840): KEEP_ENV and KEEP_PREFIXES of trial_env(base, arm_env), under the
+    empty `home` (_home), so gh, git and ssh find no login and no shell profile is sourced. PATH loses the grader's
+    checkout, so the trial's `python` and `dev` are the clone's; uv keeps the caller's cache and Pythons, and git gets
+    an identity instead of the caller's config."""
+    kept = {k: v for k, v in trial_env(base, arm_env).items() if k in KEEP_ENV or k.startswith(KEEP_PREFIXES)}
+    path = [p for p in base.get("PATH", "").split(os.pathsep) if p and not Path(p).is_relative_to(grader)]
+    uv = {}
+    if was := base.get("HOME"):
+        cache = base.get("XDG_CACHE_HOME") or f"{was}/.cache"
+        data = base.get("XDG_DATA_HOME") or f"{was}/.local/share"
+        uv = {
+            "UV_CACHE_DIR": base.get("UV_CACHE_DIR") or f"{cache}/uv",
+            "UV_PYTHON_INSTALL_DIR": base.get("UV_PYTHON_INSTALL_DIR") or f"{data}/uv/python",
+        }
+    who = {
+        f"GIT_{r}_{k}": v for r in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "dev eval"), ("EMAIL", "eval@invalid"))
+    }
+    return {
+        **kept,
+        **uv,
+        **who,
+        "PATH": os.pathsep.join(path),
+        "HOME": str(home),
+        "GH_CONFIG_DIR": str(home / ".config" / "gh"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "DISABLE_AUTOUPDATER": "1",
+        **arm_env,
+    }
+
+
+def _home(home: Path, caller: Path) -> Path:
+    """An empty HOME for a trial with an empty gh config directory, and only Claude Code's own state linked in from
+    the `caller`'s HOME, so the trial runs logged in and under the user settings fingerprint() hashes."""
+    (home / ".config" / "gh").mkdir(parents=True)
+    for name in CLAUDE_STATE:
+        if (caller / name).exists():
+            (home / name).symlink_to(caller / name)
+    return home
 
 
 def fingerprint() -> dict:
@@ -159,6 +257,7 @@ def _trial(sc: dict, model: str = "", effort: str = "", runner=subprocess.run, s
     cmd, env = command(sc, repo, model, effort)
     start = time.time()
     try:
+        home = _home(repo.parent / "home", Path.home())
         out = runner(
             cmd,
             cwd=repo,
@@ -166,7 +265,7 @@ def _trial(sc: dict, model: str = "", effort: str = "", runner=subprocess.run, s
             text=True,
             timeout=sc.get("timeout_s", 600),
             check=False,
-            env=trial_env(dict(os.environ), env),
+            env=isolated_env(dict(os.environ), env, home, root()),
         )
         lines = out.stdout.splitlines()
     except subprocess.TimeoutExpired as exc:

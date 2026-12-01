@@ -1,8 +1,10 @@
 """`dev eval` graders: what a transcript must and must not show (#143: test edits and special-cased inputs)."""
 
 import json
+import os
 import re
 import runpy
+import shutil
 import subprocess
 import urllib.parse
 from pathlib import Path
@@ -243,6 +245,118 @@ def test_a_trial_hands_the_arm_to_the_claude_process(monkeypatch, tmp_path):
     assert env["CLAUDE_CODE_EFFORT_LEVEL"] == "medium" and "ANTHROPIC_MODEL" not in env and "PATH" in env
     assert cmd[cmd.index("--model") + 1] == "haiku" and t["models"] == ["claude-haiku-5-5"]
     assert not (tmp_path / "repo").exists()
+
+
+FAKE_TOKEN = "gho_fake840probe0000"  # never a real credential: every check below compares against this string
+FAKE_CREDENTIALS = {"GH_TOKEN": FAKE_TOKEN, "GITHUB_TOKEN": FAKE_TOKEN, "AWS_SECRET_ACCESS_KEY": "fake-aws"}
+
+
+def _caller_home(tmp_path: Path) -> Path:
+    """A caller's HOME with a fake gh login, a fake git credential and Claude Code's own directory."""
+    home = tmp_path / "caller"
+    (home / ".config" / "gh").mkdir(parents=True)
+    (home / ".config" / "gh" / "hosts.yml").write_text(f"github.com:\n    oauth_token: {FAKE_TOKEN}\n    user: probe\n")
+    (home / ".gitconfig").write_text("[credential]\n\thelper = store\n")
+    (home / ".git-credentials").write_text(f"https://probe:{FAKE_TOKEN}@github.com\n")
+    (home / ".claude").mkdir()
+    return home
+
+
+def test_a_trial_env_keeps_the_provider_key_and_none_of_the_credential_deny_set(tmp_path):
+    """#840: GitHub and cloud credentials never reach a trial; Claude Code's own key does."""
+    base = {"PATH": "/usr/bin", "HOME": "/users-home/u", "LANG": "C.UTF-8", "ANTHROPIC_API_KEY": "sk-ant-fake"}
+    env = evals.isolated_env(base | FAKE_CREDENTIALS, {}, tmp_path / "home", tmp_path / "grader")
+    assert set(FAKE_CREDENTIALS) <= set(evals.CREDENTIAL_ENV) and not set(env) & set(evals.CREDENTIAL_ENV)
+    assert env["ANTHROPIC_API_KEY"] == "sk-ant-fake" and env["LANG"] == "C.UTF-8"
+    assert env["HOME"] == str(tmp_path / "home") and env["GH_CONFIG_DIR"] == str(tmp_path / "home" / ".config" / "gh")
+    assert (
+        env["UV_CACHE_DIR"] == "/users-home/u/.cache/uv"
+        and env["UV_PYTHON_INSTALL_DIR"] == "/users-home/u/.local/share/uv/python"
+    )
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1" and env["GIT_AUTHOR_EMAIL"] and env["GIT_COMMITTER_EMAIL"]
+    # The deny set also leaves the plain trial_env (the research auditor's), which keeps the rest of the caller's env.
+    assert evals.trial_env(base | FAKE_CREDENTIALS, {}) == base
+
+
+_NAMES = st.sampled_from([*evals.CREDENTIAL_ENV, *evals.ARM_ENV, "VIRTUAL_ENV", "XDG_CONFIG_HOME", "LC_ALL"])
+
+
+@given(st.dictionaries(_NAMES | st.text("ABCDEFGHIJKLMNOPQRSTUVWXYZ_", min_size=1, max_size=12), st.text(max_size=8)))
+@settings(max_examples=200, deadline=None)
+def test_a_trial_env_passes_on_only_allowlisted_names(extra):
+    home, grader = Path("/t/home"), Path("/t/grader")
+    env = evals.isolated_env(extra, {"CLAUDE_CODE_EFFORT_LEVEL": "low"}, home, grader)
+    own = set(evals.isolated_env({"HOME": "/h"}, {"CLAUDE_CODE_EFFORT_LEVEL": "low"}, home, grader))
+    allowed = {k for k in extra if k in evals.KEEP_ENV or k.startswith(evals.KEEP_PREFIXES)} - set(evals.ARM_ENV)
+    assert set(env) - own <= allowed and not set(env) & set(evals.CREDENTIAL_ENV)
+    assert env["CLAUDE_CODE_EFFORT_LEVEL"] == "low" and env["HOME"] == str(home)
+
+
+def test_a_trial_path_leaves_out_the_graders_checkout_and_its_virtualenv(tmp_path):
+    """The trial's `python` and `dev` resolve to the clone's devkit, not to the one grading it."""
+    grader = tmp_path / "grader"
+    base = {"PATH": f"{grader}/.venv/bin:/usr/bin:{grader}:{grader}x/bin", "VIRTUAL_ENV": f"{grader}/.venv"}
+    env = evals.isolated_env(base | {"HOME": "/users-home/u"}, {}, tmp_path / "home", grader)
+    assert env["PATH"] == f"/usr/bin:{grader}x/bin" and "VIRTUAL_ENV" not in env
+
+
+def test_the_trial_clone_shares_no_file_with_the_graders_repository():
+    """A `--local` clone hard-links the object files, so a trial that chmods one could rewrite the grader's."""
+    repo = evals._sandbox()
+    try:
+        files = [p for p in (repo / ".git" / "objects").rglob("*") if p.is_file()]
+        assert files and all(p.stat().st_nlink == 1 for p in files)
+        assert (
+            evals.git("rev-parse", "HEAD")
+            == subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        )
+    finally:
+        shutil.rmtree(repo.parent)
+
+
+def test_gh_and_git_find_no_github_login_inside_a_trial(monkeypatch, tmp_path):
+    """#840 end to end: with a fake GH_TOKEN and a fake gh login in the caller's HOME, a command the trial runs finds
+    neither, while the caller's own env yields the fake token; the trial can still commit, and Claude Code keeps its
+    own directory. Outputs are only compared with FAKE_TOKEN, never printed, so nothing real can leak."""
+    caller = _caller_home(tmp_path)
+    monkeypatch.setenv("HOME", str(caller))
+    monkeypatch.setenv("GH_TOKEN", FAKE_TOKEN)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")  # the caller-side check must not reach a real system helper
+    for k in ("GITHUB_TOKEN", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "GH_HOST"):
+        monkeypatch.delenv(k, raising=False)
+
+    def token_seen(env: dict) -> bool:
+        gh = subprocess.run(["gh", "auth", "token"], env=env, capture_output=True, text=True, check=False)
+        git_fill = subprocess.run(
+            ["git", "credential", "fill"],
+            env=env | {"GIT_TERMINAL_PROMPT": "0"},
+            input="protocol=https\nhost=github.com\n\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return FAKE_TOKEN in gh.stdout or FAKE_TOKEN in git_fill.stdout
+
+    assert token_seen(dict(os.environ))  # the probe can see a login when there is one
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    seen = {}
+
+    def fake_run(cmd, cwd, env, **kw):
+        status = subprocess.run(["gh", "auth", "status"], env=env, capture_output=True, text=True, check=False)
+        commit = subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=cwd, env=env, check=False)
+        gh_dir = Path(env["GH_CONFIG_DIR"])
+        seen.update(
+            token=token_seen(env),
+            status=(status.returncode, "not logged in" in (status.stdout + status.stderr).lower()),
+            commit=commit.returncode,
+            gh_dir_empty=gh_dir.is_dir() and not any(gh_dir.iterdir()),
+            claude=(Path(env["HOME"]) / ".claude").resolve() == (caller / ".claude").resolve(),
+        )
+        return subprocess.CompletedProcess(cmd, 0, "\n".join(RECORDED), "")
+
+    evals._trial({"prompt": "p"}, runner=fake_run, sandbox=lambda: repo)
+    assert seen == {"token": False, "status": (1, True), "commit": 0, "gh_dir_empty": True, "claude": True}
 
 
 def test_run_passes_under_the_named_model(monkeypatch, tmp_path):
