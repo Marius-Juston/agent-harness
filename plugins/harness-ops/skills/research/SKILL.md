@@ -7,7 +7,7 @@ argument-hint: "[question]"
 
 # Recursive research
 
-Each round's findings reveal gaps; rounds run until one stops changing the recommendation. Depth
+Rounds run until one stops changing the recommendation. Depth
 beats breadth: by default 3 researchers and 2 rounds. The owner's 'wide' (in the question or the issue) sets 5
 researchers and 3 rounds; an enumeration question (list every X) takes up to 8 researchers and keeps the default
 rounds.
@@ -35,7 +35,8 @@ rounds.
 3. **Gap pass.** Once all return, read their hand-backs, not the files. Write
    `_scratch/<slug>/gaps-r<round>.md`, headed `findings that changed the recommendation: N, new primary sources: M`,
    with: those findings, contradictions between researchers, claims resting on one weak source or tagged
-   `single-source`, and questions nobody answered. Snowball the accepted papers together
+   `single-source`, questions nobody answered, and each URL `dev lit read` called "refused by the site", for the owner
+   (never opened with the Playwright MCP, WebFetch or any client). Snowball the accepted papers together
    (`uv run dev lit snowball <accepted ids>`; one paper: `uv run dev lit refs <id>`, `uv run dev lit cited-by <id>`);
    new papers go to the next round.
 4. **Stop or loop.** Run another round only on the gaps. Past the default rounds,
@@ -45,7 +46,7 @@ rounds.
 ## 2. Synthesis
 Spawn ONE `harness-ops:researcher` in issue mode, told to work in the issue worktree (absolute path; no `isolation`:
 the worktree exists). It reads every scratch file and writes or extends `docs/research/<slug>.md` in house style. Contradictions are resolved by
-evidence strength (a meta-analysis beats a single study; a replication beats a claim), and unresolved ones are stated as such.
+evidence strength (a meta-analysis beats a single study), and unresolved ones are stated as such.
 
 ## 3. Audit, then integrate
 - Spawn a `harness-ops:research-auditor` on the note and its issue. On "send back", SendMessage the synthesis
