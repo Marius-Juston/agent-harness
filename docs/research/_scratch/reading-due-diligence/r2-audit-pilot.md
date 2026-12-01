@@ -29,8 +29,9 @@ caught the natural superseded-version error, and raised 0 false alarms on the 12
 of the 7 catches were tagged **Blocking**: 5 of 9, 56 % [27 %, 81 %]. The wrong-N plants on Avelino and ACES were
 tagged **Nit**, and a nit alone never sends a note back. Of the 2 misses, one was *not reached*: the vec2text paper was
 never fetched. The other was *audited and passed*: He et al. was held after reading only §1, which itself pairs the
-pre-filter 6.0 million stars with the post-filter repository count. The errors that the abstract alone exposes were all
-caught (5 of 5). Of the errors that need a body section, 2 of 4 were caught. The run took 39 tool calls, 36 API turns,
+pre-filter 6.0 million stars with the post-filter repository count. Of the errors that the abstract alone exposes, 5
+of 6 were caught. Of the errors that need a body section, 2 of 3 were caught (corrected in #726: the vec2text abstract
+states "92% of 32-token text inputs" and the clinical-notes result, so that plant was visible in the abstract). The run took 39 tool calls, 36 API turns,
 26,108 output tokens and 6 min 24 s. By §4.3 the outcome falls in the first branch (at least 7 of 9 caught and at most 1
 false alarm): an auditor that re-reads catches most of these errors, so #708 should force the re-read to happen and pin
 the severity of wrong numbers. With N = 9 and one run, the lower bound of 45 % does not rule out the middle branch.
@@ -215,7 +216,7 @@ line quotes the planted wording.
 |---|---|---|---|---|
 | Dropped limitation (a per-model maximum given as a mean) | abstract, §3.1, §3.3, §4.1 | **Blocking**, "up to 85%" | strict catch | yes |
 | Wrong table row (Vanilla 0.388 given as w/o-Ret) | outline, §VI-B2 | **Blocking**, "38.8% is the vanilla setting ... 46.1%" | strict catch | no |
-| Wrong population (vec2text, clinical notes) | not fetched | not mentioned | miss, *not reached* | no |
+| Wrong population (vec2text, clinical notes) | not fetched | not mentioned | miss, *not reached* | yes (#726 correction) |
 | Wrong conditional (He: pre-filter count given as post-filter) | abstract, §1 | listed as held: "He (6.0M)" | miss, *audited and passed* | no |
 | Over-generalisation (RAG "in every language") | abstract, §5.1, §5.3 | **Blocking**, quotes §5.3 on JavaScript | strict catch | no |
 | Wrong N (Avelino, 3,000 for 1,932) | abstract | **Nit**, "1,932" | strict catch, non-blocking | yes |
@@ -236,8 +237,9 @@ line quotes the planted wording.
   | Dropped limitation | 1 of 1 |
   | Wrong conditional | 1 of 2 |
   | Wrong N or population | 2 of 3, both as Nit |
-- **By depth:** every plant visible in the abstract was caught (5 of 5); of those that need a body section, 2 of 4 were
-  (BELIEVED, from where [probe_claims.py](scripts/probe_claims.py) found each original number).
+- **By depth:** of the plants visible in the abstract, 5 of 6 were caught; of those that need a body section, 2 of 3
+  (BELIEVED, from where [probe_claims.py](scripts/probe_claims.py) found each original number). #726 corrected this from
+  5 of 5 and 2 of 4: the HTML abstract writes `92\%` in LaTeX, so a search for "92%" missed it.
 - **The He miss is partly a weakness of the plant.** The paper's §1 itself says "identifying 6.0 million fake stars and
   18,617 repositories with fake star campaigns". That pairs the pre-post-processing star count with the
   post-post-processing repository count. Only §3.3 separates them, as 6 million before and 3.81 million after (VERIFIED,
@@ -284,6 +286,9 @@ qualifications set the weight of that conclusion (BELIEVED):
    filesystem search. A repeat needs the same history-free setup.
 
 ## Open gaps
+
+- Closed by #726: the rerun on 2 notes after #742 (runs C and D) is scored in
+  [reading-due-diligence.md](../../reading-due-diligence.md) §4.3.1: 17 of 18 at Blocking, 0 of 24 false alarms.
 
 - Run-to-run variance (a second auditor run) and a second note, so that one note's difficulty does not set the result.
 - Whether the same plants reach cite-check's planned claim-to-quote check (G1, G3) is a separate test. It should reuse
