@@ -117,7 +117,7 @@ def render(
     if exe is None:
         return (
             f"{RENDERER} is not on PATH; it ships with {PACKAGE}. Ask the owner to add it (Claude Code's Read of a PDF "
-            "needs it too)"
+            "needs it too; `uv run dev doctor` names the install)"
         )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)  # an earlier render of this page is never mistaken for this one
