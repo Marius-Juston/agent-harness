@@ -153,6 +153,17 @@ def _stale(rec: dict, now: float, pinned: int = 0) -> bool:
     return old or (bool(rec.get("title")) and rec["version"] < pinned)
 
 
+def arxiv_outage(why: str, ids: list[str], cache: dict) -> str:
+    """What to say when the arXiv API did not answer for `ids`: an id with a record in the cite cache (its title, or
+    that it does not exist) is still checked against that record; each id without one is named as unchecked, so an
+    outage under CI is never a silent pass (#929)."""
+    unchecked = [i for i in ids if f"arxiv:{i}" not in cache]
+    said = (
+        f"arXiv API unreachable ({why}): {len(ids) - len(unchecked)} of {len(ids)} ids checked against the cite cache"
+    )
+    return f"{said}; unchecked: {', '.join(unchecked)}" if unchecked else said
+
+
 UNPINNED = (
     "the arXiv link pins no version, so the quote is checked against whatever arXiv serves now and a revision can "
     "change or withdraw it (#701): link the version you read; the latest is"
@@ -321,7 +332,7 @@ def check_notes(
     against the LaTeX source from `sources` (default: the e-print when `texts` is the default, else none), and each
     SOURCED quote on a docs or web page against the page from `pages` (default: page_text when `texts` is the default,
     else none; #703). Under CI
-    or offline_ok, a link or full text that stayed unreachable after its retry is a note, so one rate-limited site
+    or offline_ok, a link, full text or the arXiv API (#929) that stayed unreachable after its retry is a note, so one rate-limited site
     cannot fail the run; a link's 429 or 5xx is a note in any mode (#818). The quote rules are strict only for claims on the lines in `changed` (path -> line numbers
     the branch added or changed); a claim on an untouched line gets notes, so editing one line of an old note does
     not fail its old claims. None: all strict. `log`: the branch's read receipts, notes only (default: this branch's log
@@ -357,8 +368,8 @@ def check_notes(
             for i in fresh_ids:
                 title, version = entries.get(i, (None, 0))
                 new[f"arxiv:{i}"] = {"t": now, "title": title, "version": version}
-        except (RuntimeError, ET.ParseError) as exc:
-            (notes if offline_ok else problems).append(f"arXiv API unreachable ({exc}): arXiv ids unchecked")
+        except (RuntimeError, ET.ParseError) as exc:  # a 403, a timeout, a body that is no feed (#929)
+            (notes if lenient else problems).append(arxiv_outage(str(exc), fresh_ids, cache))
     urls = sorted({u for _, _, u in cites if not arxiv_link(u)})
     todo = [u for u in urls if now - cache.get(u, {}).get("t", 0) > CACHE_DAYS * 86400]
     fetched: dict[str, dict] = {}
