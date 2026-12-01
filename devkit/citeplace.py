@@ -161,9 +161,18 @@ def _in_cells(c: "Claim", src: "eprint.Source | None", why: str, notes: list[str
         lacks = f"the LaTeX source ({src.url}) numbers no {c.locator!r}; {listed}" if src else why
         notes.append(f"{fallback} (fallback: {lacks})")
         return None
-    if unsure := eprint.unprinted(src, env, c.locator):  # the source's number, unconfirmed by the paper's PDF (#851)
+    if unsure := printed.unprinted(src, env, c.locator):  # the source's number, unconfirmed by the paper's PDF (#851)
         notes.append(f"{fallback} (fallback: the paper's PDF does not print {env.name()} so: {unsure})")
         return None
+    whole, env = env, env.numbered(c.locator) or env  # an equation's number: its own row, not the display's (#889)
+    if env is not whole and not printed.fits(src, env, c.quote):
+        other, near = printed.beside(src, whole, c.locator, c.quote)
+        if other:
+            return [f"{c.where()}: the quote is {other} of the LaTeX source ({src.url}), not {c.locator}"]
+        if near:  # the source's display holds the quote; only its number is the page's to tell: a note, no problem
+            notes.append(f"{c.where()}: the quote is in {whole.name()} of the LaTeX source ({src.url}), but {near}: "
+                         f"read the page, `uv run dev lit read {c.ident} --page N`, to cite its number")  # fmt: skip
+            return []
     if missing := eprint.missing_numbers(src, env, c.quote):  # whatever the cells' order says
         return [f"{c.where()}: {', '.join(missing)} not in the cells of {env.name()} in the LaTeX source ({src.url})"]
     if eprint.holds(src, env, c.quote):
