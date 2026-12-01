@@ -1,0 +1,13 @@
+WorkBuddy Avg   Gemini 3.5 Flash  OpenCode gain  +5.1  SE 1.53  ratio  3.32  
+WorkBuddy Avg   Gemini 3.5 Flash  Codex    gain  +3.0  SE 1.48  ratio  2.03  at 2.0 SE
+WorkBuddy Avg   GLM-5             OpenCode gain +11.5  SE 1.51  ratio  7.64  
+WorkBuddy Avg   GLM-5             Codex    gain +10.9  SE 1.02  ratio 10.67  
+JobBench Score  Gemini 3.5 Flash  OpenCode gain  +4.5  SE 1.47  ratio  3.06  
+JobBench Score  Gemini 3.5 Flash  Codex    gain  +1.4  SE 2.52  ratio  0.56  under 2 SE
+JobBench Score  GLM-5             OpenCode gain  +3.6  SE 1.27  ratio  2.84  
+JobBench Score  GLM-5             Codex    gain  +1.2  SE 1.33  ratio  0.90  under 2 SE
+LAB Partial     Gemini 3.5 Flash  OpenCode gain  +2.0  SE 0.49  ratio  4.08  
+LAB Partial     Gemini 3.5 Flash  Codex    gain  +4.0  SE 2.70  ratio  1.48  under 2 SE
+LAB Partial     GLM-5             OpenCode gain +11.8  SE 2.29  ratio  5.16  
+LAB Partial     GLM-5             Codex    gain  +7.8  SE 2.05  ratio  3.81  
+cells under 2 SE: 3 of 12
