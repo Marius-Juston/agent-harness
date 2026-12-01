@@ -29,7 +29,8 @@ NEXT_STEP = "fix each item above, run `uv run dev check`, push, and hand back"
 # https://github.com/gitleaks/gitleaks, Copyright (c) 2019 Zachary Rice, MIT License. gitleaks ends those rules with
 # an allowlist of delimiters (quote, backtick, space, `;`, `\n`, end), which misses a token followed by `,` `)` `]`
 # `}` `&` `/` `>` `?` or `:`, as in `f(key)` or `?key=...&` (arXiv:2609.02983 §X, #778); here each ends at the first
-# character outside its own alphabet, so only the token is cut and any character after it ends it.
+# character outside its own alphabet, so only the token is cut and any character after it ends it. re.ASCII: every
+# alphabet here is ASCII, and a Unicode `\w` would let a following `中` or `é` keep a token whole (and uncut).
 SECRET = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}|AKIA[A-Z0-9]{12,}"
     r"|xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*|pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}|glpat-[\w-]{20}"
@@ -38,7 +39,8 @@ SECRET = re.compile(
     r"|ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?(?![\w/\\=-]))"
     r"|(?i:-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S]{64,}?KEY(?: BLOCK)?-----)"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
-    r"|(?<=[Bb]earer )[A-Za-z0-9._~+/=-]{20,}|(?<=[Tt]oken )[A-Za-z0-9_]{20,}"
+    r"|(?<=[Bb]earer )[A-Za-z0-9._~+/=-]{20,}|(?<=[Tt]oken )[A-Za-z0-9_]{20,}",
+    re.ASCII,
 )
 REDACTED = "[redacted]"
 # A session link or trailer anywhere in a log line, looser than SESSION_LEAK (which judges a PR body): any scheme or
