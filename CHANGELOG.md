@@ -61,7 +61,7 @@ attention:
   so tag licences and terms PDFs `not-a-paper`. (#857, #903)
 - **An `Eq. N` claim is confirmed by the PDF far more often.** An equation is the paper's Eq. N when exactly one
   line on its page ends with the label `(N)`, and that line prints one of the equation's rows symbol by symbol in
-  the source's order. No other source equation may fit the line. Over 30 cached e-prints with a PDF, 123 of 235
+  the source's order. No other source equation may fit the line. Over 30 cached e-prints with a PDF, 125 of 235
   Eq. locators were confirmed, up from 1, and none wrongly. A confirmed equation's quote is held to its LaTeX
   cells. The rest still get the 'check the PDF page' note. (#889, #909)
 - **Old-style arXiv ids work everywhere.** `dev lit get/read/refs` (and `--source`, `--page`), cite-check, version
