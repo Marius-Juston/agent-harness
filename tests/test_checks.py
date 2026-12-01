@@ -223,6 +223,51 @@ def test_check_settings_names_a_malformed_hooks_shape_and_never_raises(monkeypat
     assert problem.startswith(f".claude/settings.json: {MALFORMED_HOOKS[text]}")
 
 
+def test_check_settings_still_names_missing_and_non_executable_hook_scripts_and_missing_modules_after_a_malformed_file(
+    monkeypatch, tmp_path
+):
+    """#833 review: the shape check (#830) must not switch off the walk after it. A malformed file is named and the
+    files after it are still checked: a hook script that does not exist or is not executable, and a mod module that
+    does not exist, each in settings.json and in a plugin's hooks.json."""
+    monkeypatch.setattr(config, "get", lambda: config.Config(surface=["plug"]))
+    monkeypatch.setattr(checks, "root", lambda: tmp_path)
+
+    def hook(var: str, rel: str) -> dict:
+        return {"hooks": [{"type": "command", "command": f'python3 "${var}"/{rel}', "args": []}]}
+
+    root_hooks = {"SessionStart": [hook("CLAUDE_PROJECT_DIR", ".claude/hooks/gone.py")]}
+    plugin_hooks = {
+        "PreToolUse": [hook("CLAUDE_PLUGIN_ROOT", "hooks/gone.sh"), hook("CLAUDE_PLUGIN_ROOT", "hooks/plain.sh")],
+        "Stop": [
+            hook("CLAUDE_PLUGIN_ROOT", "hooks/ok.sh"),
+            {"hooks": [{"command": "x", "args": ["${CLAUDE_PLUGIN_ROOT}/a"]}]},
+        ],
+    }
+    _tree(
+        tmp_path,
+        {
+            ".claude/settings.json": json.dumps({"hooks": root_hooks}),
+            ".mcp.json": "[]",  # malformed, before the plugin's files
+            "plug/.claude-plugin/plugin.json": '{"name": "p", "hooks": "./hooks/hooks.json"}',
+            "plug/hooks/hooks.json": json.dumps({"hooks": plugin_hooks, "modules": ["mod/here.py", "mod/gone.py"]}),
+            "plug/hooks/plain.sh": "",
+            "plug/hooks/ok.sh": "",
+            "plug/hooks/mod/here.py": "",
+        },
+    )
+    (tmp_path / "plug/hooks/ok.sh").chmod(0o755)
+    ran = checks.check_settings()
+    assert ran.problems == [
+        ".claude/settings.json: SessionStart hook .claude/hooks/gone.py does not exist",
+        ".mcp.json: the file is an array, not an object",
+        "plug/hooks/hooks.json: mod module mod/gone.py does not exist",
+        "plug/hooks/hooks.json: PreToolUse hook hooks/gone.sh does not exist",
+        "plug/hooks/hooks.json: PreToolUse hook hooks/plain.sh is not executable",
+        "plug/hooks/hooks.json: Stop hook a does not exist",
+    ]
+    assert ran.checked == 4 + 2 + 5  # files, modules, hook scripts
+
+
 def test_check_settings_names_a_malformed_plugin_hooks_file_and_accepts_a_manifest_naming_hook_files(
     monkeypatch, tmp_path
 ):
@@ -241,7 +286,11 @@ def test_check_settings_names_a_malformed_plugin_hooks_file_and_accepts_a_manife
         "plug/hooks/hooks.json: hooks.Stop is a string, not an array of matcher groups",
     ]
     _tree(tmp_path, {"plug/.claude-plugin/plugin.json": "{}", "plug/hooks/hooks.json": '{"modules": [3]}'})
-    assert checks.check_settings().problems == ["plug/hooks/hooks.json: modules is not an array of file names"]
+    _tree(tmp_path, {"plug/.mcp.json": "[]"})  # after hooks.json: still read
+    assert checks.check_settings().problems == [
+        "plug/hooks/hooks.json: modules is not an array of file names",
+        "plug/.mcp.json: the file is an array, not an object",
+    ]
 
 
 json_values = st.recursive(

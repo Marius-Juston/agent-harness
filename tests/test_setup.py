@@ -486,6 +486,32 @@ def test_a_deny_rule_listed_in_settings_deny_skip_stays_deleted_and_an_unlisted_
     assert setup.sync_settings(project, stub_project.plugins, skipping.settings_deny_skip) == []
     assert setup.doctor() == 1  # [tool.devkit] without it: the rule is missing, and doctor says so
     assert f"permissions.deny: added {kept_out})" in capsys.readouterr().out
+    assert "WARN" not in out  # a listed template rule is no typo
+
+
+def test_doctor_warns_on_a_settings_deny_skip_entry_that_is_no_template_rule(stub_project, capsys):
+    """#833 review: a typo or a whitespace variant skips nothing, and setup re-adds the rule the owner meant to keep
+    out; doctor says so without failing (setup's re-adding is the safe side)."""
+    stub_project.install(stub_project.pinned)
+    (stub_project.project / ".claude").mkdir()
+    (stub_project.project / setup.SETTINGS).write_text(json.dumps({"permissions": {"deny": list(setup.SETTINGS_DENY)}}))
+    typo = "Bash(git push origin main*) "
+    cfg = setup.config.Config(plugins=stub_project.plugins, settings_deny_skip=[typo, setup.SETTINGS_DENY[0]])
+    assert setup.doctor(cfg) == 0
+    out = capsys.readouterr().out
+    assert f"WARN [tool.devkit] settings_deny_skip {typo!r} is no template deny rule, so it skips nothing" in out
+    assert out.count("WARN [tool.devkit] settings_deny_skip") == 1
+
+
+def test_doctor_names_a_settings_file_that_does_not_parse_once_and_runs_to_its_end(stub_project, capsys):
+    """#833 review: settings_changes raises on a file that does not parse; doctor leaves that to the parse line."""
+    stub_project.install(stub_project.pinned)
+    (stub_project.project / ".claude").mkdir()
+    (stub_project.project / setup.SETTINGS).write_text('{"permissions": {"deny": [}')
+    assert setup.doctor() == 1
+    out = capsys.readouterr().out
+    assert f"FIX  {setup.SETTINGS}: invalid JSON" in out and out.count(setup.SETTINGS) == 1
+    assert out.rstrip().endswith("1 thing(s) to fix")
 
 
 @pytest.mark.parametrize(

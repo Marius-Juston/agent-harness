@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from devkit import config, lit, strictjson
+from devkit import config, jsontext, lit, strictjson
 from devkit.hookshape import hook_shape, kind
 from devkit.paths import git, root
 
@@ -417,8 +417,9 @@ def settings_changes(base: Path, plugins: Mapping[str, str], skip: Collection[st
 
 
 def sync_settings(base: Path, plugins: Mapping[str, str], skip: Collection[str] = ()) -> list[str]:
-    """Write `settings_changes` back to `base`'s settings file when there are any (two-space JSON, as Claude Code
-    writes it) and print each. A file that does not parse, repeats a key or is malformed is left as it is."""
+    """Write `settings_changes` into `base`'s settings file when there are any, and print each. Only the new entries
+    are inserted (jsontext): the rest of the file keeps its text, layout and escapes. A file that does not parse,
+    repeats a key or is malformed is left as it is."""
     if not (base / SETTINGS).is_file():
         return []
     try:
@@ -429,7 +430,8 @@ def sync_settings(base: Path, plugins: Mapping[str, str], skip: Collection[str] 
     if not changes:
         print(f"ok   {SETTINGS} holds what this release needs")
         return []
-    (base / SETTINGS).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path = base / SETTINGS  # harness_settings only appends and moves a ref, which jsontext.edited always writes
+    path.write_bytes(jsontext.edited(path.read_bytes().decode(), data).encode())  # bytes: "\r\n" kept as it was
     for change in changes:
         print(f"ok   {SETTINGS}: {change}")
     return changes
@@ -482,6 +484,8 @@ def doctor(cfg: config.Config | None = None) -> int:
         report(False, f"{SETTINGS}: {exc}", "fix it by hand: setup adds nothing to a malformed file")
     except ValueError:  # a file that does not parse is named above
         pass
+    for rule in [r for r in cfg.settings_deny_skip if r not in SETTINGS_DENY]:
+        print(f"WARN [tool.devkit] settings_deny_skip {rule!r} is no template deny rule, so it skips nothing")
     ok, out = _ok(["claude", "mcp", "list"])
     for name in _mcp_file_servers():
         report(

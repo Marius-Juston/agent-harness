@@ -8,8 +8,8 @@ file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness
 
 ### Upgrading a project
 `.claude/settings.json` is now the project's after its first render: `copier update` leaves it byte for byte. Run
-`uv run dev setup` after the update. It adds what a release needs there, through the parsed JSON, and prints each
-change. Today that is the plugin_check SessionStart entry, merged into the project's one `hooks` object, and the
+`uv run dev setup` after the update. It adds what a release needs there and prints each change, inserting only the
+new entries into the file's text: its indentation, compact arrays and `\u` escapes stay as they were. Today that is the plugin_check SessionStart entry, merged into the project's one `hooks` object, and the
 harness marketplace ref moved to the pin, and each template `permissions.deny` rule the project lacks (a project
 rendered before v0.1.3 lacks `Read(~/.config/api-keys.env)`), appended after the project's own rules, none removed or
 moved. A deny rule the project removed on purpose goes in `[tool.devkit] settings_deny_skip`: setup never re-adds it

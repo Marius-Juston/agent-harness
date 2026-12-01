@@ -63,11 +63,13 @@ The harness runs in the environment the project declares, not the one your shell
 
 ## Project settings after an update
 `.claude/settings.json` is the project's own after its first render: `copier update` leaves it alone, and
-`uv run dev setup` adds what a release needs there, printing each change. That includes every template
-`permissions.deny` rule the file lacks, appended after the project's own rules (none removed or moved);
-`uv run dev doctor` flags a missing one. To keep a template deny rule out on purpose, list it in `[tool.devkit]
-settings_deny_skip`, e.g. `settings_deny_skip = ["Bash(git push origin main*)"]`: setup never re-adds it and doctor
-stays quiet about it. Setup adds nothing to a file whose `hooks` or `permissions` is not the shape Claude Code reads;
+`uv run dev setup` adds what a release needs there, printing each change. It inserts only the new entries, in the
+layout around them, and leaves the rest of the file's text (indentation, compact arrays, `\u` escapes) as it was.
+That includes every template `permissions.deny` rule the file lacks, appended after the project's own rules (none
+removed or moved); `uv run dev doctor` flags a missing one. To keep a template deny rule out on purpose, list it in
+`[tool.devkit] settings_deny_skip`, e.g. `settings_deny_skip = ["Bash(git push origin main*)"]`: setup never re-adds
+it and doctor stays quiet about it (doctor warns on an entry that matches no template rule exactly, such as a typo,
+since it skips nothing). Setup adds nothing to a file whose `hooks` or `permissions` is not the shape Claude Code reads;
 it and doctor name the place to fix by hand.
 
 ## Weekly quota cap
