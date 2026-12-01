@@ -4,12 +4,14 @@ record `dev integrate --why` prints, and the disposition the lead records per re
 caller; devkit.workflow re-exports these names (devkit/train.py reads them through it).
 """
 
+import bisect
 import hashlib
+import itertools
 import json
 import os
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,18 +33,40 @@ NEXT_STEP = "fix each item above, run `uv run dev check`, push, and hand back"
 # `}` `&` `/` `>` `?` or `:`, as in `f(key)` or `?key=...&` (arXiv:2609.02983 §X, #778); here each ends at the first
 # character outside its own alphabet, so only the token is cut and any character after it ends it. re.ASCII: every
 # alphabet here is ASCII, and a Unicode `\w` would let a following `中` or `é` keep a token whole (and uncut).
+# No rule needs a word boundary before it (#788): `gh run view --log-failed` puts a word character right before a
+# token after an ANSI colour code (`ESC[31m`), a JSON escape (`\n`, `"`), a URL-encoded `=` (`%3D`) or `_`, and a
+# vendor prefix with its fixed length is rare enough inside prose. The three loose rules match any length, so they keep
+# the boundary for that (`laughs_at`, `risk-assessment-review`, `disk_test_aggregation` stay) and cut a token of the
+# vendor's full length after anything: GitHub's 36 (classic) or 22+59 (fine-grained) characters, an OpenAI or
+# Anthropic `sk-` key's 40+ with a capital letter in its first 64 (a kebab-case slug has none), Stripe's 24 to 99.
+# Linear in line length, since a PR's author writes its CI log (#799): a rule that may start anywhere scans a bounded
+# stretch from each start (that `sk-` capital), or starts once per run of its alphabet. The JWT rule takes the run
+# from its start up to its first `ey` atomically, so `eyeyey...` is read once and not once per `ey`; the token is
+# group 1 of that match.
 SECRET = re.compile(
-    r"\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}|AKIA[A-Z0-9]{12,}"
+    r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}"
+    r"|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}(?![a-zA-Z0-9]))"
+    r"|(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9]{22}_)[A-Za-z0-9_]*"
+    r"|sk-(?=[a-z0-9_-]{0,64}[A-Z])[A-Za-z0-9_-]{40,}"
+    r"|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{24,99}(?![a-zA-Z0-9])|AKIA[A-Z0-9]{12,}"
     r"|xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*|pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}|glpat-[\w-]{20}"
     r"|AIza[\w-]{35}(?![\w-])|hf_(?i:[a-z]{34})(?![a-zA-Z])|(?i:npm_[a-z0-9]{36})(?![a-zA-Z0-9])"
-    r"|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}(?![a-zA-Z0-9])"
-    r"|ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?(?![\w/\\=-]))"
+    r"|(?<![a-zA-Z0-9])(?>[a-zA-Z0-9]*?(ey[a-zA-Z0-9]{17,}+))"
+    r"\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?(?![\w/\\=-])"
     r"|(?i:-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S]{64,}?KEY(?: BLOCK)?-----)"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
     r"|(?<=[Bb]earer )[A-Za-z0-9._~+/=-]{20,}|(?<=[Tt]oken )[A-Za-z0-9_]{20,}",
     re.ASCII,
 )
 REDACTED = "[redacted]"
+# Characters of one line a fix-loop comment carries: FIX_LINES of them stay under GitHub's 65,536-character comment
+# limit (suite_audit.BODY_CAP). It bounds what is posted, not the scrub: that reads the whole line, in linear time.
+LINE_CAP = 1_500
+# An ECMA-48 escape sequence (a CSI colour or cursor code, an OSC hyperlink or title, a charset choice like tput's
+# `ESC(B`, a cursor save/restore, reverse index, keypad or reset), else a lone ESC byte: Actions logs carry them, one
+# inside a token splits it past every SECRET rule (#788), and a PR comment cannot render them anyway. A lone ESC goes
+# by itself, so the letter after it stays: `ESC` + `AIza...` must still read as a key.
+ANSI_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[()*+][0-9A-Za-z]|[78=>Mc])?")
 # A session link or trailer anywhere in a log line, looser than SESSION_LEAK (which judges a PR body): any scheme or
 # none, a subdomain, URL-encoded slashes, and a trailer behind `gh run view --log-failed`'s job/step/time prefix.
 SESSION_SCRUB = re.compile(r"claude\.ai(?:/|%2F)code(?:/|%2F)" + "session" + r"|Claude-Session[ \t]*:", re.I)
@@ -53,9 +77,75 @@ STAGE_SECONDS = re.compile(r"^(FAIL )\s*\d+(?:\.\d+)?s ")  # a stage line's seco
 def scrubbed(text: str) -> str:
     """`text` with each SECRET cut, and each line carrying a session link or a Claude-Session trailer (SESSION_SCRUB)
     replaced, before integrate posts it: a log line is not the worker's to edit once it is on a PR. Session lines go
-    whatever the repository's visibility (`repo_public` fails closed to public anyway)."""
-    lines = [REDACTED if SESSION_SCRUB.search(ln) else ln for ln in text.split("\n")]
-    return SECRET.sub(REDACTED, "\n".join(lines))
+    whatever the repository's visibility (`repo_public` fails closed to public anyway). The ANSI escapes go too, and
+    none hides a token or a trailer from any reading of it (_readings). Each line is then cut to LINE_CAP: after the
+    scrub, since a capped line can lose the end a rule needs (a private key's `-----END`) and post the rest (#799)."""
+    lines = [REDACTED if any(SESSION_SCRUB.search(r) for r, _ in _readings(ln)) else ln for ln in text.split("\n")]
+    return "\n".join(_capped(ln) for ln in _cut("\n".join(lines)).split("\n"))
+
+
+def _capped(line: str) -> str:
+    """A scrubbed `line` up to LINE_CAP characters, less the run of non-space characters the cap goes through (no
+    half `[redacted]`), and a note of how many characters went."""
+    if len(line) <= LINE_CAP:
+        return line
+    end = LINE_CAP
+    while end and not line[LINE_CAP].isspace() and not line[end - 1].isspace():
+        end -= 1
+    return f"{line[:end]}[{len(line) - end} characters cut]"
+
+
+def _cut(text: str) -> str:
+    """`text` without its ANSI escapes, each SECRET match of any of its readings cut (one REDACTED per run)."""
+    drops = [(*m.span(), False) for m in ANSI_ESCAPE.finditer(text)]
+    for reading, at in _readings(text):
+        for m in SECRET.finditer(reading):  # the escapes between a token's first and last character go with it
+            drops.append((at(m.start(m.lastindex or 0)), at(m.end() - 1) + 1, True))
+    out, pos, was_cut = [], 0, False
+    for a, b, is_cut in sorted(drops):
+        if b <= pos:  # inside an earlier drop
+            continue
+        if a > pos:
+            out.append(text[pos:a])
+            was_cut = False
+        if is_cut and not was_cut:
+            out.append(REDACTED)
+            was_cut = True
+        pos = b
+    return "".join([*out, text[pos:]])
+
+
+def _readings(text: str) -> list[tuple[str, Callable[[int], int]]]:
+    """Three readings of `text`, each with a map from an index into it to one into `text`, as SECRET and SESSION_SCRUB
+    see them: each escape gone (a token one splits reads whole), each escape one ESC (a colour code ends a token that
+    `0 errors` follows, as a terminal shows it), and each ESC byte alone gone (a stray `ESC[` before `AKIA...` would
+    otherwise take its `A` as the escape's last byte). Text with no ESC has one reading, itself."""
+    if "\x1b" not in text:
+        return [(text, lambda i: i)]
+    joined, split, pos = [], [], 0  # (index in `text`, piece) each
+    for m in ANSI_ESCAPE.finditer(text):
+        joined.append((pos, text[pos : m.start()]))
+        split += [(pos, text[pos : m.start()]), (m.start(), "\x1b")]
+        pos = m.end()
+    joined.append((pos, text[pos:]))
+    split.append((pos, text[pos:]))
+    bare, pos = [], 0
+    for piece in text.split("\x1b"):
+        bare.append((pos, piece))
+        pos += len(piece) + 1
+    return [_reading(pieces) for pieces in (joined, bare, split)]
+
+
+def _reading(pieces: list[tuple[int, str]]) -> tuple[str, Callable[[int], int]]:
+    """The text of `pieces` (each at an index into the original text) and a map from an index into it to that one."""
+    pieces = [p for p in pieces if p[1]]
+    starts = list(itertools.accumulate((len(p) for _, p in pieces), initial=0))[:-1]
+
+    def at(i: int) -> int:
+        k = bisect.bisect_right(starts, i) - 1
+        return pieces[k][0] + i - starts[k]
+
+    return "".join(p for _, p in pieces), at
 
 
 def failed_check_lines(info: dict) -> list[str]:
