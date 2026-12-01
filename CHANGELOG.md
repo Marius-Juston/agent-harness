@@ -11,9 +11,10 @@ source (`--source`) and renders a PDF page as an image (`--page`). cite-check se
 quote in it. A table, equation or algorithm quote is checked against the LaTeX cells, an arXiv link pins a version,
 and a docs or web quote is checked against the raw page. Per-paper extraction cards and a read-receipt log back
 claims with evidence of reading. The researcher and research-auditor agents read the body section a numeric claim
-rests on before writing or holding it. Two security fixes: `dev lit` no longer fetches loopback or private
-addresses, and the secret scrubber no longer lets tokens through at their edges. Nineteen research notes had their
-SOURCED paper claims re-checked against the full text.
+rests on before writing or holding it. Two security fixes: `dev lit` and cite-check refuse loopback and private
+addresses, and the secret scrubber catches tokens with a word character, escape or delimiter at their edges (known
+gaps remain in both: #749, #798). Nineteen research notes had their SOURCED paper claims re-checked against the
+full text.
 
 ### Upgrading a project
 Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. These can need
@@ -31,12 +32,14 @@ attention:
   under `.scratch/` for an agent to Read: a figure, or a PDF-only paper's math. It is optional: `dev doctor` now
   prints a WARN line when it is missing (`apt install poppler-utils` / `brew install poppler`) and nothing else
   needs it. It runs under a time and memory limit, since the PDF is untrusted input. (#700, #771)
-- **New `[tool.devkit] papers_dir` (default: `papers` under the research notes directory).** One TOML extraction
-  card per paper lives there (`uv run dev research card`). A card outside it is refused and its file name must be
-  the paper's slug. A project with no cards needs no change. (#728, #789)
+- **New `[tool.devkit] papers_dir` (`papers_dir = "docs/research/papers"` by default).** One TOML extraction card
+  per paper lives there (`uv run dev research card`). The default is fixed: it does not follow `research_dir`, so set
+  it if your notes live elsewhere. A card outside it is refused and its file name must be the paper's slug. A project
+  with no cards needs no change. (#728, #789)
 - **The read-receipt hook arrives with the plugin.** harness-ops adds a fail-open `PostToolUse` hook on
   `Bash|WebFetch|mcp__arxiv__.*`. It logs only paper reads (a Bash line that is exactly one `dev lit read <id>`, a
-  WebFetch of an arXiv, doi.org or publisher `/doi/` URL, the arxiv MCP's read tools) with the text they served, to
+  WebFetch of an arXiv, doi.org or publisher `/doi/` URL, the arxiv MCP's read, search and abstract tools for a
+  whole paper id) with the text they served, to
   `<git-common-dir>/devkit/receipts/<branch>.jsonl` (rotated at 16 MB, two generations kept). It prints nothing and
   adds about 18 ms a call. cite-check reads this branch's log outside CI and produces notes only: a quote on a
   paper `dev lit` cannot fetch is looked up in the text the reads served, and a section claim with no read of that
@@ -49,6 +52,11 @@ attention:
 - **arXiv citations should pin a version.** A SOURCED claim's arXiv link with no `vN` is a note naming the latest
   version to link, and a pinned version older than the latest is a note. A pinned version past the latest is a
   problem. Quotes are checked in the pinned version's text. (#701, #754)
+- **`dev lit` and cite-check refuse non-public hosts, and fail closed.** A fetch to a host that is a loopback,
+  private or link-local address, `localhost`, or a name resolving to any such address is refused. So is a host that
+  resolves to no address: where names resolve only through a proxy, every `dev lit` and cite-check fetch is refused
+  (lit treats it as transient and caches nothing; proxy support is #749). A note that cites a URL on localhost or a
+  LAN host now gets that citation refused by `dev cite-check`, reported as status 0 with the reason. (#746, #751)
 - **devkit adds `pylatexenc` (>=2.11)** for the e-print reader; `uv sync` installs it. (#699, #721)
 
 ### Added
@@ -92,20 +100,24 @@ attention:
 ### Fixed
 - **Security:** `dev lit` fetched loopback, private and link-local addresses (cloud metadata included), because
   netsafe checked only a URL's scheme. It now refuses a literal non-public address, `localhost`, and a name any of
-  whose resolved addresses is non-public, on every redirect and meta-tag hop. (#746, #751)
+  whose resolved addresses is non-public, on every redirect and meta-tag hop. Open: the check resolves the name
+  before the request, not the address urllib connects to, so a DNS-rebinding name can still pass; proxy-only DNS is
+  refused rather than supported (#749). (#746, #751)
 - **Security:** `scrubbed()` let a token through when a word character, an ANSI colour code, a JSON escape (`\n`,
   `\"`), `%3D` or `_` sat right before it, or when `, ) ] } & / > ? :` followed a gitleaks-ported token, and never
   cut a token split by an ANSI escape. Each rule now ends on its own token characters, and escapes are read three
-  ways so a split token reads whole. (#778, #784, #788, #799)
+  ways so a split token reads whole. Open: a token with both a stray escape start (`ESC[` or `ESC(`) right before
+  it and an ANSI escape inside it is still missed (#798). (#778, #784, #788, #799)
 - cite-check: a quote with `54%` failed against arXiv HTML whose math reads `54\%`; LaTeX escapes of plain
   characters now fold on both sides. (#763, #777)
 
 ### Research
 - New note `docs/research/reading-due-diligence.md`: researchers read full text for 24 % of newly cited papers, and
-  4 of 15 sampled merged claims were not fully supported; its ranked recommendations were filed as #725-#729. TICK/STICK
-  read in full (§3.6). (#708, #737, #740, #764)
-- `tdm-compliance.md`: no browser fallback for open-access copies that refuse scripts; Wiley, ACM and Taylor &
-  Francis terms read and 97 of 97 quotes spot-checked. (#707, #713, #600, #748)
+  4 of 15 sampled merged claims were not fully supported; its ranked recommendations were filed as #725-#729.
+  TICK/STICK read in full (§3.6). (#708, #737, #740, #764)
+- `tdm-compliance.md`: no browser fallback for open-access copies that refuse scripts; ACM and Taylor & Francis
+  terms read in a browser (Wiley's pages refused the browser, so Wiley stays unread) and 97 of 97 quotes
+  spot-checked. (#707, #713, #600, #748)
 - SOURCED paper claims re-checked with verbatim quotes in the full text in agent-harness.md,
   architecture-consolidation.md, architecture-grading.md, command-sequences.md, decision-records-and-drift.md,
   devkit-reuse-survey.md, docs-current.md, fix-now-vs-defer.md, gate-speed.md, harness-efficiency.md,
