@@ -338,8 +338,17 @@ def meta_links(body: str, url: str) -> list[str]:
     p = _Meta()
     p.feed(body)
     p.close()
-    links = [urllib.parse.urljoin(url, u) for name in FULLTEXT_META for u in p.found.get(name, [])]
+    links = [_join(url, u) for name in FULLTEXT_META for u in p.found.get(name, [])]
     return [u for u in dict.fromkeys(links) if u.split("#")[0] != url.split("#")[0]][:MAX_META_LINKS]
+
+
+def _join(base: str, link: str) -> str:
+    """`link` resolved against `base`; one whose authority urljoin cannot read (https://[/x) is kept as written, for
+    netsafe to refuse by name rather than crash the read (#746)."""
+    try:
+        return urllib.parse.urljoin(base, link)
+    except ValueError:
+        return link
 
 
 PDF_HEAD = re.compile(
