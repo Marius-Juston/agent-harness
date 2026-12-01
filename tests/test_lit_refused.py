@@ -136,7 +136,9 @@ def test_the_researcher_and_the_research_skill_never_open_a_refused_copy_by_anot
     """#712: a researcher opened an SSRN page in the Playwright browser after SSRN refused dev lit. The rule names the
     words dev lit prints, every client, and the owner as the one who reads it."""
     text = " ".join((Path(__file__).parents[1] / "plugins/harness-ops" / rel).read_text().split())
-    assert '`dev lit read` called "refused by the site"' in text or '`dev lit read` calls "refused by the site"' in text
-    assert "with the Playwright MCP, WebFetch or any client" in text and "URL" in text and "owner" in text
-    _, why, _ = oa.read_copy(lambda src, url: (403, b""), "fulltext", "https://x.example.org/p", "")
+    at = text.index("`dev lit read` call")
+    rule = text[at - 30 : at + 200]
+    assert '"refused by the site"' in rule and "never" in rule.lower()
+    assert all(w in rule for w in ("Playwright MCP", "WebFetch", "any client", "URL", "owner"))
+    _, why, _ = oa.read_copy(lambda src, url: (403, b""), "fulltext", "https://x.example.org/p", "", lambda url: None)
     assert "refused by the site" in why

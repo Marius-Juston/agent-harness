@@ -17,12 +17,13 @@ figshare's API documentation (docs.figshare.com, fetched 2026-11-30) asks client
 per second", so 1/s, burst 1, for its API and its file downloads alike.
 """
 
+import contextlib
 import json
 import re
 import urllib.parse
 from collections.abc import Callable
 
-from devkit import config, fulltext, netsafe
+from devkit import config, fulltext
 
 LOCATOR_RATES = {"unpaywall": (1.0, 1.0), "core": (0.1, 1.0), "figshare": (1.0, 1.0)}
 READER = 3  # bump when full_text may reach a copy it once found none for: a cached 'none' of an older one is re-read
@@ -83,11 +84,12 @@ def text_source(url: str) -> tuple[str, str]:
     `fulltext` one."""
     if m := PMC_PAGE.search(url):
         return "europepmc", f"https://www.ebi.ac.uk/europepmc/webservices/rest/{m.group(1).upper()}/fullTextXML"
-    host = urllib.parse.urlsplit(url).hostname or ""
-    if host in ("arxiv.org", "export.arxiv.org"):
-        return "arxiv", url
-    if host == "figshare.com" or host.endswith(".figshare.com"):
-        return "figshare", FIGSHARE_API + item if (item := figshare_item(url)) else url
+    with contextlib.suppress(ValueError):  # a link urlsplit cannot read goes on to be refused by netsafe, by name
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host in ("arxiv.org", "export.arxiv.org"):
+            return "arxiv", url
+        if host == "figshare.com" or host.endswith(".figshare.com"):
+            return "figshare", FIGSHARE_API + item if (item := figshare_item(url)) else url
     return "fulltext", url
 
 
@@ -119,16 +121,20 @@ def title_url(title: str, select: str) -> str:
 
 
 def read_copy(
-    fetch: Callable[[str, str], tuple[int, bytes]], src: str, url: str, text: str
+    fetch: Callable[[str, str], tuple[int, bytes]],
+    src: str,
+    url: str,
+    text: str,
+    refused: Callable[[str], str | None],
 ) -> tuple[fulltext.FullText | None, str, list[Copy]]:
     """(the full text of one candidate copy, else None and why not, and for a landing page the copies its meta tags
     name, to try next). `text` already in hand is read as is; else `url` is fetched through `fetch(bucket, url)`
-    (lit's shared buckets) unless netsafe refuses its scheme. A PDF, Europe PMC's XML or a page under
-    fulltext.MIN_WORDS is not a paper."""
+    (lit's shared buckets) unless `refused(url)` (netsafe.refused: its scheme, or a private host, #746) says why not.
+    A PDF, Europe PMC's XML or a page under fulltext.MIN_WORDS is not a paper."""
     links: list[Copy] = []
     if text:
         ft: fulltext.FullText | None = fulltext.from_text(text, url)
-    elif why := netsafe.bad_scheme(url):
+    elif why := refused(url):
         return None, f"{url}: {why}", []
     elif src == "figshare" and not (url.startswith(FIGSHARE_API) or FIGSHARE_FILE.match(url)):
         return None, f"{url}: a figshare page that is not an item; only figshare's API is read", []

@@ -1,0 +1,12 @@
+rule                                           EOL    "    '         ;    `    :   \t    ,    )    ]    }    &    /    >    ?
+gcp-api-key                                     ok   ok   ok   ok   ok   ok MISS   ok MISS MISS MISS MISS MISS MISS MISS MISS
+npm-access-token                                ok   ok   ok   ok   ok   ok MISS   ok MISS MISS MISS MISS MISS MISS MISS MISS
+stripe-access-token                             ok   ok   ok   ok   ok   ok MISS   ok MISS MISS MISS MISS MISS MISS MISS MISS
+huggingface-access-token                        ok   ok   ok   ok   ok   ok MISS   ok MISS MISS MISS MISS MISS MISS MISS MISS
+control: pypi-upload-token (no terminator group)   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok
+jwt                                             ok   ok   ok   ok   ok   ok MISS   ok MISS MISS MISS MISS MISS   ok MISS MISS
+control: github-pat (no terminator group)       ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok
+control: AWS key id (no terminator group)       ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok   ok
+misses on the 5 rules with the terminator group: 44 of 80
+URL query case: LEAKED
+bare call argument case: LEAKED
