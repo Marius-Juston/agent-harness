@@ -925,11 +925,14 @@ class Client:
         `<id>v3`, reads that version's copy and caches it apart: #701), a DOI, or a W-id or S2 id (whose record without
         either is matched by exact title to an OpenAlex work with one, #706): arXiv's HTML, else its PDF; for another DOI
         Europe PMC's PMC copy (JATS XML), the open-access link `get` prints, then the other locators' copies
-        (_candidates); a short landing page's meta tags are followed once (oa.read_copy). The parsed text, and a
+        (_candidates); for a link to a copy (oa.web_link, #857), that copy alone, no index asked; a short landing page's
+        meta tags are followed once (oa.read_copy). The parsed text, and a
         definite 'none' (no open-access copy, 404, 403), is cached CACHE_DAYS beside the responses, apart for each set
         of locator keys (a 'none' found without one, or by an older oa.READER, is asked again). Raises SourceError when
         the answer was transient (retry later)."""
-        key = (ax[0] if (ax := arxiv_parts(ident)) else from_doi(ident)) or ident.lower()
+        key = (ax[0] if (ax := arxiv_parts(ident)) else from_doi(ident)) or (
+            ident if oa.web_link(ident) else ident.lower()
+        )
         key += "".join(f"|{name}" for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if self.env.get(name))
         path = self.dir / "fulltext" / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".json")
         with contextlib.suppress(FileNotFoundError, json.JSONDecodeError, KeyError):
@@ -951,7 +954,10 @@ class Client:
         ax, oa_link, tried = m[0] if m else from_doi(ident), "", []
         doi = (d.group(1) if (d := DOI_ID.match(ident.strip())) else "") if not m else ""
         transient: list[str] = []
-        if not ax:
+        link = oa.web_link(ident)
+        if link:  # the copy itself (a proceedings PDF, an author's page): read as one, no index asked (#857)
+            oa_link = link
+        elif not ax:
             paper, notes = self.lookup(ident)
             if paper is None and any(re.search(TRANSIENT, n) for n in notes):
                 raise SourceError(f"no record for {ident} ({'; '.join(notes)})")
@@ -1091,7 +1097,7 @@ def read(c: Client, ident: str, section: str = "") -> tuple[int, str]:
     """`dev lit read`: (exit code, text): the paper's outline, or the one section `section` locates."""
     ft, why = c.full_text(ident)
     if ft is None:
-        unasked = [name for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if not c.env.get(name)]
+        unasked = [name for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if not c.env.get(name) and not oa.web_link(ident)]
         hint = f"\n{', '.join(unasked)} missing, so fewer open-access copies were asked: {WHO_SETS}" if unasked else ""
         return 1, f"no full text for {ident}: {why}{hint}"
     if not section:
