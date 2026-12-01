@@ -258,30 +258,57 @@ ADVERSARIAL = {
     "url-userinfo": "://a:b",
     "bearer": "Bearer ",
     "token": "Token ",
+    "lone-esc": "\x1b",
+    "csi-start": "\x1b[",
+    "osc-start": "\x1b]",
 }
+
+
+def _seconds(line: str) -> float:
+    best = float("inf")
+    for _ in range(5):  # the fastest of five, so a busy runner's pause does not count
+        start = time.perf_counter()
+        fixloop.scrubbed(line)
+        best = min(best, time.perf_counter() - start)
+    return best
 
 
 @pytest.mark.parametrize("esc", ["", "\x1b[31m"], ids=["plain", "with-an-escape"])
 @pytest.mark.parametrize("form", sorted(ADVERSARIAL))
-def test_a_1mb_line_repeating_a_rules_start_is_read_in_linear_time(form, esc):
-    line = esc + "a" + ADVERSARIAL[form] * (1_000_000 // len(ADVERSARIAL[form]))
-    readings = len(fixloop._readings(line))  # 1 for plain text, 3 with an escape: SECRET reads each
-    start = time.perf_counter()
-    fixloop._cut(line)  # below scrubbed()'s LINE_CAP, which would hide a quadratic rule
-    assert time.perf_counter() - start < 1.0 * readings  # 0.14 s plain and 0.41 s with an escape here at worst
-    start = time.perf_counter()
-    assert len(fixloop.scrubbed(line)) <= fixloop.LINE_CAP + 40
-    assert time.perf_counter() - start < 0.1
+def test_a_line_repeating_a_rules_start_is_scrubbed_in_linear_time(form, esc):
+    # time(4n) / time(n): about 4 when linear, 16 when quadratic, whatever the machine's speed. scrubbed() reads the
+    # whole line (LINE_CAP only bounds what it posts), so a quadratic rule shows here.
+    unit = ADVERSARIAL[form]
+    line = esc + "a" + unit * (128_000 // len(unit))
+    assert _seconds(line + line[len(esc) :] * 3) < 8 * max(_seconds(line), 0.005)
 
 
-def test_a_line_over_the_cap_loses_the_run_the_cap_goes_through():
-    gcp = RULES["gcp-api-key"][0]
-    words = "word " * (fixloop.LINE_CAP // 5 - 2)
-    for pad in range(len(gcp) + 6):  # the cap lands before, inside and after the key
-        line = f"{words}{'x' * pad} {gcp} tail" + " more" * 50
+_PEM_BODY = [("Q" + str(i % 10) + "zW") * 16 for i in range(25)]  # 25 base64 lines of 64, as a 2048-bit RSA key has
+CAPPED = {  # every SECRET rule, and a private key printed on one line two ways (#799 round 2)
+    **EVERY_RULE,
+    "private-key-spaced": (
+        "-----BEGIN RSA " + "PRIVATE KEY----- " + " ".join(_PEM_BODY) + " -----END RSA PRIVATE KEY-----",
+        " ".join(_PEM_BODY),
+    ),
+    "private-key-escaped-newlines": (
+        "-----BEGIN RSA " + "PRIVATE KEY-----\\n" + "\\n".join(_PEM_BODY) + "\\n-----END RSA PRIVATE KEY-----",
+        "\\n".join(_PEM_BODY),
+    ),
+}
+
+
+@pytest.mark.parametrize("filler", [" ", "x", "x "], ids=repr)
+@pytest.mark.parametrize("rule", sorted(CAPPED))
+def test_no_cap_position_posts_a_piece_of_a_token(rule, filler):
+    shown, secret = CAPPED[rule]
+    pieces = {secret[i : i + 8] for i in range(len(secret) - 7)} - {""}
+    for at in range(max(fixloop.LINE_CAP - len(shown), 0), fixloop.LINE_CAP + 4):  # the cap before, in and after it
+        head = (filler * at)[:at]
+        line = f"{head}{shown} tail" + " more" * 50
         out = fixloop.scrubbed(line)
-        assert all(gcp[i : i + 8] not in out for i in range(len(gcp) - 7)), pad
-        assert out.startswith(words) and out.endswith(" characters cut]") and len(out) <= fixloop.LINE_CAP + 40
+        benign = fixloop.scrubbed(line.replace(shown, " " * len(shown)))  # a filler like `x` is in Stripe's token too
+        assert not [p for p in pieces if p in out and p not in benign], (at, out[-80:])
+        assert len(out) <= fixloop.LINE_CAP + 40
 
 
 def test_a_line_at_the_cap_is_kept_whole():

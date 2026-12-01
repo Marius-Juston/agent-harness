@@ -60,7 +60,7 @@ SECRET = re.compile(
 )
 REDACTED = "[redacted]"
 # Characters of one line a fix-loop comment carries: FIX_LINES of them stay under GitHub's 65,536-character comment
-# limit (suite_audit.BODY_CAP), and a line of any length a PR's CI prints costs scrubbed() a bounded time.
+# limit (suite_audit.BODY_CAP). It bounds what is posted, not the scrub: that reads the whole line, in linear time.
 LINE_CAP = 1_500
 # An ECMA-48 escape sequence (a CSI colour or cursor code, an OSC hyperlink or title, a charset choice like tput's
 # `ESC(B`, a cursor save/restore, reverse index, keypad or reset), else a lone ESC byte: Actions logs carry them, one
@@ -78,15 +78,15 @@ def scrubbed(text: str) -> str:
     """`text` with each SECRET cut, and each line carrying a session link or a Claude-Session trailer (SESSION_SCRUB)
     replaced, before integrate posts it: a log line is not the worker's to edit once it is on a PR. Session lines go
     whatever the repository's visibility (`repo_public` fails closed to public anyway). The ANSI escapes go too, and
-    none hides a token or a trailer from any reading of it (_readings). A line over LINE_CAP is cut short first."""
-    lines = [_capped(ln) for ln in text.split("\n")]
-    lines = [REDACTED if any(SESSION_SCRUB.search(r) for r, _ in _readings(ln)) else ln for ln in lines]
-    return _cut("\n".join(lines))
+    none hides a token or a trailer from any reading of it (_readings). Each line is then cut to LINE_CAP: after the
+    scrub, since a capped line can lose the end a rule needs (a private key's `-----END`) and post the rest (#799)."""
+    lines = [REDACTED if any(SESSION_SCRUB.search(r) for r, _ in _readings(ln)) else ln for ln in text.split("\n")]
+    return "\n".join(_capped(ln) for ln in _cut("\n".join(lines)).split("\n"))
 
 
 def _capped(line: str) -> str:
-    """`line` up to LINE_CAP characters, less the run of non-space characters the cap goes through (a token cut in two
-    matches no rule, so its head would be posted), and a note of how many characters went."""
+    """A scrubbed `line` up to LINE_CAP characters, less the run of non-space characters the cap goes through (no
+    half `[redacted]`), and a note of how many characters went."""
     if len(line) <= LINE_CAP:
         return line
     end = LINE_CAP
