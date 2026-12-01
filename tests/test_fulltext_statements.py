@@ -472,6 +472,15 @@ def test_a_map_that_is_not_one_to_one_and_in_order_confirms_none_of_it(page, why
         assert "--page N" in printed.placed(fulltext.Printed(PDF_URL, [page]), "", ft, loc, ID)[1], why
 
 
+def test_an_appendix_number_after_a_numbered_one_is_in_order():
+    ft = outline(("Theorem 2", T1_WORDS), ("Theorem A.1", T2_WORDS))
+    page = f"Theorem 2. {T1_WORDS}\nTheorem A.1. {T2_WORDS}"
+    assert printed.paper(fulltext.Printed(PDF_URL, [page]), "Theorem", list(ft.sections)) == {
+        0: ("2", 1),
+        1: ("A.1", 1),
+    }
+
+
 def test_a_full_text_without_statement_headings_says_so():
     """1412.6980 (Adam): its full text is the PDF, whose outline has no 'Theorem 4.1' heading."""
     ft = fulltext.FullText(PDF_URL, "pdf", [("1 Introduction", "words"), ("4 Convergence analysis", "Theorem 4.1")])
