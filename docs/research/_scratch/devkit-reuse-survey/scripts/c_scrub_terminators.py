@@ -19,7 +19,8 @@ TOKENS = {  # one synthetic token per rule that carries _GITLEAKS_END, plus thre
     "control: github-pat (no terminator group)": "ghp_" + "A" * 36,
     "control: AWS key id (no terminator group)": "AKIA" + "A" * 16,
 }
-# the 16 terminators of the paper's delimiter probe (Fig. 8): 8 accepted by gitleaks, 8 rejected
+# the 16 terminators of the paper's delimiter probe (Fig. 8): the paper reports gitleaks accepts the first 8 and
+# rejects the last 8; devkit's port (_GITLEAKS_END) also rejects ":", so it misses on 9 (8 for jwt, which takes "/")
 TERMINATORS = ["", '"', "'", " ", ";", "`", ":", "\t", ",", ")", "]", "}", "&", "/", ">", "?"]
 
 
