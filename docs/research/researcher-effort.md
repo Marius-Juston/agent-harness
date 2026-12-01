@@ -2,7 +2,7 @@
 
 Status: v0.2 (2026-11-20): pre-registered; stage 0 (pilot, n = 1 per arm, no auditor) run by the owner and scored (§5); stage 1 not funded. Issue: #262. Extends [harness-efficiency.md](harness-efficiency.md) §3 and change 7. v0.3 (2026-12-01, #904): the Hirsch et al. claim (§2) now rests on the full text (§5.2, §6.2, Limitations), and its model-strength inference is relabelled BELIEVED, since the authors call it observational.
 Labels: SOURCED = cited and fetched; VERIFIED = measured in this repo (script named); BELIEVED = judgment; ASSUMED = unchecked premise.
-Search coverage (#904): `discovery 2026-12-01: OK, partial (s2 down; openalex answered)` (the worst line, on 1 of 8 searches; the rest answered `OK (openalex, s2 answered)`).
+Search coverage: #904 (2026-12-01): `discovery 2026-12-01: OK, partial (s2 down; openalex answered)` (the worst line, on 1 of 8 searches; the rest answered `OK (openalex, s2 answered)`).
 Search coverage: `discovery 2026-11-20: OK (openalex, s2 answered)` (worst of 2 `dev lit search` runs); vendor docs and the Anthropic engineering post via WebFetch, which answers through a small model, so its quotes were not read line by line.
 Companions: [harness-efficiency.md](harness-efficiency.md) (where the money goes; the effort table), [lit-search-quality.md](lit-search-quality.md) (the TEST set #590 builds on).
 
