@@ -25,7 +25,9 @@ def found(text: str) -> list[citecheck.Claim]:
 
 def check(tmp_path, monkeypatch, text: str, changed=None) -> tuple[list[str], list[str]]:
     monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
-    monkeypatch.setattr(citecheck, "arxiv_titles", lambda ids: dict.fromkeys(ids, "Evaluating Citation Faithfulness"))
+    monkeypatch.setattr(
+        citecheck, "arxiv_entries", lambda ids: dict.fromkeys(ids, ("Evaluating Citation Faithfulness", 1))
+    )
     crossref = json.dumps({"message": {"title": ["Agentless"]}})
     monkeypatch.setattr(citecheck, "_get", lambda url, timeout=20: (200, {}, crossref if "crossref" in url else ""))
     note = tmp_path / "n.md"
