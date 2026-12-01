@@ -177,8 +177,12 @@ def test_a_worktree_or_repository_nested_in_an_ignored_folder_is_never_deleted(r
     assert (inner / "draft.md").exists()
 
 
-@pytest.mark.skipif(not Path("/proc/self/cwd").exists(), reason="needs /proc")
+def test_no_proc_means_no_process_refusal(tmp_path):
+    assert branches.processes_in(tmp_path, procs=tmp_path / "no-proc") == []
+
+
 def test_never_a_worktree_another_process_works_in(repo, tmp_path):
+    """Linux only (CI and the gate run there): reads the sleeping process's cwd from /proc."""
     r, _ = repo
     wt = _worktree(r, tmp_path, "16-busy")
     (wt / "deep").mkdir()

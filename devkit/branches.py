@@ -78,10 +78,10 @@ def losses(wt: Path, heads: Sequence[str] = ()) -> list[str]:
     return lost + [f"submodule {sub}: {line}" for sub in subs for line in losses(wt / sub)]
 
 
-def processes_in(target: Path) -> list[str]:
+def processes_in(target: Path, procs: Path = Path("/proc")) -> list[str]:
     """One line per other process of this user whose cwd is `target` or under it (an agent still working there),
-    read from /proc; none where /proc is absent."""
-    found, procs = [], Path("/proc")
+    read from `procs`; none where it is absent (no /proc on macOS or Windows)."""
+    found: list[str] = []
     for proc in procs.iterdir() if procs.is_dir() else ():
         if not proc.name.isdigit() or proc.name == str(os.getpid()):
             continue
