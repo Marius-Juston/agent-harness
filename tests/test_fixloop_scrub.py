@@ -5,6 +5,7 @@ c_scrub_terminators.py measured 44 of 80 such tokens leaking. What comes before 
 `%3D`, `_`, a letter) and an ANSI escape inside one no longer keep it whole either (#788). Tokens are built from split literals so this file holds
 no secret-shaped string for the gitleaks pre-commit hook to flag."""
 
+import time
 from string import ascii_letters, digits
 
 import pytest
@@ -230,3 +231,59 @@ def test_ansi_escapes_anywhere_inside_a_token_leave_it_cut(rule, cuts):
     for at, esc in sorted((at % len(secret), esc) for at, esc in cuts):
         split, last = split + secret[last:at] + esc, at
     assert fixloop.scrubbed(shown.replace(secret, split + secret[last:])) == fixloop.scrubbed(shown)
+
+
+# #799 round 1: a PR's author writes its CI log, so one line repeating a rule's start must not cost quadratic time.
+# Each is a run every SECRET rule could start in again and again; `ey` and `ask-` took 9.6 s and 26.4 s at 200 KB.
+ADVERSARIAL = {
+    "jwt-start": "ey",
+    "jwt-first-segment": "ey" + "A" * 17 + ".ey",
+    "jwt-chain": "ey" + "A" * 17 + ".ey" + "B" * 17 + "_",
+    "sk-lowercase": "ask-",
+    "sk-boundary": "-sk-a",
+    "github": "gh" + "p_",
+    "github-long": "gh" + "p_" + "A" * 30,
+    "github-fine-grained": "github" + "_pat_",
+    "stripe": "sk" + "_test_",
+    "stripe-in-word": "ask" + "_test_" + "a" * 20,
+    "aws": "AK" + "IA",
+    "slack": "xo" + "xb-" + "1" * 11 + "-",
+    "pypi": "py" + "pi-AgEIcHlwaS5vcmc",
+    "gitlab": "gl" + "pat-",
+    "gcp": "AI" + "za",
+    "huggingface": "hf" + "_",
+    "npm": "np" + "m_",
+    "private-key": "-----BEGIN PRIVATE " + "KEY-----",
+    "private-key-unclosed": "-----BEGIN PRIVATE " + "KEY-----" + "A" * 70,
+    "url-userinfo": "://a:b",
+    "bearer": "Bearer ",
+    "token": "Token ",
+}
+
+
+@pytest.mark.parametrize("esc", ["", "\x1b[31m"], ids=["plain", "with-an-escape"])
+@pytest.mark.parametrize("form", sorted(ADVERSARIAL))
+def test_a_1mb_line_repeating_a_rules_start_is_read_in_linear_time(form, esc):
+    line = esc + "a" + ADVERSARIAL[form] * (1_000_000 // len(ADVERSARIAL[form]))
+    start = time.perf_counter()
+    fixloop._cut(line)  # below scrubbed()'s LINE_CAP, which would hide a quadratic rule
+    assert time.perf_counter() - start < (1.0 if not esc else 2.0)  # 0.17 s and 0.57 s here at worst
+    start = time.perf_counter()
+    assert len(fixloop.scrubbed(line)) <= fixloop.LINE_CAP + 40
+    assert time.perf_counter() - start < 0.1
+
+
+def test_a_line_over_the_cap_loses_the_run_the_cap_goes_through():
+    gcp = RULES["gcp-api-key"][0]
+    words = "word " * (fixloop.LINE_CAP // 5 - 2)
+    for pad in range(len(gcp) + 6):  # the cap lands before, inside and after the key
+        line = f"{words}{'x' * pad} {gcp} tail" + " more" * 50
+        out = fixloop.scrubbed(line)
+        assert all(gcp[i : i + 8] not in out for i in range(len(gcp) - 7)), pad
+        assert out.startswith(words) and out.endswith(" characters cut]") and len(out) <= fixloop.LINE_CAP + 40
+
+
+def test_a_line_at_the_cap_is_kept_whole():
+    line = "w" * fixloop.LINE_CAP
+    assert fixloop.scrubbed(line) == line
+    assert fixloop.scrubbed(line + " next").startswith(line + "[")

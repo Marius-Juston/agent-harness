@@ -36,21 +36,30 @@ NEXT_STEP = "fix each item above, run `uv run dev check`, push, and hand back"
 # vendor prefix with its fixed length is rare enough inside prose. The three loose rules match any length, so they keep
 # the boundary for that (`laughs_at`, `risk-assessment-review`, `disk_test_aggregation` stay) and cut a token of the
 # vendor's full length after anything: GitHub's 36 (classic) or 22+59 (fine-grained) characters, an OpenAI or
-# Anthropic `sk-` key's 40+ with a capital letter (a kebab-case slug has none), Stripe's 24 to 99.
+# Anthropic `sk-` key's 40+ with a capital letter in its first 64 (a kebab-case slug has none), Stripe's 24 to 99.
+# Linear in line length, since a PR's author writes its CI log (#799): a rule that may start anywhere scans a bounded
+# stretch from each start (that `sk-` capital), or starts once per run of its alphabet. The JWT rule takes the run
+# from its start up to its first `ey` atomically, so `eyeyey...` is read once and not once per `ey`; the token is
+# group 1 of that match.
 SECRET = re.compile(
     r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}"
     r"|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}(?![a-zA-Z0-9]))"
-    r"|(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9]{22}_)[A-Za-z0-9_]*|sk-(?=[a-z0-9_-]*[A-Z])[A-Za-z0-9_-]{40,}"
+    r"|(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9]{22}_)[A-Za-z0-9_]*"
+    r"|sk-(?=[a-z0-9_-]{0,64}[A-Z])[A-Za-z0-9_-]{40,}"
     r"|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{24,99}(?![a-zA-Z0-9])|AKIA[A-Z0-9]{12,}"
     r"|xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*|pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}|glpat-[\w-]{20}"
     r"|AIza[\w-]{35}(?![\w-])|hf_(?i:[a-z]{34})(?![a-zA-Z])|(?i:npm_[a-z0-9]{36})(?![a-zA-Z0-9])"
-    r"|ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?(?![\w/\\=-])"
+    r"|(?<![a-zA-Z0-9])(?>[a-zA-Z0-9]*?(ey[a-zA-Z0-9]{17,}+))"
+    r"\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?(?![\w/\\=-])"
     r"|(?i:-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S]{64,}?KEY(?: BLOCK)?-----)"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
     r"|(?<=[Bb]earer )[A-Za-z0-9._~+/=-]{20,}|(?<=[Tt]oken )[A-Za-z0-9_]{20,}",
     re.ASCII,
 )
 REDACTED = "[redacted]"
+# Characters of one line a fix-loop comment carries: FIX_LINES of them stay under GitHub's 65,536-character comment
+# limit (suite_audit.BODY_CAP), and a line of any length a PR's CI prints costs scrubbed() a bounded time.
+LINE_CAP = 1_500
 # An ECMA-48 escape sequence (a CSI colour or cursor code, an OSC hyperlink or title, a charset choice like tput's
 # `ESC(B`, a cursor save/restore, reverse index, keypad or reset), else a lone ESC byte: Actions logs carry them, one
 # inside a token splits it past every SECRET rule (#788), and a PR comment cannot render them anyway. A lone ESC goes
@@ -67,14 +76,29 @@ def scrubbed(text: str) -> str:
     """`text` with each SECRET cut, and each line carrying a session link or a Claude-Session trailer (SESSION_SCRUB)
     replaced, before integrate posts it: a log line is not the worker's to edit once it is on a PR. Session lines go
     whatever the repository's visibility (`repo_public` fails closed to public anyway). The ANSI escapes go too, and
-    none hides a token or a trailer from any reading of it (_readings)."""
-    lines = text.split("\n")
+    none hides a token or a trailer from any reading of it (_readings). A line over LINE_CAP is cut short first."""
+    lines = [_capped(ln) for ln in text.split("\n")]
     lines = [REDACTED if any(SESSION_SCRUB.search(r) for r, _ in _readings(ln)) else ln for ln in lines]
-    text = "\n".join(lines)
+    return _cut("\n".join(lines))
+
+
+def _capped(line: str) -> str:
+    """`line` up to LINE_CAP characters, less the run of non-space characters the cap goes through (a token cut in two
+    matches no rule, so its head would be posted), and a note of how many characters went."""
+    if len(line) <= LINE_CAP:
+        return line
+    end = LINE_CAP
+    while end and not line[LINE_CAP].isspace() and not line[end - 1].isspace():
+        end -= 1
+    return f"{line[:end]}[{len(line) - end} characters cut]"
+
+
+def _cut(text: str) -> str:
+    """`text` without its ANSI escapes, each SECRET match of any of its readings cut (one REDACTED per run)."""
     cut = bytearray(len(text))  # 1 at each character of `text` some reading puts inside a SECRET match
     for reading, at in _readings(text):
-        for m in SECRET.finditer(reading):
-            a, b = at[m.start()], at[m.end() - 1] + 1  # the escapes between its first and last character go with it
+        for m in SECRET.finditer(reading):  # the escapes between a token's first and last character go with it
+            a, b = at[m.start(m.lastindex or 0)], at[m.end() - 1] + 1
             cut[a:b] = b"\1" * (b - a)
     out, was_cut = [], False
     for i, inside in enumerate(_escaped(text)):
