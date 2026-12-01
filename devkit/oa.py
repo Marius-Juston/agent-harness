@@ -5,8 +5,8 @@ order and only while the ones before gave no full text. A repository or journal 
 paper is followed once to the copies its Highwire meta tags name (read_copy, #706). A copy whose site answers 403 or
 202 (a bot challenge) is named as refused, for a person to read in their own browser, and never fetched again by any
 other route; a figshare copy is read through figshare's API, which names an embargo (#712, tdm-compliance.md section
-8). A copy on a host whose terms forbid automated access (NO_AUTOMATED, that note's section 8.3) is never fetched
-(#857). Pure: lit.Client fetches through its shared buckets, backoff and cache.
+8). A copy on a host whose terms forbid automated access (netsafe.NO_AUTOMATED, that note's section 8.3) is never
+fetched: the fetch raises netsafe.Forbidden, named here (#857). Pure: lit.Client fetches through its shared buckets, backoff and cache.
 
 Rates, one machine-wide bucket each. Unpaywall's REST API (api.unpaywall.org/v2/<doi>?email=<contact>) asks for an
 email on every call and is "limited to 100,000 calls per day" (unpaywall.org/api/v2, as quoted by a web search
@@ -24,7 +24,7 @@ import re
 import urllib.parse
 from collections.abc import Callable
 
-from devkit import config, fulltext
+from devkit import config, fulltext, netsafe
 from devkit.arxivid import arxiv_link
 
 LOCATOR_RATES = {"unpaywall": (1.0, 1.0), "core": (0.1, 1.0), "figshare": (1.0, 1.0)}
@@ -38,17 +38,6 @@ PMC_PAGE = re.compile(
 )
 
 REFUSED = (403, 202)  # the site refuses a script: a person may read it, no other client may try (#712)
-# Hosts (and their subdomains) whose terms, as tdm-compliance.md section 8.3 reads them, forbid automated access or
-# give no route a script may take: no copy on them is fetched, by any route (#857). figshare's site is read only
-# through its API (read_copy); CORE's download links stay with that note's F5.
-NO_AUTOMATED = (
-    "wiley.com",
-    "sciencedirect.com",
-    "sciencedirectassets.com",
-    "ssrn.com",
-    "dl.acm.org",
-    "tandfonline.com",
-)
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 FIGSHARE_API = "https://api.figshare.com/v2/articles/"
 FIGSHARE_FILE = re.compile(
@@ -137,19 +126,6 @@ def parse_figshare(body: str) -> tuple[str, list[str]]:
     return "", [u for f in files if isinstance(u := f.get("download_url"), str) and FIGSHARE_FILE.match(u)]
 
 
-def forbidden(url: str) -> str | None:
-    """Why a copy at `url` must not be fetched by a script (its host's terms, NO_AUTOMATED), or None."""
-    host = ""
-    with contextlib.suppress(ValueError):
-        host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".").lower()
-    if any(host == h or host.endswith("." + h) for h in NO_AUTOMATED):
-        return (
-            f"{host}'s terms forbid automated access (docs/research/tdm-compliance.md section 8): never fetched; "
-            "a person may read it in their own browser"
-        )
-    return None
-
-
 def title_url(title: str, select: str) -> str:
     """OpenAlex's works whose title holds `title` as a phrase (#706): for a record with no DOI or arXiv id, a
     duplicate that has one (lit keeps only a work of exactly that title)."""
@@ -167,18 +143,21 @@ def read_copy(
 ) -> tuple[fulltext.FullText | None, str, list[Copy]]:
     """(the full text of one candidate copy, else None and why not, and for a landing page the copies its meta tags
     name, to try next). `text` already in hand is read as is; else `url` is fetched through `fetch(bucket, url)`
-    (lit's shared buckets) unless its host's terms forbid it (forbidden, #857) or `refused(url)` (netsafe.refused:
-    its scheme, or a private host, #746) says why not.
+    (lit's shared buckets) unless `refused(url)` (netsafe.refused: its scheme, or a private host, #746) says why not;
+    a host whose terms forbid automated access (netsafe.Forbidden, raised by the fetch, #857) is named so.
     A PDF, Europe PMC's XML or a page under `least` words (fulltext.MIN_WORDS) is not a paper."""
     links: list[Copy] = []
     if text:
         ft: fulltext.FullText | None = fulltext.from_text(text, url)
-    elif why := forbidden(url) or refused(url):
+    elif why := refused(url):
         return None, f"{url}: {why}", []
     elif src == "figshare" and not (url.startswith(FIGSHARE_API) or FIGSHARE_FILE.match(url)):
         return None, f"{url}: a figshare page that is not an item; only figshare's API is read", []
     else:
-        status, body = fetch(src, url)
+        try:
+            status, body = fetch(src, url)
+        except netsafe.Forbidden as exc:
+            return None, f"{url}: {exc}", []
         if status in REFUSED:
             return None, f"{url}: refused by the site (HTTP {status}); a person may read it in their own browser", []
         if status != 200:

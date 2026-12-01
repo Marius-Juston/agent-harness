@@ -188,7 +188,10 @@ def _check_one(url: str) -> dict:
             return _unreached("GitHub API", status, body)
         return {"ok": False, "why": f"GitHub repo not found ({status})"}
     flaky = (urllib.parse.urlsplit(url).hostname or "").endswith(FLAKY)
-    status, body = _fetch(url, also=(404, 202) if flaky else ())
+    try:
+        status, body = _fetch(url, also=(404, 202) if flaky else ())
+    except netsafe.Forbidden as exc:  # never contacted (#857): a note, not a dead link
+        return {"ok": False, "unverified": True, "why": f"not checked: {exc}"}
     if _tls(status, body):  # reachable, broken chain: never retried, never retried insecurely
         return {"ok": False, "unverified": True, "why": "unverified (TLS): the certificate chain does not verify"}
     if flaky and status in (404, 202):
@@ -942,15 +945,13 @@ RAW = "https://raw.githubusercontent.com/"
 def page_text(client: lit.Client, url: str) -> tuple[fulltext.FullText | None, str]:
     """(the page at `url` as text, or None and why) from its raw HTML: one request per page and CACHE_DAYS through
     lit.Client.fetch, which takes a token from the machine-wide 'fulltext' bucket. A refusal (4xx), a host whose terms
-    forbid automated access (oa.forbidden) or a PDF is None;
+    forbid automated access (netsafe.Forbidden, #857) or a PDF is None;
     a page cut at PAGE_CAP comes with why it is partial. Raises lit.SourceError when the answer was transient."""
     url = urllib.parse.urldefrag(url).url  # a fragment names a place on the page, not another page
     if m := BLOB.match(url):  # github.com renders a file from JSON a script reads: the raw file holds its text (#817)
         url = f"{RAW}{m.group(1)}/{m.group(2)}/{m.group(3)}"
     if not url.isascii() or any(ch.isspace() or not ch.isprintable() for ch in url):  # lit would blame the secrets
         return None, "the URL holds a non-ASCII, space or control character: percent-encode it"
-    if why := oa.forbidden(url):  # tdm-compliance.md section 8, as for a paper's copy (#857)
-        return None, why
     if _pdf(url):  # a `not-a-paper` PDF (#857)
         return document_text(client, url)
     try:

@@ -562,7 +562,10 @@ def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:
 
 
 def _fetch(c: lit.Client, url: str) -> dict:
-    status, blob = c._fetch_bytes("arxiv", url)
+    try:
+        status, blob = c._fetch_bytes("arxiv", url)
+    except netsafe.Forbidden as exc:  # a redirect onto a host whose terms forbid automated access (#857)
+        return {"none": f"{url}: {exc}"}
     if status != 200:
         return {"none": f"{url}: HTTP {status}"}
     if len(blob) >= lit.TEXT_CAP:

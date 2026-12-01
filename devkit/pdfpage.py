@@ -49,7 +49,10 @@ def _get(c: lit.Client, url: str) -> tuple[bytes | None, list[str], str]:
     """(the PDF at `url`, or None with the PDF links its landing page's meta tags name, and why not)."""
     if why := c._refused(url):  # its scheme, or a private host (#746), as dev lit read refuses a copy
         return None, [], f"{url}: {why}"
-    status, body = c._fetch_bytes(_bucket(url), url)
+    try:
+        status, body = c._fetch_bytes(_bucket(url), url)
+    except netsafe.Forbidden as exc:  # its host's terms forbid automated access (#857)
+        return None, [], f"{url}: {exc}"
     if status != 200:
         return None, [], f"{url}: HTTP {status}"
     if len(body) > fulltext.PDF_MAX_BYTES:

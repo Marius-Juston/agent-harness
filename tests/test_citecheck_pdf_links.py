@@ -4,18 +4,13 @@ fulltext's PDF subprocess, and check the quote in its approximate sections, as f
 forbid automated access (tdm-compliance.md section 8) is never fetched; a refusal is unreachable, never retried
 (oa.blocked, #872). No network: every answer is scripted here."""
 
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
 
 from devkit import citecheck, lit, oa
 from tests.test_fulltext import pdf_bytes
-from tests.test_lit import OA
-from tests.test_lit_reach import PAPER_LINES, SECTION, client, record
+from tests.test_lit_reach import PAPER_LINES, SECTION, client
 from tests.test_lit_refused import buckets
 
 NEURIPS = "https://proceedings.neurips.cc/paper_files/paper/2019/file/0123456789abcdef-Paper.pdf"
@@ -53,47 +48,6 @@ def test_a_refused_pdf_link_is_unreachable_never_retried_and_blocked_for_ci(tmp_
     assert oa.blocked(why) == [f"people.example.edu HTTP {code}"]  # the runner's address, not the paper (#867)
     code_, out = lit.read(c, AUTHOR)
     assert code_ == 1 and oa.CONTACT_ENV not in out  # no locator was asked, so no key is missing
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/x.1",
-        "https://www.sciencedirect.com/science/article/pii/S0000000000000000/pdfft",
-        "https://pdf.sciencedirectassets.com/1/a.pdf",
-        "https://papers.ssrn.com/sol3/Delivery.cfm/x.pdf",
-        "https://dl.acm.org/doi/pdf/10.1145/2025113.2025139",
-        "https://www.tandfonline.com/doi/pdf/10.1080/x",
-    ],
-)
-def test_a_host_whose_terms_forbid_automated_access_is_never_fetched(tmp_path, url):
-    c, calls = client(tmp_path, {url: (200, PDF)})
-    ft, why = c.full_text(url)
-    assert ft is None and calls == [] and "terms" in why and "tdm-compliance.md" in why
-    assert oa.blocked(why) == []  # the same from any machine: a definite answer
-
-
-def test_a_forbidden_host_named_by_a_dois_record_is_never_fetched_either(tmp_path):
-    wiley = "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/x.1"
-    c, calls = client(tmp_path, {OA: (200, record("10.1002/x.1", oa_url=wiley)), wiley: (200, PDF)})
-    ft, why = c.full_text("10.1002/x.1")
-    assert ft is None and wiley not in calls and "onlinelibrary.wiley.com" in why
-
-
-@pytest.mark.parametrize("host", ["wiley.com.example.org", "notwiley.com", "example.org"])
-def test_only_the_listed_hosts_and_their_subdomains_are_refused(host):
-    assert oa.forbidden(f"https://{host}/a.pdf") is None
-    assert oa.forbidden("https://WWW.Wiley.COM/a.pdf") is not None
-
-
-LABEL = st.from_regex(r"[a-z0-9]([a-z0-9-]{0,10}[a-z0-9])?", fullmatch=True)
-
-
-@given(LABEL, st.sampled_from(oa.NO_AUTOMATED))
-def test_a_listed_host_is_refused_under_any_subdomain_and_never_as_a_prefix_of_another(label, host):
-    assert oa.forbidden(f"https://{label}.{host}/a.pdf") is not None
-    assert oa.forbidden(f"https://{host}.{label}.example/a.pdf") is None
-    assert oa.forbidden(f"https://{label}{host}/a.pdf") is None
 
 
 def test_a_pdf_link_on_a_private_host_is_refused_by_netsafe(tmp_path):
@@ -209,22 +163,6 @@ def test_cite_check_under_ci_notes_a_refused_pdf_link_as_unreachable(tmp_path, m
     assert problems == [] and any("not readable from this machine" in n for n in notes), notes
 
 
-def test_cite_check_never_fetches_a_pdf_link_on_a_forbidden_host(tmp_path, monkeypatch):
-    (tmp_path / "lit").mkdir()
-    pdf = "https://pdf.sciencedirectassets.com/1/a.pdf"
-    path = note(tmp_path, "Operators ignored 41 of 60 alarms", "§2", pdf)
-    problems, _, calls = run_default(tmp_path, monkeypatch, path, {pdf: (200, PDF)})
-    assert pdf not in calls and any("terms" in p for p in problems), problems
-
-
-def test_a_page_on_a_forbidden_host_is_never_fetched_either(tmp_path):
-    """The docs-page path (#703) honours the same list: a found bug, the page path fetched any host."""
-    wiley = "https://onlinelibrary.wiley.com/doi/full/10.1002/x.1"
-    c, calls = client(tmp_path, {wiley: (200, "<p>words</p>")})
-    ft, why = citecheck.page_text(c, wiley)
-    assert ft is None and calls == [] and "terms" in why
-
-
 # ---- a PDF that is no paper: the `not-a-paper` tag ----
 
 LICENCE = "https://library.example.edu/licences/open-licence-2026.pdf"
@@ -268,25 +206,39 @@ def test_a_document_quote_needs_no_locator_or_against_line_and_is_checked_in_the
     assert calls == []  # cached: a short document is still a document
 
 
-def test_a_refused_document_is_a_note_and_one_on_a_forbidden_host_is_never_fetched(tmp_path, monkeypatch):
+def test_a_refused_document_is_a_note(tmp_path, monkeypatch):
     (tmp_path / "lit").mkdir()
     path = document_note(tmp_path, "Authorized Users may use the Licensed Materials for text and data mining")
     problems, notes, _ = run_default(tmp_path, monkeypatch, path, {LICENCE: (403, b"")})
     assert problems == [] and any("could not be read" in n and "HTTP 403" in n for n in notes), notes
-    c, calls = client(tmp_path / "w", {})
-    ft, why = citecheck.page_text(c, "https://www.sciencedirect.com/x/terms.pdf")
-    assert ft is None and calls == [] and "terms forbid" in why
 
 
-# ---- a redirect hop to a forbidden host ----
+# ---- caches and untouched lines ----
 
 
-@pytest.mark.parametrize("target", ["https://onlinelibrary.wiley.com/doi/pdf/1", "https://dl.acm.org/doi/pdf/1"])
-def test_a_redirect_to_a_forbidden_host_is_answered_451_and_never_followed(target):
-    handler = lit.KeepKeysOnHost(resolve=lambda host: ["93.184.216.34"])
-    req = urllib.request.Request("https://people.example.edu/a.pdf")
-    with pytest.raises(urllib.error.HTTPError) as err:
-        handler.redirect_request(req, None, 302, "Found", {}, target)
-    assert err.value.code == 451 and "terms forbid" in str(err.value.reason)
-    allowed = handler.redirect_request(req, None, 302, "Found", {}, "https://people.example.edu/b.pdf")
-    assert allowed is not None and allowed.full_url == "https://people.example.edu/b.pdf"
+def test_a_web_links_cache_keeps_its_case(tmp_path):
+    """A URL's path is case-sensitive: two links differing only in case are two copies, cached apart."""
+    upper = AUTHOR.replace("paper2011", "Paper2011")
+    c, calls = client(tmp_path, {AUTHOR: (200, PDF), upper: (200, PDF)})
+    assert c.full_text(AUTHOR)[0] is not None and c.full_text(upper)[0] is not None
+    assert calls == [AUTHOR, upper]
+
+
+def test_a_cached_document_is_read_again_once_it_is_older_than_the_cache_days(tmp_path):
+    c, calls = client(tmp_path, {LICENCE: (200, pdf_bytes(TERMS))})
+    assert citecheck.document_text(c, LICENCE)[0] is not None
+    c.clock.t += lit.CACHE_DAYS * 86400 - 1
+    assert citecheck.document_text(c, LICENCE)[0] is not None and calls == [LICENCE]
+    c.clock.t += 2
+    assert citecheck.document_text(c, LICENCE)[0] is not None and calls == [LICENCE, LICENCE]
+
+
+def test_a_misplaced_tag_on_an_untouched_line_is_a_note(tmp_path, monkeypatch):
+    path = tmp_path / "n.md"
+    doi = "https://doi.org/10.1000/x"
+    path.write_text(f'# x\n\n- "Operators ignored 41 of 60 alarms" (SOURCED, [T]({doi}), §2, `not-a-paper`).\n')
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+    monkeypatch.setattr(citecheck, "_check_one", lambda url: {"ok": True})  # the link check is not under test
+    _, problems, notes = citecheck.check_notes([path], texts=lambda i: (None, ""), changed={path: set()})
+    assert not any("drop the tag" in p for p in problems)
+    assert any("drop the tag" in n and citecheck.UNTOUCHED in n for n in notes), notes

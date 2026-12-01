@@ -123,12 +123,9 @@ KEY_HEADERS = {"x-api-key", "authorization"}
 
 
 class KeepKeysOnHost(netsafe.HttpOnlyRedirects):
-    """A redirect to another host does not take the key header with it (urllib copies every header by default); one
-    to a host whose terms forbid automated access (oa.forbidden, #857) is answered 451 without being followed."""
+    """A redirect to another host does not take the key header with it (urllib copies every header by default)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if why := oa.forbidden(newurl):
-            raise urllib.error.HTTPError(newurl, 451, f"redirect: {why}", headers, None)
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
             for store in (new.headers, new.unredirected_hdrs):
@@ -703,7 +700,7 @@ class Client:
             self.bucket.acquire(source, keyed)
             try:
                 status, resp_headers, body = self.get(send, headers)
-            except SourceError as exc:
+            except (SourceError, netsafe.Forbidden) as exc:  # a forbidden host: definite, never retried (#857)
                 raise SourceError(f"{source}: {exc}") from None
             if status == 200:
                 self.bucket.succeeded(source, keyed)
@@ -1037,7 +1034,8 @@ class Client:
             yield from copies
 
     def _fetch_bytes(self, src: str, url: str) -> tuple[int, bytes]:
-        """(status, body) of a definite answer, through the shared bucket; a transient one twice raises SourceError."""
+        """(status, body) of a definite answer, through the shared bucket; a transient one twice raises SourceError,
+        a forbidden host netsafe.Forbidden (#857)."""
         status = 0
         for attempt in range(2):
             self.bucket.acquire(src)
