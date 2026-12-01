@@ -239,8 +239,10 @@ def test_an_unsendable_url_is_none_naming_the_url_not_the_secrets_file(tmp_path,
     assert ft is None and "percent-encode" in why and "secrets" not in why and calls == []
 
 
-def test_a_pdf_link_is_none(tmp_path):
-    ft, why = citecheck.page_text(client(tmp_path, lambda u, h: (200, {}, "%PDF-1.7 ...")), "https://example.org/a.pdf")
+def test_a_pdf_served_at_a_page_link_is_none(tmp_path):
+    """A link that does not look like a PDF (#857 reads a `.pdf` link as a `not-a-paper` document) but serves one."""
+    url = "https://example.org/download?id=1"
+    ft, why = citecheck.page_text(client(tmp_path, lambda u, h: (200, {}, "%PDF-1.7 ...")), url)
     assert ft is None and "PDF" in why
 
 

@@ -18,7 +18,9 @@ Retry-After, through devkit.backoff) and again next run; a 429 or 5xx that outli
 source, no answer at all a problem (#818). A 401/403 (paywall, bot wall) proves nothing
 about the page, so it is reported as unverified, never as ok.
 
-Then each SOURCED claim resting on a paper must quote it verbatim with a locator, and the quote must be in that
+Then each SOURCED claim resting on a paper (an arXiv or DOI link, or a direct PDF link whose citation names neither,
+#857: a proceedings file, an author's copy, an NSF PAR copy, read by dev lit as that copy; a PDF tagged `not-a-paper`,
+a licence or terms, is checked as a docs page is) must quote it verbatim with a locator, and the quote must be in that
 section of the paper's full text (check_quotes, #512), the pinned version's when an arXiv link pins one (#701), and
 so must each other quote of the sentence its citation closes or of the citation (#781); a note line per file counts
 its abstract-only claims, and its `read-from-plot` ones (a value read off a rendered page's figure: the value has no
@@ -40,11 +42,13 @@ import dataclasses
 import difflib
 import fcntl
 import functools
+import hashlib
 import itertools
 import json
 import os
 import random
 import re
+import sys
 import time
 import typing
 import urllib.error
@@ -54,7 +58,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 
-from devkit import backoff, cards, config, diffparse, fulltext, lit, netsafe, printed, receipts
+from devkit import backoff, cards, config, diffparse, fulltext, lit, netsafe, oa, printed, receipts
 from devkit.arxivid import ARXIV, BARE_ARXIV, arxiv_canon, arxiv_link
 from devkit.citeplace import PLOT, UNTOUCHED, LatexSource, TextSource, _route, check_quotes
 from devkit.citeplace import _judge as _judge  # litfind's quote check
@@ -184,7 +188,10 @@ def _check_one(url: str) -> dict:
             return _unreached("GitHub API", status, body)
         return {"ok": False, "why": f"GitHub repo not found ({status})"}
     flaky = (urllib.parse.urlsplit(url).hostname or "").endswith(FLAKY)
-    status, body = _fetch(url, also=(404, 202) if flaky else ())
+    try:
+        status, body = _fetch(url, also=(404, 202) if flaky else ())
+    except netsafe.Forbidden as exc:  # never contacted (#857): a note, not a dead link
+        return {"ok": False, "unverified": True, "why": f"not checked: {exc}"}
     if _tls(status, body):  # reachable, broken chain: never retried, never retried insecurely
         return {"ok": False, "unverified": True, "why": "unverified (TLS): the certificate chain does not verify"}
     if flaky and status in (404, 202):
@@ -444,12 +451,11 @@ def check_notes(
         problems += more
         notes += said
         for c in found:
-            if not (bad := against_problem(c)):
-                continue
-            if strict(c):
-                problems.append(bad)
-            else:
-                notes.append(f"{bad} {UNTOUCHED}")
+            for bad in filter(None, (document_problem(c), against_problem(c))):
+                if strict(c):
+                    problems.append(bad)
+                else:
+                    notes.append(f"{bad} {UNTOUCHED}")
         notes += receipts.notes(found, texts, strict, log) if log else []
         for c in found:  # a claim on a touched line names its unpinned link; the note's count holds the rest
             if (ax := arxiv_link(c.url)) and not ax[1]:
@@ -472,7 +478,11 @@ def check_notes(
 # (or a PDF-only paper's rendered page, `dev lit read --page`, #700) is in no text: it takes the `read-from-plot` tag,
 # its figure and its page, and is counted per note, never as quoted; a quote it carries (a caption) is checked like any
 # other. The auditor's re-read of the page is the value's proof.
-TAGS = ("abstract-only", "single-source", PLOT)
+# A PDF link that is no paper (a licence, a policy, a standard, a site's terms) takes the `not-a-paper` tag (#857): its
+# quotes are checked against the PDF's text as a docs page's are (check_pages), with no paper locator or `against:`
+# line. A citation that names an arXiv id or a DOI is a paper's, and the tag there is refused.
+DOCUMENT = "not-a-paper"
+TAGS = ("abstract-only", "single-source", PLOT, DOCUMENT)
 
 # #592: one targeted search for contrary findings or failed replications per claim, its query quoted or in code, then
 # its result. It sits on its own line (a list item or a quote too) within the claim's paragraph or list item, or right
@@ -629,6 +639,24 @@ def _paper(url: str) -> bool:
     return bool(ARXIV.search(url) or DOI.search(url))
 
 
+# a direct link to a paper's PDF (a proceedings file, an author's page, an NSF PAR copy, #857): a paper claim's source
+# when its citation names no arXiv or DOI link, read by dev lit as that copy alone (oa.web_link)
+PDF_LINK = re.compile(r"^https?://[^/?#\s]+/(?:[^?#\s]*\.pdf|servlets/purl/\d+)/?(?:[?#]|$)", re.I)
+
+
+def _pdf(url: str) -> bool:
+    return bool(PDF_LINK.match(url)) and not _paper(url)
+
+
+def _sole_pdf(m: re.Match, every: list[re.Match], groups: list[tuple[int, int]]) -> bool:
+    """Whether link `m` is a PDF link that its citation (its parenthesis, else its block) holds no arXiv or DOI link
+    beside: one beside them names where the paper was read, not another source."""
+    if not _pdf(m.group(2)):
+        return False
+    lo, hi = next(((a, b) for a, b in groups if a < m.start() < b), (0, sys.maxsize))
+    return not any(lo < y.start() < hi and _paper(y.group(2)) for y in every)
+
+
 class _Link(typing.NamedTuple):
     """One link of a block, with what the claim it backs is made of."""
 
@@ -642,6 +670,7 @@ class _Link(typing.NamedTuple):
     words: str  # the claim's own words: what decides its kind
     label: str
     tail: str  # the citation after its part, up to the next paper link: where a `; card [...]` part sits
+    sole: bool  # a PDF link its citation names no arXiv or DOI link beside (_sole_pdf)
 
 
 def _prepared(text: str) -> tuple[str, dict[int, tuple[str, bool]]]:
@@ -669,15 +698,16 @@ def _sentence_start(masked: str, start: int, end: int) -> int:
     return start + max([0, *(m.end() for m in SENTENCE.finditer(head))])
 
 
-def _links(text: str, pages: bool = False) -> Iterator[_Link]:
-    """Each paper link (any link with `pages`) of each block of a _prepared `text`, with its label: the first in its
-    own part of the citation, else the block's only one."""
+def _links(text: str, pages: bool = False, pdfs: bool = False) -> Iterator[_Link]:
+    """Each paper link (any link with `pages`; with `pdfs`, a PDF link too whose citation names no arXiv or DOI link:
+    _sole_pdf) of each block of a _prepared `text`, with its label: the first in its own part of the citation, else
+    the block's only one."""
     for line, last, block in _blocks(text):
         every = list(LINK.finditer(block))
-        links = [m for m in every if pages or _paper(m.group(2))]
         masked = _mask(block)
-        starts = [m.start() for m in every]
         groups = _groups(masked)
+        links = [m for m in every if pages or _paper(m.group(2)) or (pdfs and _sole_pdf(m, every, groups))]
+        starts = [m.start() for m in every]
         # a citation holds a link (a relative one too) or a label, or is a link's target; any other parenthesis is an
         # aside inside the claim's words (#725)
         cites = [x.start() for x in ANY_LINK.finditer(masked)]
@@ -712,22 +742,24 @@ def _links(text: str, pages: bool = False) -> Iterator[_Link]:
             nxt = min(
                 [y.start() for y in links[i + 1 :] if group and y.start() < group[1]] or [group[1] if group else e]
             )
-            yield _Link(line, last, block, m, group is not None, block[s:e], before, words, label, block[e:nxt])
+            sole = _sole_pdf(m, every, groups)
+            yield _Link(line, last, block, m, bool(group), block[s:e], before, words, label, block[e:nxt], sole)
 
 
 def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
     """The SOURCED claims of a note that rest on a paper, with their quote, locator, tags and `against:` line; with
     `pages`, those that rest on a docs or web page instead (#703): a link inside a parenthesised citation with its own
-    SOURCED label and no paper beside it (a repository linked next to a paper is not where the paper's quote was read)."""
+    SOURCED label and no paper beside it (a repository linked next to a paper is not where the paper's quote was read),
+    and a PDF link tagged `not-a-paper` (DOCUMENT, #857)."""
     found: list[Claim] = []
     text, against = _prepared(text)
-    for x in _links(CODE.sub(_code_text if pages else _blank, text), pages):
-        if x.label != "SOURCED" or (
-            pages and (not x.grouped or any(_paper(y.group(2)) for y in LINK.finditer(x.part)))
-        ):
-            continue
+    for x in _links(CODE.sub(_code_text if pages else _blank, text), pages, pdfs=not pages):
         seg = CARD.sub(" ", LINK.sub(" ", x.part))
         url = x.link.group(2).rstrip(".,;")
+        document = x.sole and DOCUMENT in seg
+        page = x.grouped and not _pdf(url) and not any(_paper(y.group(2)) for y in LINK.finditer(x.part))
+        if x.label != "SOURCED" or not ((document or page) if pages else not document):
+            continue
         ax, doi = arxiv_link(url), DOI.search(url)
         # an arXiv id keeps its pinned version, so the quote is checked in that version's text (#701)
         ident = ax[0] + (f"v{ax[1]}" if ax[1] else "") if ax else urllib.parse.unquote(doi.group(1)) if doi else url
@@ -741,7 +773,7 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
         rest = [q for q in QUOTE.findall(own) if _quote_sized(q)] + inside
         more = tuple(q for q in dict.fromkeys(rest) if q != quote)
         loc = fulltext.LOCATOR.findall(QUOTED.sub(" ", seg))
-        tags = frozenset(t for t in TAGS if t in seg)
+        tags = frozenset(t for t in TAGS if t in seg or (t == DOCUMENT and _paper(url) and t in x.tail))
         # the claim's own lines, or the line right after them when it is a line of its own (another row's cell
         # belongs to that row)
         line, last = x.line, x.last
@@ -799,6 +831,16 @@ def unlabelled(path: Path, text: str) -> list[tuple[int, int, str]]:
         if NUMERIC.search(NOT_A_FINDING.sub(" ", LINK.sub(" ", x.block[start:end]))):
             out.append((x.line, x.last, x.link.group(2).rstrip(".,;")))
     return out
+
+
+def document_problem(c: Claim) -> str:
+    """Why a paper claim may not carry the `not-a-paper` tag (#857), or ''."""
+    if DOCUMENT not in c.tags:
+        return ""
+    return (
+        f"{c.where()}: `{DOCUMENT}` marks a PDF link that is no paper (a licence, a policy, terms), but this citation "
+        "names an arXiv id or a DOI: a paper keeps the paper rules; drop the tag"
+    )
 
 
 def against_problem(c: Claim) -> str:
@@ -902,13 +944,16 @@ RAW = "https://raw.githubusercontent.com/"
 
 def page_text(client: lit.Client, url: str) -> tuple[fulltext.FullText | None, str]:
     """(the page at `url` as text, or None and why) from its raw HTML: one request per page and CACHE_DAYS through
-    lit.Client.fetch, which takes a token from the machine-wide 'fulltext' bucket. A refusal (4xx) or a PDF is None;
+    lit.Client.fetch, which takes a token from the machine-wide 'fulltext' bucket. A refusal (4xx), a host whose terms
+    forbid automated access (netsafe.Forbidden, #857) or a PDF is None;
     a page cut at PAGE_CAP comes with why it is partial. Raises lit.SourceError when the answer was transient."""
     url = urllib.parse.urldefrag(url).url  # a fragment names a place on the page, not another page
     if m := BLOB.match(url):  # github.com renders a file from JSON a script reads: the raw file holds its text (#817)
         url = f"{RAW}{m.group(1)}/{m.group(2)}/{m.group(3)}"
     if not url.isascii() or any(ch.isspace() or not ch.isprintable() for ch in url):  # lit would blame the secrets
         return None, "the URL holds a non-ASCII, space or control character: percent-encode it"
+    if _pdf(url):  # a `not-a-paper` PDF (#857)
+        return document_text(client, url)
     try:
         body = client.fetch("fulltext", url)
     except lit.SourceError as exc:
@@ -916,11 +961,28 @@ def page_text(client: lit.Client, url: str) -> tuple[fulltext.FullText | None, s
             raise
         return None, str(exc).removeprefix("fulltext: ")
     if body.lstrip().startswith("%PDF"):
-        return None, "a PDF, not a page: cite the section of a paper's DOI or arXiv id instead"
+        return None, "a PDF, not a page: cite the section of a paper's DOI, arXiv id or PDF link (ending .pdf) instead"
     cut = f"the page was cut at {PAGE_CAP // 1_000_000} MB" if len(body.encode()) >= PAGE_CAP else ""
     if url.startswith(RAW):  # a file, not a page: all of it is text, however short
         return fulltext.from_text(body, url, kind="raw"), cut
     return fulltext.from_markup(body, url), cut
+
+
+def document_text(client: lit.Client, url: str) -> tuple[fulltext.FullText | None, str]:
+    """(the PDF at `url` as text, or None and why) for a `not-a-paper` claim (#857): fetched as dev lit fetches a
+    paper's copy (oa.read_copy: netsafe, the shared 'fulltext' bucket, fulltext's capped PDF subprocess), of any length,
+    and cached CACHE_DAYS beside dev lit's full texts. Raises lit.SourceError when the answer was transient."""
+    path = client.dir / "documents" / (hashlib.sha256(url.encode()).hexdigest()[:32] + ".json")
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        rec = json.loads(path.read_text())
+        if client.clock() - rec["t"] < lit.CACHE_DAYS * 86400:
+            return fulltext.from_record(rec), rec.get("none", "")
+    ft, why, _ = oa.read_copy(client._fetch_bytes, "fulltext", url, "", client._refused, least=1)
+    why = why.removeprefix(f"{url}: ")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    done = {"none": why} if ft is None else {"format": fulltext.FORMAT, **dataclasses.asdict(ft)}
+    netsafe.atomic_write(path, json.dumps({"t": client.clock(), **done}))
+    return ft, why
 
 
 def check_pages(
@@ -959,7 +1021,7 @@ def check_pages(
                 said.append((f"{c.where()}: the page could not be read ({why}): quote unchecked", False))
             elif why:  # read only in part: the quote may be in the missing end
                 said.append((f"{c.where()}: {why} and the quote is not in the part read: quote unchecked", False))
-            elif ft.kind != "raw" and (words := len(ft.whole().split())) < PAGE_MIN_WORDS:
+            elif ft.kind not in ("raw", "pdf") and (words := len(ft.whole().split())) < PAGE_MIN_WORDS:
                 said.append(
                     (
                         f"{c.where()}: the page's HTML holds {words} words of prose (rendered by its scripts?): "

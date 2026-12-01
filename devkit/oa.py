@@ -5,7 +5,8 @@ order and only while the ones before gave no full text. A repository or journal 
 paper is followed once to the copies its Highwire meta tags name (read_copy, #706). A copy whose site answers 403 or
 202 (a bot challenge) is named as refused, for a person to read in their own browser, and never fetched again by any
 other route; a figshare copy is read through figshare's API, which names an embargo (#712, tdm-compliance.md section
-8). Pure: lit.Client fetches through its shared buckets, backoff and cache.
+8). A copy on a host whose terms forbid automated access (netsafe.NO_AUTOMATED, that note's section 8.3) is never
+fetched: the fetch raises netsafe.Forbidden, named here (#857). Pure: lit.Client fetches through its shared buckets, backoff and cache.
 
 Rates, one machine-wide bucket each. Unpaywall's REST API (api.unpaywall.org/v2/<doi>?email=<contact>) asks for an
 email on every call and is "limited to 100,000 calls per day" (unpaywall.org/api/v2, as quoted by a web search
@@ -23,7 +24,8 @@ import re
 import urllib.parse
 from collections.abc import Callable
 
-from devkit import config, fulltext
+from devkit import config, fulltext, netsafe
+from devkit.arxivid import arxiv_link
 
 LOCATOR_RATES = {"unpaywall": (1.0, 1.0), "core": (0.1, 1.0), "figshare": (1.0, 1.0)}
 READER = 3  # bump when full_text may reach a copy it once found none for: a cached 'none' of an older one is re-read
@@ -79,6 +81,15 @@ def parse_core(body: str) -> list[tuple[str, str]]:
     return out
 
 
+def web_link(ident: str) -> str:
+    """`ident` when it is an http(s) link to a copy (a proceedings PDF, an NSF PAR copy, an author's page) rather than
+    an arXiv or DOI link, which name a paper to look up; else '' (#857)."""
+    link = ident.strip()
+    if not re.match(r"https?://", link, re.I) or re.match(r"https?://(?:dx\.)?doi\.org/", link, re.I):
+        return ""
+    return "" if arxiv_link(link) else link
+
+
 def text_source(url: str) -> tuple[str, str]:
     """(the bucket, the URL to fetch) for an open-access link: a PMC page becomes Europe PMC's JATS XML of it; arXiv
     keeps arXiv's bucket; a figshare item page becomes its record in figshare's API; any other host shares the
@@ -128,11 +139,13 @@ def read_copy(
     url: str,
     text: str,
     refused: Callable[[str], str | None],
+    least: int = fulltext.MIN_WORDS,
 ) -> tuple[fulltext.FullText | None, str, list[Copy]]:
     """(the full text of one candidate copy, else None and why not, and for a landing page the copies its meta tags
     name, to try next). `text` already in hand is read as is; else `url` is fetched through `fetch(bucket, url)`
-    (lit's shared buckets) unless `refused(url)` (netsafe.refused: its scheme, or a private host, #746) says why not.
-    A PDF, Europe PMC's XML or a page under fulltext.MIN_WORDS is not a paper."""
+    (lit's shared buckets) unless `refused(url)` (netsafe.refused: its scheme, or a private host, #746) says why not;
+    a host whose terms forbid automated access (netsafe.Forbidden, raised by the fetch, #857) is named so.
+    A PDF, Europe PMC's XML or a page under `least` words (fulltext.MIN_WORDS) is not a paper."""
     links: list[Copy] = []
     if text:
         ft: fulltext.FullText | None = fulltext.from_text(text, url)
@@ -141,7 +154,10 @@ def read_copy(
     elif src == "figshare" and not (url.startswith(FIGSHARE_API) or FIGSHARE_FILE.match(url)):
         return None, f"{url}: a figshare page that is not an item; only figshare's API is read", []
     else:
-        status, body = fetch(src, url)
+        try:
+            status, body = fetch(src, url)
+        except netsafe.Forbidden as exc:
+            return None, f"{url}: {exc}", []
         if status in REFUSED:
             return None, f"{url}: refused by the site (HTTP {status}); a person may read it in their own browser", []
         if status != 200:
@@ -157,7 +173,7 @@ def read_copy(
     if ft is None:
         why = f"over {fulltext.PDF_MAX_BYTES} bytes or over {fulltext.PDF_SECONDS:.0f} s to parse"
         return None, f"{url}: unreadable PDF (broken, {why})", []
-    if ft.words() >= fulltext.MIN_WORDS:
+    if ft.words() >= least:
         return ft, "", []
     return None, f"{url}: {ft.words()} words of text, not a full paper", links
 
