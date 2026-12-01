@@ -4,6 +4,100 @@ Notable changes of each release (a `vX.Y.Z` tag), newest first. A project moves 
 `uvx copier update`; read the entries between its pinned tag and the new one first. v0.1.0 to v0.1.4 predate this
 file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness/releases).
 
+## v0.1.23 (2026-12-01)
+
+A right-paper release. `dev lit read` and cite-check could read the wrong paper and check quotes against it. They now
+refuse an open-access copy that does not print the record's title or DOI. From an arXiv e-print they refuse a main
+.tex whose `\title` is not arXiv's title: 2108.04062's tarball held a different paper's draft. They refuse to contact
+hosts whose terms forbid automated access, on a redirect too. cite-check now treats a direct PDF link (proceedings, an
+author's copy, NSF PAR) as a paper's copy, and reads old-style arXiv ids (`math-ph/0609050`). An `Eq. N` locator is
+confirmed against the PDF about half the time now, up from almost never.
+
+### Upgrading a project
+Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. These can need
+attention:
+- **Re-check claims on the DOIs found to serve another paper's copy.** CORE files the repository records of papers
+  that cite a work under that work's DOI, and `dev lit read` took the first one. A full text is now kept only when its
+  title block prints the record's title as whole lines (case, accents, line breaks, hyphenation and markup folded),
+  the title in other words, or its main title with an author's surname. A copy that prints the DOI in that block,
+  or twice in its first 2,000 words, also counts. Any other copy is refused with `copy title mismatch: <host>`,
+  and the next copy is tried (CORE is asked for 3 works, not 1). Copies found wrong so far:
+  - `10.1137/1.9781611970777` (Boyd et al., the LMI book): a Kybernetika paper.
+  - `10.1214/aoms/1177703550` (James 1964): a 1995 DML-CZ paper.
+  - `10.1090/s0025-5718-1968-0226829-0` (Bareiss 1968): a Mathematics of Computation contents page.
+
+  A note with a SOURCED claim on any of these should have its quote re-read (`uv run dev lit read <doi> --find
+  '<quote>'`) and `uv run dev cite-check` re-run on it: the quote passed against the other text.
+  (#908, #917)
+- **The first reads after the update refetch, and may now refuse what they once served.** Each cached full text is
+  checked once against its record's title on its next read. One that fails is fetched again. A PDF or CORE text
+  cached without its title lines (one line per section) is re-read once. One whose record lookup does not answer is
+  served unchecked until it does. A cached 'no copy' answer is asked again (oa.READER 4). Every cached arXiv e-print is
+  refetched (eprint FORMAT 3). Each e-print also costs one arXiv API call for the paper's title, cached 7 days; an
+  empty answer is asked once more live, then raises `arXiv title unavailable`, which is transient and never cached.
+  So the first `dev lit read` and cite-check runs are slower. They can turn a quote that passed into a problem:
+  - `copy title mismatch`: the copy is another paper's;
+  - `source title mismatch: the main file X has \title '...', not arXiv's title '...'`: no .tex of the e-print
+    prints arXiv's exact title (normalised; one differing word or number is a different paper). The source is
+    refused, never guessed.
+
+  Until a stale copy is re-read, `dev research search` can still list it (#915). (#908, #917; #916, #923)
+- **cite-check refuses to fetch from hosts whose terms forbid automated access.** No devkit fetch contacts
+  wiley.com, sciencedirect.com, sciencedirectassets.com, elsevier.com, els-cdn.com, ssrn.com, dl.acm.org,
+  tandfonline.com or their subdomains, on the first URL or on any redirect hop. This holds for `dev lit read`,
+  `--page`, an open-access copy and a link check alike ([tdm-compliance.md](docs/research/tdm-compliance.md)
+  section 8.3). A link to one of these hosts is `not checked: <host> forbids automated access`, a note rather than
+  a dead link. A docs-page quote on one is a note (the page could not be read). A SOURCED paper claim whose only copy
+  is there has `no full text reachable`, a problem: cite the paper's DOI with an open copy, or a person reads it in a
+  browser. (#857, #901, #903)
+- **A SOURCED claim citing a direct PDF link alone is now a paper claim.** This covers a path ending `.pdf` or
+  `par.nsf.gov/servlets/purl/<n>`, in a citation that names no arXiv or DOI link. The claim needs a verbatim quote, a
+  locator and an `against:` line, and its quote is checked in that PDF (sections are approximate, as for any PDF).
+  `dev lit read <url>` reads such a link as that one copy, `--find` included. A PDF beside a DOI in the same citation
+  ("read in the [authors' PDF]") stays where the paper was read, not a second claim. A PDF that is no paper (a
+  licence, a policy, a site's terms) takes the `not-a-paper` tag: its quotes are checked against the PDF's text as a
+  docs page's are, with no locator or `against:` line. The tag is refused in a citation naming an arXiv id or a DOI.
+  An untouched line gets notes only. Editing one, or `cite-check --all`, fails a PDF-link claim that lacks these,
+  so tag licences and terms PDFs `not-a-paper`. (#857, #903)
+- **An `Eq. N` claim is confirmed by the PDF far more often.** An equation is the paper's Eq. N when exactly one
+  line on its page ends with the label `(N)`, and that line prints one of the equation's rows symbol by symbol in
+  the source's order. No other source equation may fit the line. Over 30 cached e-prints with a PDF, 123 of 235
+  Eq. locators were confirmed, up from 1, and none wrongly. A confirmed equation's quote is held to its LaTeX
+  cells. The rest still get the 'check the PDF page' note. (#889, #909)
+- **Old-style arXiv ids work everywhere.** `dev lit get/read/refs` (and `--source`, `--page`), cite-check, version
+  pins and read receipts accept `archive[.SC]/YYMMNNN[vN]` (`math-ph/0609050v2`, `hep-th/9901001`).
+  A subject class is dropped (`math.PR/0601001` is asked as `math/0601001`, the only form arXiv's API answers), so
+  all spellings share a cache and receipt key. cite-check had cut `abs/math-ph/0609050v2` to `0609050`. A bare arXiv
+  id beside an unlabelled link no longer counts as a number. (#850, #898)
+
+### Added
+- cite-check and `dev lit read` read a direct PDF link as a paper's copy, and the `not-a-paper` tag (above).
+  (#857, #903)
+- `devkit/arxivid.py`, one arXiv id grammar shared by lit, cite-check, eprint and receipts; `devkit/titlematch.py`,
+  the exact title comparison for e-prints. (#850, #898; #916, #923)
+
+### Fixed
+- `dev lit read --source` read the longest .tex of an e-print. For 2108.04062 that was a draft of another paper
+  ("Causal ImageNet..."), so source-checked quotes and numbers came from it. The main file is now chosen among files
+  with `\begin{document}`, ranked by a 00README toplevel declaration, then `\documentclass`, then `\input` count,
+  then a main/ms/paper name, then length; it must print arXiv's title. (#916, #923)
+- `dev lit read` and cite-check served CORE's first work for a DOI, which could be a paper citing it. (#908, #917)
+- The docs-page path of cite-check fetched any host, including those whose terms forbid automated access; a redirect
+  from an allowed link onto one was followed. (#857, #901, #903)
+- The read-receipt hook's budget test failed under load (50.1 ms against 50 ms). It is now a ratio to a calibration
+  measured in the same test (`python3 -c pass`, 31 interleaved pairs): CPU under 3.7 times, wall under 8 times. A
+  hook costing 3 times as much CPU still fails. (#907, #922)
+
+### Changed
+- `devkit/citecheck.py` was split below the 1,000-LOC ceiling: the quote-placement checks moved to
+  `devkit/citeplace.py` (citecheck 997 to 820 LOC). (#885, #896)
+
+### Research
+- `harness-gap-survey.md` v1.2: §8 compares google-research/harness2 and six peer harnesses with this one from their
+  code at pinned commits; §9 ranks what to adopt under a measured-evidence bar. harness2's one-step revision loop
+  becomes an experiment on research notes (#878). (#837, #875)
+- `agent-harness.md` §7's theorem-number entry states the equation rule and its measurement. (#889, #909)
+
 ## v0.1.22 (2026-12-01)
 
 A settings-safety and reading-accuracy release. `copier update` no longer touches a project's
