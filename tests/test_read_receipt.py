@@ -22,6 +22,7 @@ SECTION = "3.2 Results\nOn identical agent outputs the unsupported-citation rate
 
 def _module():
     spec = importlib.util.spec_from_file_location("read_receipt", SCRIPT)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -157,6 +158,7 @@ def test_the_log_is_per_branch_in_the_common_dir_and_devkit_reads_it_back(tmp_pa
     [path] = (cwd / ".git/devkit/receipts").iterdir()
     assert path.name == "feature%2F12-x.jsonl"
     log = receipts.read(path, "feature/12-x")
+    assert log.papers is not None
     [r] = log.papers[receipts.key("2607.00001")]
     assert (r.channel, r.heading, r.chars, r.text) == ("lit-section", "3.2 Results", len(SECTION), SECTION)
 

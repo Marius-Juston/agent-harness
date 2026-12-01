@@ -23,7 +23,9 @@ def paper() -> fulltext.FullText:
 
 
 def section(loc: str) -> str:
-    return paper().locate(loc)[1]
+    found = paper().locate(loc)
+    assert found is not None
+    return found[1]
 
 
 def head() -> str:
@@ -180,7 +182,7 @@ def test_check_notes_adds_the_receipt_notes_and_no_problem(tmp_path, monkeypatch
         ("Appendix A Prompts", "Appendix A", True),
         ("Results", "§3.2 Results", True),
         ("3.2 Results", "§Results", True),
-        ("3.2 Results", "§3", False),  # a child does not cover its parent
+        ("3.2 Results", "§3", False),  # a subsection does not cover its parent
         ("3.2 Results", "§3.21", False),
         ("7 Discussion", "§2.3", False),
         ("Appendix C", "§100", False),  # an appendix letter is no roman numeral

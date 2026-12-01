@@ -137,7 +137,7 @@ def _served(r: Receipt, loc: str, ft: "fulltext.FullText | None", quotes: tuple[
         return holds and bool(quotes)
     if not (covers(r.heading, loc) or covers(r.section, loc)):
         return False
-    found = ft and (ft.locate(r.section) or ft.locate(r.heading) or ft.locate(loc))
+    found = (ft.locate(r.section) or ft.locate(r.heading) or ft.locate(loc)) if ft else None
     return holds and (not found or r.chars >= FLOOR * len(found[1]))
 
 
