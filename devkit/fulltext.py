@@ -126,7 +126,8 @@ def _fold(s: str) -> str:
 # ---- verbatim matching ----
 
 DASHES = {ord(c): "-" for c in "‐‑‒–—−"}
-TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "­": None, "|": None}) | DASHES
+TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "­": None, "|": None, "$": None}) | DASHES
+LATEX_ESCAPE = re.compile(r"\\([%&_#$])")  # LaTeXML math reads as its alttext (#698), so 54% is '54\%' there (#763)
 GAP = re.compile(r"\s*(?:\.\.\.|…|\[[^\]]*\])\s*")  # an ellipsis or an editorial [insertion] in a quote
 
 
@@ -134,7 +135,10 @@ def normalise(s: str) -> str:
     """Compatibility forms (ligatures), one quote and dash style, table cell bars dropped, a hyphen between letters dropped (line-break
     hyphenation, 'well-known' = 'wellknown'), case folded, format characters (LaTeXML's zero-width spaces) and
     whitespace dropped: PDF and HTML text of the same sentence then compare equal. Digits keep their hyphens and the
-    space between them, so '3-5%' and '3 5' never read as '35'."""
+    space between them, so '3-5%' and '3 5' never read as '35'. A LaTeX escape of a plain character ('54\\%') reads as
+    the character and '$' (a math delimiter or currency sign) is dropped, so '$54\\%$' = '54%', but between two digits
+    it is a space ('5$10' is '5 10', never '510')."""
+    s = re.sub(r"(?<=\d)[\s$]*\$[\s$]*(?=\d)", " ", LATEX_ESCAPE.sub(r"\1", s))  # '5$10' keeps two numbers
     s = unicodedata.normalize("NFKC", s).translate(TRANSLATE)
     s = "".join(c for c in s if unicodedata.category(c) != "Cf")
     s = re.sub(r"(?<=[^\W\d])-\s*(?=[^\W\d])", "", s)
