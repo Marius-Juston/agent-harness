@@ -9,7 +9,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
-from hypothesis import assume, given, settings
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from devkit import citecheck, cli, eprint, fulltext, lit, titlematch
@@ -650,12 +650,44 @@ def test_source_reads_the_papers_own_main_file_and_refuses_a_tarball_of_another(
     assert eprint.read(client(tmp_path / "b", Net({}), L2_TITLE), ID) == (code, out)  # a definite 'none': cached
 
 
+def paper_tex(title: str, body: str = "x") -> str:
+    return f"\\documentclass{{article}}\\title{{{title}}}\\begin{{document}}{body}\\end{{document}}"
+
+
+COMPANIONS = [
+    ("Lower bounds for linear regression", "Upper bounds for linear regression"),
+    ("A Theory of Learning, Part I", "A Theory of Learning, Part II"),
+    (L2_TITLE, "Improved deterministic l2 robustness on CIFAR-100"),
+    ("On the convergence of Adam", "On the divergence of Adam"),
+    ("GPT-4", "GPT-5"),  # a short title: one character is another paper too
+]
+
+
+@pytest.mark.parametrize(("ours", "sibling"), COMPANIONS)
+def test_a_companion_papers_longer_draft_whose_title_differs_by_one_word_is_never_the_main_file(ours, sibling):
+    """Review round 1, Blocking 1: a ratio of 0.9 took `draft_other.tex` (the sibling title, longer) over `lb.tex`
+    (arXiv's exact title). One other word, number or numeral is another paper."""
+    files = {"lb.tex": paper_tex(ours), "draft_other.tex": paper_tex(sibling, "w " * 2000)}
+    assert eprint.choose(files, ours)[0] == "lb.tex"
+    main, _, why = eprint.choose({"draft_other.tex": files["draft_other.tex"]}, ours)
+    assert main == "" and why.startswith("source title mismatch") and sibling in why
+    assert not titlematch.same(titlematch.key(sibling), titlematch.key(ours))
+
+
+def test_the_title_latex_prints_is_the_last_one_set():
+    """Review round 1, nit: a file that sets another title after the paper's (or in a dead \\if branch) is refused."""
+    body = "\\begin{document}\\end{document}"
+    assert eprint.named("\\title{Other paper}\\title{Ours paper}" + body, "Ours paper")
+    assert not eprint.named("\\title{Ours paper}\\title{Other paper}" + body, "Ours paper")
+    assert not eprint.named("\\ifold\\title{Ours paper}\\else\\title{Other paper}\\fi" + body, "Ours paper")
+
+
 def test_a_source_cached_before_the_title_check_is_read_again(tmp_path):
-    """A cached record of FORMAT 1 may hold another paper's file: it is fetched again, then checked."""
+    """A cached record of an older FORMAT may hold another paper's file: it is fetched again, then checked."""
     net = Net({URL: (200, tar_gz({"old_main_file.tex": THEIRS.encode()}))})
     c = client(tmp_path, net, L2_TITLE)
     (tmp_path / "eprint").mkdir()
-    stale = {"t": c.clock(), "url": URL, "main": "old_main_file.tex", "nfiles": 1, "text": THEIRS}
+    stale = {"t": c.clock(), "format": 2, "url": URL, "main": "old_main_file.tex", "nfiles": 1, "text": THEIRS}
     (tmp_path / "eprint" / (hashlib.sha256(ID.encode()).hexdigest()[:32] + ".json")).write_text(json.dumps(stale))
     src, why = eprint.source(c, ID)
     assert src is None and "source title mismatch" in why and net.calls == [URL]
@@ -677,20 +709,51 @@ def test_a_title_arxiv_cannot_give_now_is_transient_and_not_cached(tmp_path):
     assert code == 1 and "try again later" in out and not list((tmp_path / "eprint").glob("*.json"))
 
 
-def test_the_main_file_has_a_documentclass_then_the_most_inputs_then_a_readme_or_main_name():
+@pytest.mark.parametrize("answer", ['<feed xmlns="http://www.w3.org/2005/Atom"></feed>', "<feed"], ids=["empty", "bad"])
+def test_an_empty_or_unreadable_title_answer_is_asked_again_never_cached_as_a_refusal(tmp_path, answer):
+    """Review round 1, Blocking 2: arXiv's API answers an empty feed now and then for a valid id; that was cached as
+    'source title mismatch' for 7 days, and the empty body in the shared cache kept it so."""
+    asked: list[str] = []
+    c = client(tmp_path, Net({URL: (200, paper())}))
+    c.get = lambda url, headers: (asked.append(url), (200, {}, answer))[1]
+    code, out = eprint.read(c, ID)
+    assert code == 1 and "arXiv title unavailable" in out and "try again later" in out, out
+    assert len(asked) == 2 and not list((tmp_path / "eprint").glob("*.json"))  # the cached body, then live
+    c.get = arxiv_api()
+    src, why = eprint.source(c, ID)
+    assert src is not None and src.main == "main.tex", why
+
+
+def test_a_00readme_toplevel_outranks_the_documentclass_the_input_count_and_the_length():
+    """A same-titled supplement with more \\input files, or a longer file, loses to the file arXiv's 00README names."""
+    main = "\\documentclass{article}\\title{T}\\begin{document}main\\end{document}"
+    supp = (
+        "\\documentclass{article}\\title{T}\\input{a}\\input{b}\\begin{document}supplement"
+        + "y" * 99
+        + "\\end{document}"
+    )
+    files = {"main.tex": main, "supp.tex": supp, "a.tex": "", "b.tex": ""}
+    assert eprint.choose(files, "T")[0] == "supp.tex"
+    readme = '{"sources": [{"filename": "main.tex", "usage": "toplevel"}, {"filename": "supp.tex", "usage": "ignore"}]}'
+    name, doc, _ = eprint.choose(files | {"00README.json": readme}, "T")
+    assert name == "main.tex" and "supplement" not in doc and "main" in doc
+    name, doc = eprint.document(files | {"00README.XXX": "supp.tex ignore\nmain.tex toplevel\n"})
+    assert name == "main.tex" and "supplement" not in doc
+    bare = {"main.tex": main.replace("\\documentclass{article}", ""), "supp.tex": supp}
+    assert eprint.document(bare | {"00README.json": readme})[0] == "main.tex"
+
+
+def test_the_main_file_has_a_documentclass_then_the_most_inputs_then_a_main_name():
     body = "\\begin{document}x\\end{document}"
     files = {"a.tex": body + "y" * 50, "b.tex": "\\documentclass{article}" + body}
-    assert eprint.document(files)[0] == "b.tex"
+    assert eprint.document(files) == ("b.tex", files["b.tex"])
     files = {
         "a.tex": "\\documentclass{article}" + body + "y" * 50,
         "b.tex": "\\documentclass{article}\\input{s}" + body,
     }
-    assert eprint.document(files | {"s.tex": ""})[0] == "b.tex"
+    assert eprint.document(files | {"s.tex": "S"}) == ("b.tex", "\\documentclass{article}S" + body)
     same = {"a.tex": "\\documentclass{article}" + body + "y" * 50, "main.tex": "\\documentclass{article}" + body}
-    assert eprint.document(same)[0] == "main.tex"
-    readme = '{"sources": [{"filename": "a.tex", "usage": "toplevel"}, {"filename": "main.tex", "usage": "ignore"}]}'
-    assert eprint.document(same | {"00README.json": readme})[0] == "a.tex"
-    assert eprint.document(same | {"00README.XXX": "main.tex ignore\na.tex toplevel\n"})[0] == "a.tex"
+    assert eprint.document(same) == ("main.tex", same["main.tex"])
     assert eprint.document({"old.tex": "\\documentstyle{article}" + body, "x.tex": body + "y" * 50})[0] == "old.tex"
 
 
@@ -708,6 +771,7 @@ def test_a_readme_is_read_from_the_tarball_but_is_not_a_tex_file():
         ("\\textsc{Sieve}: Fast\\\\ Pruning of \\emph{Large} Models", "Sieve: fast pruning of large models"),
         ("R\\'esum\\'e of Large Models\\footnote{Extended version.}", "Résumé of large models"),
         ("Self-Super-\nvised Learning of Everything", "Self-supervised learning of everything"),
+        ("Robustness on $\\ell_2$\\thanks{Code: \\url{x}}", "Robustness on l2"),
     ],
 )
 def test_a_title_in_latex_reads_as_arxivs(latex, meta):
@@ -724,7 +788,7 @@ def test_a_title_set_by_another_macro_or_a_papers_own_macro_is_read():
     assert eprint.titles("\\newcommand{\\title}{x}\\titlerunning{Short}\\title [A [b] {c}] {Long}") == ["Long"]
 
 
-WORDS = st.lists(st.text("abcdefghij", min_size=2, max_size=8), min_size=3, max_size=10)
+WORDS = st.lists(st.text("abcdefghij0123456789", min_size=1, max_size=8), min_size=1, max_size=10)
 
 
 @settings(max_examples=200, deadline=None)
@@ -732,16 +796,18 @@ WORDS = st.lists(st.text("abcdefghij", min_size=2, max_size=8), min_size=3, max_
 def test_a_title_matches_itself_through_case_line_breaks_and_hyphenation(words, data):
     k = data.draw(st.integers(0, len(words) - 1))
     broken = " ".join(words[:k]) + " \\\\\n " + " ".join(w.upper() for w in words[k:])
-    cut = data.draw(st.integers(1, len(words[0]) - 1))
+    cut = data.draw(st.integers(0, len(words[0])))
     hyphenated = words[0][:cut] + "-\n" + words[0][cut:] + broken[len(words[0]) :] if k else broken
     assert titlematch.same(titlematch.key(hyphenated), titlematch.key(" ".join(words)))
 
 
-@settings(max_examples=200, deadline=None)
-@given(words=WORDS, more=WORDS)
-def test_a_title_with_a_long_tail_of_other_words_is_another_paper(words, more):
-    """A paper whose title starts as another's ('X' and 'X: a survey of Y') is not that paper, once the tail is a
-    quarter of the title (titlematch.RATIO: a shorter difference is a stray macro or symbol's tolerance)."""
-    title, longer = " ".join(words), " ".join(words + more)
-    assume(len("".join(more)) * 4 >= len("".join(words)))
-    assert not titlematch.same(titlematch.key(longer), titlematch.key(title))
+@settings(max_examples=300, deadline=None)
+@given(words=WORDS, data=st.data())
+def test_a_title_with_one_word_swapped_added_or_dropped_is_another_paper(words, data):
+    """Review round 1, Blocking 1 and 3: one other word (Upper/Lower), number (10/100) or numeral (I/II) is another
+    paper, however long the title, and a short title is held to that too."""
+    title = " ".join(words)
+    i = data.draw(st.integers(0, len(words) - 1))
+    other = data.draw(st.text("abcdefghij0123456789", min_size=1, max_size=8).filter(lambda w: w != words[i]))
+    for changed in ([*words[:i], other, *words[i + 1 :]], [*words[:i], other, *words[i:]], words[:i] + words[i + 1 :]):
+        assert not titlematch.same(titlematch.key(" ".join(changed)), titlematch.key(title))

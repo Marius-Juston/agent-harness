@@ -45,7 +45,7 @@ MAX_MEMBERS = 10_000
 MAX_TEX = 5_000_000  # bytes of one .tex file
 MAX_TEXT = 20_000_000  # bytes of .tex files in all, and of the document once its \input files are resolved
 MAX_DEPTH = 20  # \input nesting
-FORMAT = 2  # of a cached record: 2 chose the main file by arXiv's title (#916), so 1's are read again
+FORMAT = 3  # of a cached record: 3's main file has arXiv's exact title (#916); an older record is read again
 MAX_README = 100_000  # bytes of a 00README, which names the main file
 README = {"00README.json", "00README.XXX", "00README"}
 MAIN_NAMES = {"main", "ms", "paper", "article", "manuscript"}  # a main file's usual names: a late tie-break
@@ -198,10 +198,11 @@ def document(tex_files: dict[str, str]) -> tuple[str, str]:
 
 def choose(tex_files: dict[str, str], title: str) -> tuple[str, str, str]:
     """(the main file's name, its resolved text, why there is none) of an e-print's files (#916). The main file has
-    `\\begin{document}`; of several, one with `\\documentclass`, then the one resolving the most \\input files, then
-    the one a 00README names toplevel or named main.tex (ms, paper ...), then the longest. With `title` (arXiv's), the
-    main file's \\title must name it (titles()), or a file whose \\title does is taken; none does: 'source title
-    mismatch'. A tarball can hold another paper's draft beside the paper's own (2108.04062), the longer of the two."""
+    `\\begin{document}`; of several, the one a 00README declares toplevel (arXiv's own word on it), then one with
+    `\\documentclass`, then the one resolving the most \\input files, then one named main.tex (ms, paper ...), then the
+    longest. With `title` (arXiv's), the best-ranked file whose \\title is that title (named()) is taken; none is:
+    'source title mismatch'. A tarball can hold another paper's draft beside the paper's own (2108.04062), the longer
+    of the two, or a companion paper's, whose title differs by one word."""
     clean = {name: strip_comments(text) for name, text in tex_files.items() if name.endswith(".tex")}
     top = _toplevel(tex_files)
     ranked = []
@@ -210,8 +211,8 @@ def choose(tex_files: dict[str, str], title: str) -> tuple[str, str, str]:
             used: set[str] = set()
             whole = _resolve(text, posixpath.dirname(name), clean, 0, {name}, [MAX_TEXT], used)
             stem = posixpath.splitext(posixpath.basename(name))[0].lower()
-            hint = name in top or (not top and stem in MAIN_NAMES)
-            ranked.append(((CLASS.search(whole) is not None, len(used), hint, len(whole)), name, whole))
+            rank = (name in top, CLASS.search(whole) is not None, len(used), stem in MAIN_NAMES, len(whole))
+            ranked.append((rank, name, whole))
     if not ranked:
         return "", "", "no .tex file has \\begin{document}"
     ranked.sort(key=lambda r: r[0], reverse=True)
@@ -221,7 +222,7 @@ def choose(tex_files: dict[str, str], title: str) -> tuple[str, str, str]:
         if named(whole, title):
             return name, whole, ""
     _, name, whole = ranked[0]
-    said = next(iter(titles(whole)), "")
+    said = next(reversed(titles(whole)), "")
     has = f"\\title {' '.join(said.split())[:120]!r}" if said else "no \\title"
     return "", "", f"source title mismatch: the main file {name} has {has}, not arXiv's title {title!r}"
 
@@ -232,28 +233,28 @@ NOTE = re.compile(r"\\(?:thanks|footnote)\*?\s*(?:\[[^\]]*\])?\s*\{")
 
 
 def titles(doc: str) -> list[str]:
-    """The LaTeX of each title `doc` sets (`\\title`, `\\icmltitle`): the argument, not \\title[short]{long}'s short
-    form, without its \\thanks or \\footnote."""
+    """The LaTeX of each title `doc` sets (`\\title`, `\\icmltitle`), in order: the argument, not
+    \\title[short]{long}'s short form, without its \\thanks or \\footnote."""
     found = []
     for m in TITLE.finditer(doc):
         at = _past_option(doc, m.end())
         if at < len(doc) and doc[at] == "{" and (body := _group(doc, at + 1)) is not None:
             found.append(_drop_notes(body))
-        if len(found) >= 20:
-            break
     return found
 
 
 def named(doc: str, title: str) -> bool:
-    """`doc` sets `title` (arXiv's) as its own: one of its titles() reads as it, with the paper's macros if need be."""
-    want = titlematch.key(title)
+    """`doc` sets `title` (arXiv's) as its own: the last of its titles(), the one LaTeX prints, reads as it, with the
+    paper's macros if need be. Both branches of an `\\ifx ... \\else ... \\fi` are kept, so a dead branch's title set
+    later refuses: never a guess."""
     said = titles(doc)
-    if any(titlematch.same(titlematch.key(t), want) for t in said):
-        return True
     if not said:
         return False
+    want = titlematch.key(title)
+    if titlematch.same(titlematch.key(said[-1]), want):
+        return True
     _, conv = _contexts(_user_macros(doc))
-    return any(titlematch.same(titlematch.key(t, lambda s: _text(conv, s)), want) for t in said)
+    return titlematch.same(titlematch.key(said[-1], lambda s: _text(conv, s)), want)
 
 
 def _past_option(text: str, at: int) -> int:
@@ -715,27 +716,35 @@ def _fetch(c: lit.Client, aid: str) -> dict:
     tex, why = files(blob)
     if why:
         return {"none": f"{url}: {why}"}
-    main, doc, why = choose(tex, "")
-    if not main:
+    first, doc, why = choose(tex, "")
+    if not first:
         return {"none": f"{url}: {why}"}
-    body = doc[doc.find(BEGIN_DOC) :]
-    if "\\includepdf" in body and not re.search(r"\\(?:section|begin\{(?:table|equation|align|algorithm))", body):
+    main, text, why = choose(tex, _arxiv_title(c, aid))
+    if _wraps_pdf(text if main else doc):  # the file read, or the one a refusal names
         return {"none": f"{url}: the e-print wraps a PDF (\\includepdf), no LaTeX to read"}
-    title = _arxiv_title(c, aid)
-    main, doc, why = choose(tex, title) if title else ("", "", f"source title mismatch: arXiv gives no title for {aid}")
     if not main:
         return {"none": f"{url}: {why}"}
-    return {"url": url, "main": main, "nfiles": sum(n.endswith(".tex") for n in tex), "text": doc}
+    return {"url": url, "main": main, "nfiles": sum(n.endswith(".tex") for n in tex), "text": text}
+
+
+def _wraps_pdf(doc: str) -> bool:
+    body = doc[doc.find(BEGIN_DOC) :]
+    return "\\includepdf" in body and not re.search(r"\\(?:section|begin\{(?:table|equation|align|algorithm))", body)
 
 
 def _arxiv_title(c: lit.Client, aid: str) -> str:
-    """arXiv's title for `aid` (its version's, when pinned), which the main file's \\title must match (#916). Raises
-    lit.SourceError when arXiv does not answer now."""
-    try:
-        papers = lit.parse_arxiv(c.fetch("arxiv", META.format(aid)))
-    except (ValueError, ET.ParseError) as exc:
-        raise lit.SourceError(f"arxiv: unreadable answer ({type(exc).__name__})") from None
-    return papers[0].title if papers else ""
+    """arXiv's title for `aid` (its version's, when pinned), which the main file's \\title must match (#916). arXiv's
+    API answers an empty feed now and then for a valid id: that, or an unreadable answer, is asked again live (the
+    shared cache keeps the body), and twice is transient. Raises lit.SourceError ('arXiv title unavailable')."""
+    why = "an empty answer"
+    for live in (False, True):
+        try:
+            papers = lit.parse_arxiv(c.fetch("arxiv", META.format(aid), live=live))
+        except (ValueError, ET.ParseError) as exc:
+            papers, why = [], f"an unreadable answer ({type(exc).__name__})"
+        if papers:
+            return papers[0].title
+    raise lit.SourceError(f"arXiv title unavailable for {aid} ({why})")
 
 
 def read(c: lit.Client, ident: str, section: str = "") -> tuple[int, str]:
