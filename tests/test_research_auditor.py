@@ -65,3 +65,15 @@ def test_a_numeric_claim_is_held_only_after_its_body_section_is_read_and_reporte
 
 def test_the_auditor_stays_within_its_word_budget():
     assert checks.measured_words()["plugins/harness-ops/agents/research-auditor.md"] <= 600
+
+
+def test_a_read_from_plot_claim_is_checked_on_its_rendered_page_and_an_imprecise_value_is_blocking():
+    """#772: a value read off a figure has no text to re-read, so the auditor renders the cited page (#700's
+    `dev lit read --page`) and reads the figure itself; a value off by more than the precision the note states is a
+    wrong number, so Blocking."""
+    _, body = frontmatter.read(AUDITOR)
+    sample = body.split("\n2. ", 1)[1].split("\n3. ", 1)[0]
+    read = next(x for x in sample.splitlines() if "re-read" in x)
+    assert "`read-from-plot`" in read and "`uv run dev lit read <id> --page <n>`" in read and "read the figure" in read
+    blocking = next(x for x in body.splitlines() if x.startswith("- **Blocking**"))
+    assert "`read-from-plot` value off by more than its stated precision" in blocking
