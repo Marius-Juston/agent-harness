@@ -32,8 +32,8 @@ attention:
   prints a WARN line when it is missing (`apt install poppler-utils` / `brew install poppler`) and nothing else
   needs it. It runs under a time and memory limit, since the PDF is untrusted input. (#700, #771)
 - **New `[tool.devkit] papers_dir` (default: `papers` under the research notes directory).** One TOML extraction
-  card per paper lives there (`uv run dev research card`). A card outside it is refused and its file name must be the paper's slug. A
-  project with no cards needs no change. (#728, #789)
+  card per paper lives there (`uv run dev research card`). A card outside it is refused and its file name must be
+  the paper's slug. A project with no cards needs no change. (#728, #789)
 - **The read-receipt hook arrives with the plugin.** harness-ops adds a fail-open `PostToolUse` hook on
   `Bash|WebFetch|mcp__arxiv__.*`. It logs only paper reads (a Bash line that is exactly one `dev lit read <id>`, a
   WebFetch of an arXiv, doi.org or publisher `/doi/` URL, the arxiv MCP's read tools) with the text they served, to
@@ -60,10 +60,10 @@ attention:
 - `dev lit read <id> --page N` and a `read-from-plot` tag: a value read off a figure is never quote-checked, but a
   caption quote it carries is. (#700, #771)
 - `dev research card` checks a per-paper extraction card (design, population, effects with intervals, limitations,
-  not reported, conflicts) or prints its blind view for a second reader. A SOURCED claim may cite
-  `card [e1, lim1]` linked to the paper's card instead of an inline quote; cite-check then checks the card's schema, each
-  field's quote in the full text, and the claim's own words against the card. A changed card re-checks the notes
-  citing it. (#728, #789)
+  not reported, conflicts) or prints its blind view for a second reader. A SOURCED claim may cite `card [e1, lim1]`
+  linked to the paper's card instead of an inline quote; cite-check then checks the card's schema, each field's
+  quote in the full text, and the claim's own words against the card. A changed card re-checks the notes citing
+  it. (#728, #789)
 - cite-check checks a SOURCED quote cited to a docs or web page against the page's raw HTML, not WebFetch's model
   extract. (#703, #734)
 - `dev lit read` follows a landing page's `citation_pdf_url` / `citation_fulltext_html_url` one hop, prefers a
