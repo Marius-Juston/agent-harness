@@ -35,8 +35,10 @@ CODE_RED_TID = (7815.6, 13934.6, 17544.5)
 # Caumartin et al. 2026, arXiv 2607.11046v1, Table 2 (§4.2): representation footprints in MTok, (ROLESUM, RAW).
 FOOTPRINT = {"LCA": (9.9, 102.9), "SWE": (39.7, 830.0)}
 
-# Kauhanen et al. 2021 (SANER), Tables I and II (§VI): file-granularity missed fault rate %, raw and adjusted.
+# Kauhanen et al. 2021 (SANER), Tables I and II (§VI): file-granularity missed fault rate %, raw and adjusted, and
+# Table I's file-granularity test set size (% of the suite) and suite size (tests).
 KAUHANEN = {"Flask": (2.43, 2.09), "Rich": (0.00, 0.00), "Python-rsa": (2.25, 1.60)}
+KAUHANEN_FILE_SET = {"Flask": (32.46, 487), "Rich": (14.13, 391), "Python-rsa": (26.00, 94)}
 
 # Bhola et al. 2026, "Code Isn't Memory", arXiv 2606.22417v1, Table IV (§6.1): $/solved (SC-ON, SC-OFF, OpenCode).
 DOLLARS_PER_SOLVE = (2.30, 2.84, 2.92)
@@ -62,6 +64,12 @@ def main() -> None:
         print(f"representations: {ds} raw source / role summaries = {raw / role:.1f}x")
     for p, (raw, adj) in KAUHANEN.items():
         print(f"rts python: {p} file-level missed faults {raw}% raw, {adj}% adjusted")
+    sizes = [s for s, _ in KAUHANEN_FILE_SET.values()]
+    tests = [n for _, n in KAUHANEN_FILE_SET.values()]
+    print(
+        f"rts python: file-level selection ran {min(sizes)}-{max(sizes)}% of suites of {min(tests)}-{max(tests)} tests"
+    )
+    print(f"rts python: max raw file-level missed faults {max(r for r, _ in KAUHANEN.values())}%")
     on, off, oc = DOLLARS_PER_SOLVE
     print(f"index: $/solved SC-ON vs OpenCode -{100 * (1 - on / oc):.0f}%, vs SC-OFF -{100 * (1 - on / off):.0f}%")
 
