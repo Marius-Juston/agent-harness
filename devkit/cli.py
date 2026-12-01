@@ -17,6 +17,7 @@ from devkit import (
     autopilot,
     board,
     branches,
+    cards,
     checks,
     citecheck,
     code,
@@ -416,7 +417,7 @@ def build() -> Parser:
     x.add_argument("-n", type=int, default=reuse.DEFAULT_N, help=f"candidates (max {reuse.MAX_N})")
     x.add_argument("--json", action="store_true", help="JSON to paste into a research note")
     x.add_argument("--allow-copyleft", action="store_true", help="the owner allows strong copyleft (gate G5)")
-    r = sub.add_parser("research", help="research notes: new, search")
+    r = sub.add_parser("research", help="research notes: new, search, card")
     rs = r.add_subparsers(dest="sub", required=True)
     x = rs.add_parser(
         "search",
@@ -429,6 +430,7 @@ def build() -> Parser:
     x.add_argument("slug")
     x.add_argument("--title", required=True)
     x.add_argument("--issue", default="?")
+    cards.add_arguments(rs.add_parser("card", help="check a per-paper extraction card, or print its blind view (#728)"))
     x = sub.add_parser("gotcha", help="append a one-line lesson to the .claude/rules file scoped to a path")
     x.add_argument("path", help="the file or directory the lesson is about")
     x.add_argument("lesson", nargs="+")
@@ -594,6 +596,14 @@ def _changed_lines(paths: list[Path]) -> dict[Path, set[int]]:
     return citecheck.changed_lines(diff, [root() / f for f in untracked], root(), paths)
 
 
+def _changed_cards() -> list[Path]:
+    """The extraction cards (#728) the branch added or changed since the merge base with main, committed or not."""
+    base, cards_glob = checks.merge_base(), f"{config.get().papers_dir}/*.toml"
+    out = checks.git("diff", "--name-only", base or "HEAD", "--", cards_glob, check=False).splitlines()
+    out += checks.git("ls-files", "--others", "--exclude-standard", "--", cards_glob).splitlines()
+    return [root() / f for f in sorted(set(out)) if (root() / f).exists()]
+
+
 def _changed_notes() -> list[Path]:
     base = checks.merge_base()
     notes = f"{config.get().research_dir}/*.md"
@@ -689,18 +699,21 @@ def run(a: argparse.Namespace) -> int:
         case "autopilot":
             return autopilot.run(a.dry_run)
         case "cite-check":
+            edited = [] if a.paths else _changed_cards()  # a changed card checks the notes citing it
             paths = [Path(p) for p in a.paths] or _changed_notes()
-            if not paths:
+            notes_dir = sorted((root() / config.get().research_dir).glob("*.md"))
+            paths += [p for p in citecheck.citing(notes_dir, edited) if p.resolve() not in {x.resolve() for x in paths}]
+            if not paths and not edited:
                 print("no research notes changed (pass paths to check others)")
                 return 0
             changed = None if a.all else _changed_lines(paths)
-            n, problems, notes = citecheck.check_notes(paths, a.offline_ok, changed=changed)
+            n, problems, notes = citecheck.check_notes(paths, a.offline_ok, changed=changed, cards_changed=edited)
             for line in problems:
                 print(f"FAIL {line}")
             for line in notes:
                 print(f"note {line}")
             print(f"RESULT: {n} citations in {len(paths)} note(s), {len(problems)} problem(s)")
-            return 1 if problems or n == 0 else 0
+            return 1 if problems or (paths and n == 0) else 0
         case "lit":
             return run_lit(a)
         case "reuse":
@@ -711,6 +724,8 @@ def run(a: argparse.Namespace) -> int:
             pool = research.units(root() / config.get().research_dir, papers, root(), scratch=a.scratch)
             hits = research.search_cached(pool, query, a.n, state_dir("research-search") / "lengths.json")
             print(research.render(hits, query))
+        case "research" if a.sub == "card":
+            return cards.run(a)
         case "research":
             path = root() / config.get().research_dir / f"{a.slug}.md"
             if path.exists():

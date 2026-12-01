@@ -25,7 +25,9 @@ algorithm is held to that environment's cells in the arXiv e-print's LaTeX, colu
 Each such claim also records one search for contrary findings or failed replications on an `against:` line (#592). A
 SOURCED quote on a docs or web page is checked against the page's raw HTML, not a model's extract of it (check_pages,
 #703). An arXiv or DOI link in body text whose citation carries no label, in a sentence holding a number, is a claim
-no rule above sees: it is reported too (unlabelled, #725).
+no rule above sees: it is reported too (unlabelled, #725). A claim citing fields of a per-paper extraction card
+(`card [e1, lim1](papers/<paper>.toml)` in its citation) needs no quote of its own: the card's quotes are checked in
+the paper instead, and the claim's numbers against the fields it cites (check_cards, devkit.cards, #728).
 """
 
 import concurrent.futures
@@ -45,11 +47,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 
-from devkit import backoff, diffparse, eprint, fulltext, lit, netsafe
-from devkit.paths import state_dir
+from devkit import backoff, cards, config, diffparse, eprint, fulltext, lit, netsafe
+from devkit.paths import root, state_dir
 
 CACHE_DAYS = 14
 UA = "agent-harness-devkit-citecheck/0.1 (research verification; mailto:noreply@example.invalid)"
@@ -289,6 +291,8 @@ def check_notes(
     changed: "dict[Path, set[int]] | None" = None,
     sources: "LatexSource | None" = None,
     pages: "PageSource | None" = None,
+    papers: Path | None = None,
+    cards_changed: Collection[Path] = (),
 ) -> tuple[int, list[str], list[str]]:
     """(links checked, problems, notes) for the given markdown files, then each SOURCED paper claim's quote against
     the full text from `texts` (default: dev lit's cached reader), and a claim at a table, equation or algorithm
@@ -378,8 +382,12 @@ def check_notes(
     found = [c for p in paths for c in claims(p, p.read_text(encoding="utf-8"))]
     on_pages = [c for p in paths for c in claims(p, p.read_text(encoding="utf-8"), pages=True)]
 
+    edited = {p.resolve() for p in cards_changed}
+
     def strict(c: Claim) -> bool:
-        return changed is None or bool(c.lines() & changed.get(c.path, set()))
+        """A claim on a changed line, or citing a changed card: the card is its evidence (#728)."""
+        touched = bool(c.card) and (c.path.parent / c.card).resolve() in edited
+        return changed is None or touched or bool(c.lines() & changed.get(c.path, set()))
 
     for p in paths:
         for line, last, url in unlabelled(p, p.read_text(encoding="utf-8")):
@@ -392,6 +400,15 @@ def check_notes(
                 problems.append(bad)
             else:
                 notes.append(f"{bad} {UNTOUCHED}")
+        held = {n for c in found if c.path == p and c.card for n in range(c.line, max(c.line, c.last) + 1)}
+        for line in stray_cards(p.read_text(encoding="utf-8"), held):
+            bad = f"{p.name}:{line}: a card is cited outside a SOURCED paper citation: cite it beside the paper's link"
+            (problems if changed is None or line in changed.get(p, set()) else notes).append(bad)
+
+    cited = {(c.path.parent / c.card).resolve() for c in found if c.card}
+    for path in sorted(edited - cited):  # a changed card no checked note cites: its schema and check C still run
+        card = cards.load(path)
+        problems += [f"{path.name}: {x}" for x in card.problems or cards.check_values(card)]
 
     if (found or on_pages) and texts is None:
         client = lit.client()
@@ -403,6 +420,9 @@ def check_notes(
         notes += said
     if found and texts is not None:
         more, said, counts = check_quotes(found, texts, lenient, strict, sources)
+        problems += more
+        notes += said
+        more, said = check_cards(found, texts, lenient, strict, sources, papers)
         problems += more
         notes += said
         for c in found:
@@ -483,15 +503,22 @@ class Claim:
     last: int = 0  # the claim's paragraph or list item ends on this line (0: on `line`)
     against: str | None = None  # what follows `against:` in the claim's paragraph or on the line after it
     against_line: int = 0  # the line it sits on (0: none); an edit there touches the claim
+    card: str = ""  # the extraction card its citation links (#728), as written
+    fields: tuple[str, ...] = ()  # the card's field ids it cites
+    words: str = ""  # with a card: the claim's own words, whose numbers check B holds to the fields
+    field: str = ""  # a card field's quote (check_cards): its id, named in place of a line
+    of: str | None = None  # a card field's kind of claim, whatever its wording (None: its wording decides)
 
     def lines(self) -> set[int]:
         return set(range(self.line, max(self.line, self.last) + 1)) | ({self.against_line} - {0})
 
     def where(self) -> str:
-        return f"{self.path.name}:{self.line}: {self.url}"
+        return f"{self.path.name}:{self.field or self.line}: {self.url}"
 
     def kind(self) -> str:
         """'numeric', 'method' or 'limitation' when the claim is one (the abstract cannot back it), else ''."""
+        if self.of is not None:
+            return self.of
         text = NOT_A_FINDING.sub(" ", self.context)
         for name, rx in (("numeric", NUMERIC), ("method", METHOD), ("limitation", LIMITATION)):
             if rx.search(text):
@@ -593,6 +620,7 @@ class _Link(typing.NamedTuple):
     before: str  # where a quote outside the citation is looked for
     words: str  # the claim's own words: what decides its kind
     label: str
+    tail: str  # the citation after its part, up to the next paper link: where a `; card [...]` part sits
 
 
 def _prepared(text: str) -> tuple[str, dict[int, tuple[str, bool]]]:
@@ -660,7 +688,10 @@ def _links(text: str, pages: bool = False) -> Iterator[_Link]:
                 words = fulltext.LOCATOR.sub(" ", LINK.sub(" ", block[s:e]))
             labelled = LABEL.findall(LINK.sub(" ", block[s:e]))
             label = (labelled or (list(labels) if len(labels) == 1 and not pages else [""]))[0]
-            yield _Link(line, last, block, m, group is not None, block[s:e], before, words, label)
+            nxt = min(
+                [y.start() for y in links[i + 1 :] if group and y.start() < group[1]] or [group[1] if group else e]
+            )
+            yield _Link(line, last, block, m, group is not None, block[s:e], before, words, label, block[e:nxt])
 
 
 def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
@@ -674,7 +705,7 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
             pages and (not x.grouped or any(_paper(y.group(2)) for y in LINK.finditer(x.part)))
         ):
             continue
-        seg = LINK.sub(" ", x.part)
+        seg = CARD.sub(" ", LINK.sub(" ", x.part))
         url = x.link.group(2).rstrip(".,;")
         ax, doi = ARXIV.search(url), DOI.search(url)
         # an arXiv id keeps its pinned version, so the quote is checked in that version's text (#701)
@@ -690,8 +721,20 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
         at = next((n for n in range(line, last + 2) if n in against and (n <= last or not against[n][1])), 0)
         said = against[at][0] if at else None
         where = ", ".join(loc) if PLOT in tags else loc[0] if loc else ""  # a figure and its page, both kept
-        found.append(Claim(path, line, url, ident, where, quote, f"{quote} {x.words}", tags, last, said, at))
+        card = None if pages else CARD.search(x.part + x.tail)
+        ids = tuple(i.strip() for i in card.group(1).split(",") if i.strip()) if card else ()
+        claim = Claim(path, line, url, ident, where, quote, f"{quote} {x.words}", tags, last, said, at)
+        found.append(dataclasses.replace(claim, card=card.group(2), fields=ids, words=x.words) if card else claim)
     return found
+
+
+CARD = re.compile(r"\bcard[ \t]+\[([^\]]*)\]\(([^()\s]+\.toml)\)")  # `card [e1, lim1](papers/<paper>.toml)` (#728)
+
+
+def stray_cards(text: str, held: set[int]) -> list[int]:
+    """The lines of `text` citing a card outside the lines in `held` (those of SOURCED paper claims with a card)."""
+    text = CODE.sub(_blank, _prepared(text)[0])
+    return sorted({n for m in CARD.finditer(text) if (n := text.count("\n", 0, m.start()) + 1) not in held})
 
 
 # #725: an arXiv or DOI link in body text with no label, beside a number, is a claim that escapes every quote rule. A
@@ -829,7 +872,7 @@ def _judge(
     `soft` when given (lenient), approximate checks to `notes`. `src`: the LaTeX source (or None and why) of a claim
     at a table, equation or algorithm, held to that environment's cells (_in_cells)."""
     if not c.quote:
-        return [f"{c.where()}: SOURCED claim on a paper has no verbatim quote"], False
+        return ([] if c.card else [f"{c.where()}: SOURCED claim on a paper has no verbatim quote"]), False
     if not c.locator and "abstract-only" not in c.tags:
         return [f"{c.where()}: the quote has no locator (§3.2, Table 2, p. 7 or abstract)"], False
     if short := fulltext.too_short(c.quote):
@@ -899,6 +942,81 @@ def _placed(c: Claim, ft: fulltext.FullText, notes: list[str]) -> list[str]:
             return [msg]
         notes.append(msg + " (PDF section bounds are approximate)")
     return []
+
+
+# ---- extraction cards (#728) ----
+
+
+# A card field located at the abstract is refused when the full text is reachable, by its kind, not by its wording
+# (a digit-free effect is still an effect); a conflict at the abstract is the abstract disagreeing with the body.
+CARD_KINDS = {
+    "effect": "numeric",
+    "population": "numeric",
+    "design": "method",
+    "limitation": "limitation",
+    "conflict": "",
+}
+
+
+def citing(notes: Iterable[Path], edited: Collection[Path]) -> list[Path]:
+    """The notes among `notes` that cite one of the `edited` card files."""
+    want = {p.resolve() for p in edited}
+    return [
+        n
+        for n in notes
+        if want and any((n.parent / m.group(2)).resolve() in want for m in CARD.finditer(n.read_text(encoding="utf-8")))
+    ]
+
+
+def check_cards(
+    found: list[Claim],
+    texts: TextSource,
+    lenient: bool = False,
+    strict: Callable[[Claim], bool] = lambda c: True,
+    sources: LatexSource | None = None,
+    papers: Path | None = None,
+) -> tuple[list[str], list[str]]:
+    """(problems, notes) for the claims citing a card: the card's schema and check C, each field's quote in the paper
+    as check_quotes holds a note's own quotes (check A), and the claim's numbers against its fields (check B). A card
+    lives under `papers` (default: [tool.devkit] papers_dir); its own problems are strict when a claim citing it is."""
+    problems: list[str] = []
+    notes: list[str] = []
+    by_card: dict[Path, list[Claim]] = {}
+    for c in found:
+        if c.card:
+            by_card.setdefault((c.path.parent / c.card).resolve(), []).append(c)
+    if by_card and papers is None:
+        papers = root() / config.get().papers_dir
+    for path, cs in by_card.items():
+        take = next((c for c in cs if strict(c)), cs[0])
+        if not path.is_file():
+            for c in cs:
+                _route([f"{c.where()}: card {c.card} not found"], c, strict, problems, notes)
+            continue
+        card = cards.load(path)
+        bad = card.problems or cards.check_values(card)
+        if papers is not None and not path.is_relative_to(papers.resolve()):
+            bad = [*bad, f"a card lives in {papers} ([tool.devkit] papers_dir), one per paper"]
+        _route([f"{path.name}: {x}" for x in bad], take, strict, problems, notes)
+        if card.problems:
+            continue
+        quoted = [
+            Claim(path, 0, card.url(), card.ident(), at, q, q, frozenset(), field=f.id, of=CARD_KINDS[f.kind])
+            for f in card.fields.values()
+            for at, q in f.located()
+        ]
+        more, said, _ = check_quotes(quoted, texts, lenient, lambda _, t=take: strict(t), sources)
+        problems += more
+        notes += said
+        for c in cs:
+            _route(
+                [f"{c.where()}: {x}" for x in cards.check_claim(card, c.fields, c.words, c.ident)],
+                c,
+                strict,
+                problems,
+                notes,
+            )
+    return problems, notes
 
 
 # ---- quotes against a docs or web page (#703) ----
