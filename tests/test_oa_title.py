@@ -200,6 +200,14 @@ def test_a_copy_cached_when_front_matter_was_one_line_is_read_again():
         "LINEAR MATRIX INEQUALITIES IN SYSTEM AND CONTROL THEORY\nStephen Boyd Laurent El Ghaoui\n1 Intro\n" + BODY
     )
     assert oa.names_paper(fresh, BOOK, "", ["Stephen Boyd"])
+    # even an old record whose lines happen to pass: a Frontiers commentary cached so passed as the paper it
+    # comments on, through the heading that names that paper (measured in a lit cache, review round 1 of #908)
+    commentary = fulltext.FullText("https://x.org/c.pdf", "pdf", [("", "GENERAL COMMENTARY Dang J (2016) Commentary"),
+                                   (EGO, BODY), ("REFERENCES", "")])  # fmt: skip
+    assert oa.names_paper(commentary, EGO, "")
+    record = lambda i: (Paper(EGO, "10.1177/1745691616652873", ["Martin S. Hagger"]), [])  # noqa: E731
+    assert oa.checked("10.1177/1745691616652873", commentary, record) is False
+    assert oa.checked(BOOK_DOI, fresh, lambda i: (Paper(BOOK, BOOK_DOI, ["Stephen Boyd"]), [])) is True
 
 
 class Paper:

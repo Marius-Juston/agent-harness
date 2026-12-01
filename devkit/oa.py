@@ -223,6 +223,8 @@ def checked(ident: str, ft: fulltext.FullText, lookup: Callable[[str], tuple[Any
     read again, once."""
     if arxiv_parts(ident) or from_doi(ident) or web_link(ident) or text_source(ft.url)[0] == "arxiv":
         return True
+    if ft.kind in fulltext.APPROXIMATE and ft.sections and "\n" not in ft.sections[0][1]:
+        return False  # parsed before from_text kept the front matter's lines: no title line to find, so read again
     paper, _ = lookup(ident)
     return None if paper is None else names_paper(ft, paper.title, paper.ids.get("doi", ""), paper.authors)
 
