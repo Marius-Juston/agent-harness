@@ -188,6 +188,15 @@ DOC = "\\begin{document}\n\\section{One}\n%s\n\\section{Two}\n%s\n\\end{document
             "\\declaretheorem[numberwithin=section]{theorem}\\declaretheorem[name=Lemma, sibling=theorem]{lemma}",
             {"Theorem": ["1.1", "2.1"], "Lemma": ["1.2", "2.2"]},
         ),
+        (  # thmtools' synonyms of numberwithin, sibling and name
+            "\\declaretheorem[parent=section]{theorem}\\declaretheorem[title=Hilfssatz, numberlike=theorem]{lemma}",
+            {"Theorem": ["1.1", "2.1"], "Hilfssatz": ["1.2", "2.2"]},
+        ),
+        (
+            "\\declaretheorem[within=section]{theorem}\\declaretheorem[heading=Hilfssatz, sharenumber=theorem]{lemma}",
+            {"Theorem": ["1.1", "2.1"], "Hilfssatz": ["1.2", "2.2"]},
+        ),
+        ("\\declaretheorem[numbered=no]{theorem}\\declaretheorem[numbered=yes]{lemma}", {"Lemma": ["1", "2"]}),
         ("\\documentclass{llncs}", {"Theorem": ["1", "2"], "Lemma": ["1", "2"]}),
         ("\\documentclass[envcountsame]{llncs}", {"Theorem": ["1", "3"], "Lemma": ["2", "4"]}),
         ("\\documentclass[envcountsect]{llncs}", {"Theorem": ["1.1", "2.1"], "Lemma": ["1.1", "2.1"]}),
@@ -199,6 +208,90 @@ DOC = "\\begin{document}\n\\section{One}\n%s\n\\section{Two}\n%s\n\\end{document
 def test_statements_number_as_their_declarations_say(preamble, want):
     body = "\\begin{theorem}A.\\end{theorem}\\begin{lemma}B.\\end{lemma}\\begin{proof}C.\\end{proof}"
     assert numbered(preamble + DOC % (body, body)) == want
+
+
+THM_LEMMA = "\\newtheorem{theorem}{Theorem}\\newtheorem{lemma}{Lemma}"
+BODY = "\\begin{theorem}A.\\end{theorem}\\begin{lemma}B.\\end{lemma}"
+
+
+@pytest.mark.parametrize(
+    ("preamble", "one", "two", "proven", "doubted"),
+    [
+        # review round 1 (#887): each a counter feature the walk does not model, once numbered with confidence
+        (THM_LEMMA + "\\setcounter{theorem}{4}", BODY, BODY, {"Lemma": ["1", "2"]}, "\\setcounter{theorem}"),
+        (THM_LEMMA + "\\addtocounter{theorem}{1}", BODY, BODY, {"Lemma": ["1", "2"]}, "\\addtocounter{theorem}"),
+        (THM_LEMMA, BODY + "\\stepcounter{theorem}", BODY, {"Lemma": ["1", "2"]}, "\\stepcounter{theorem}"),
+        (THM_LEMMA, BODY + "\\refstepcounter{theorem}", BODY, {"Lemma": ["1", "2"]}, "\\refstepcounter{theorem}"),
+        ("\\newtheorem{theorem}{Theorem}[chapter]\\newtheorem{lemma}[theorem]{Lemma}", BODY, BODY, {}, "chapter"),
+        (THM_LEMMA + "\\numberwithin{theorem}{chapter}", BODY, BODY, {"Lemma": ["1", "2"]}, "within chapter"),
+        ("\\usepackage{mythms}\\newtheorem{lemma}[theorem]{Lemma}", BODY, BODY, {}, "shares the counter theorem"),
+        (
+            "\\newtheorem{theorem}{Theorem}[section]\\newaliascnt{lemma}{theorem}\\newtheorem{lemma}[lemma]{Lemma}",
+            BODY,
+            BODY,
+            {},
+            "\\newaliascnt",
+        ),
+        (
+            THM_LEMMA + "\\renewcommand{\\thetheorem}{\\Alph{theorem}}",
+            BODY,
+            BODY,
+            {"Lemma": ["1", "2"]},
+            "\\thetheorem",
+        ),
+        (THM_LEMMA + "\\def\\thetheorem{\\Roman{theorem}}", BODY, BODY, {"Lemma": ["1", "2"]}, "\\thetheorem"),
+        (
+            "\\declaretheorem[numbered=unless unique]{theorem}\\declaretheorem{lemma}",
+            BODY,
+            BODY,
+            {"Lemma": ["1", "2"]},
+            "unless unique",
+        ),
+        (
+            "\\newtheorem{theorem}{Theorem}[section]\\newtheorem{lemma}{Lemma}\\setcounter{section}{2}",
+            BODY,
+            BODY,
+            {"Lemma": ["1", "2"]},
+            "section's number is set by hand",
+        ),
+        (
+            THM_LEMMA + "\\newcommand{\\mainresult}{\\begin{theorem}A.\\end{theorem}}",
+            BODY,
+            "\\mainresult",
+            {"Lemma": ["1"]},
+            "a macro opens theorem",
+        ),
+        # thm-restate: the restated \mainthm* in section Two keeps Theorem 1's number, so later ones would shift
+        (
+            THM_LEMMA,
+            "\\begin{restatable}{theorem}{mainthm}A.\\end{restatable}" + BODY,
+            "\\mainthm*" + BODY,
+            {},
+            "restatable",
+        ),
+        ("\\documentclass[envcountsame]{svproc}", BODY, BODY, {}, "svproc class's envcountsame"),
+    ],
+)
+def test_a_counter_the_walk_cannot_prove_numbers_nothing_and_says_why(preamble, one, two, proven, doubted):
+    """The principle (#887): a number is called the paper's only when the walk can prove it."""
+    tex = preamble + DOC % (one, two)
+    assert numbered(tex) == proven
+    src = eprint.parse(tex, EPRINT)
+    assert doubted in src.doubt("Theorem") + src.doubt("Lemma")
+    for kind in ("Theorem", "Lemma"):
+        assert (src.find(f"{kind} 1") is not None) == (kind in proven)
+
+
+def test_a_float_or_equation_counter_set_by_hand_numbers_none_of_them():
+    """The same class for floats and equations (#887's pre-existing finding): \\setcounter{equation}{4} makes the
+    next one Eq. 5, which the walk never claimed to be Eq. 1."""
+    tex = "\\setcounter{equation}{4}" + DOC % (
+        "\\begin{equation}x\\end{equation}\\begin{table}\\caption{T}\\end{table}",
+        "",
+    )
+    src = eprint.parse(tex, EPRINT)
+    assert src.find("Eq. 1") is None and src.find("Eq. 5") is None and src.find("Table 1") is not None
+    assert "\\setcounter{equation}" in src.doubt("Eq.")
 
 
 def test_a_named_statement_keeps_its_name_and_never_takes_a_float_number():
@@ -287,10 +380,10 @@ def client(tmp_path, answers) -> lit.Client:
     )
 
 
-def eprint_blob() -> bytes:
+def eprint_blob(tex: str = HUSTER_TEX) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
-        data = HUSTER_TEX.encode()
+        data = tex.encode()
         info = tarfile.TarInfo("ms.tex")
         info.size = len(data)
         tar.addfile(info, io.BytesIO(data))
@@ -391,3 +484,25 @@ def test_a_number_neither_numbering_has_is_named_with_the_sources():
     head, note = eprint.placed(huster(), "", html(), "Theorem 7")
     assert head is None and f"({EPRINT} numbers no Theorem 7)" in note
     assert eprint.placed(huster(), "", html(), "Table 1") == (None, "")
+
+
+def test_a_counter_the_walk_cannot_prove_never_says_cite_and_lit_read_prints_the_htmls_statement(tmp_path):
+    """Huster's source with its theorem counter set by hand: the HTML's numbering decides, with a note sending the
+    agent to the PDF page and no 'cite' (#887); lit read prints the HTML's statement, never a guessed one."""
+    tex = HUSTER_TEX.replace("\\begin{document}", "\\setcounter{theorem}{3}\\begin{document}")
+    src = eprint.parse(eprint.document({"ms.tex": tex})[1], EPRINT, "ms.tex", 1)
+    assert all(k != "Theorem" for k, *_ in eprint.pairs(src, html()))
+    for loc in ("Theorem 1", "Theorem 4.1", "Theorem 4"):
+        head, note = eprint.placed(src, "", html(), loc)
+        assert "cite" not in note and "does not prove its theorem numbers: \\setcounter{theorem}" in note
+        assert "--page N" in note and head == ("Theorem 4.1" if loc == "Theorem 4.1" else None)
+    assert eprint.placed(src, "", html(), "Lemma 2") == ("Lemma 2", "")  # its own counter is still proven
+    c = client(tmp_path, {EPRINT: (200, eprint_blob(tex)), HTML_URL: (200, HUSTER_HTML.encode())})
+    code, out = eprint.read_statement(c, ID, "Theorem 4.1")
+    assert code == 0 and "does not prove" in out.splitlines()[0] and "2k" in out and "\\begin{theorem}" not in out
+    code, out = eprint.read_statement(c, ID, "Theorem 1")
+    assert code == 1 and "does not prove" in out and "\\begin{theorem}" not in out
+    problems, notes, _ = citecheck.check_quotes(
+        [claim("Theorem 4.1")], lambda _id: (html(), ""), sources=lambda _id: (src, "")
+    )
+    assert problems == [] and len(notes) == 1 and "--page N" in notes[0] and "cite" not in notes[0]
