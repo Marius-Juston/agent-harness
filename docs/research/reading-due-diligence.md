@@ -1,6 +1,6 @@
 # Research: Making research agents actually read papers
 
-Status: v1.2 (2026-12-01). Issue: #708; §4.3.1 added by #726 (the planted-error rerun on 2 notes after #742); §4.4.2 added by #728 (the card pilot). Two research rounds (six round files) and a blind planted-error pilot; synthesis.
+Status: v1.3 (2026-12-01). Issue: #708; §4.3.1 added by #726 (the planted-error rerun on 2 notes after #742); §4.4.2 added by #728 (the card pilot); §2.1.1 (#727) and §4.2.2 (#729) re-measure reading and receipts on live runs. Two research rounds (six round files) and a blind planted-error pilot; synthesis.
 Labels: SOURCED = cited and fetched; VERIFIED = measured in this repo (script named); BELIEVED = judgment; ASSUMED = unchecked premise.
 Search coverage: `discovery 2026-11-30: OK, partial (s2 down; openalex answered)` (the worst line, on 5 of 24 searches in r2 and in r3 and G1; every other search answered `OK (openalex, s2 answered)`). note: 3 of the 5 snowballed extraction DOIs had no reachable full text (one used `abstract-only`, two only through a secondary review); two human-factors papers (surgical checklists, alert overrides) are abstract-only context in r3.
 Companions: [lit-search-quality.md](lit-search-quality.md) §10 (#698, tables and math), [tdm-compliance.md](tdm-compliance.md) §7-8 (abstract-only claims, refused copies), [research-eval.md](research-eval.md) (known-answer eval), [researcher-effort.md](researcher-effort.md) (researcher cost).
@@ -36,7 +36,9 @@ only after reading its body section, re-measured by a planted-error rerun on 2 n
 (#701, 0 extra API calls); (4) backfill the 135 claims with the strict rule after (1), about 280 k tokens
 (#556-#567, #597-#599, #732); (5) the researcher names, before reading, the exact values the claim needs (outcome-specific extraction),
 judged against a generic named-field baseline and by the re-measured read share (#727); (6) extraction cards with a blind second reader, adopted only if they beat the auditor on the pilot (#728; not adopted: the bar is not shown under the protocol, and cards cost 1.6-7.0 times as much with false alarms from card omissions, §4.4.2);
-(7) read receipts last, as a note (#729). No PDF parser joins devkit's core (#730 measures whether one should).
+(7) read receipts last, as a note (#729; it stays a note: 19 % of section notes were false over 13 runs, §4.2.2). After #741 the
+in-run full-text share of newly cited papers rose to 59 % [52, 65] over 25 runs, at a median of 1 section a paper
+(§2.1.1; the rise is not attributable to #741 alone). No PDF parser joins devkit's core (#730 measures whether one should).
 
 ## 1. Question and scope
 
@@ -85,6 +87,48 @@ WebFetch of a PDF or arXiv HTML page, or `pdftotext` (VERIFIED, [transcripts.py]
 - Section locators are mostly unearned: in a claim-level replay, 0 of 18 claims located at a section, table or page had
   that section served before writing; only 20 of 186 claims (11 %) followed a read that served the paper's own text
   (VERIFIED, [receipts_replay.py](_scratch/reading-due-diligence/scripts/receipts_replay.py)).
+
+#### 2.1.1 Re-measured after #741 (#727)
+
+The same measure, over the researcher runs that started after #741 merged (2026-11-30T23:32Z) and ended before
+2026-12-01T18:00Z: 47 runs in 3 projects (23 here, 13 and 11 in two others), 25 of which newly cited a paper (VERIFIED,
+[remeasure.py](_scratch/reading-due-diligence/scripts/remeasure.py), output
+[remeasure_2026-12-01.txt](_scratch/reading-due-diligence/scripts/remeasure_2026-12-01.txt)). It imports
+transcripts.py unchanged. It adds `dev lit read --find` and `--page` as kinds of their own, and both variants are shown.
+
+| Slice | Runs | Newly cited | Full text in-run (Wilson 95 %) | Abstract or metadata only | No read in-run | Exactly one section or passage, of full-text-read papers |
+|---|---|---|---|---|---|---|
+| r1 baseline, all (§2.1) | 38 | 256 | 61 (24 % [19, 29]) | 179 (70 %) | 16 (6 %) | 29 of 61 (48 %); median 2 |
+| After #741, all | 25 | 203 | 119 (59 % [52, 65]) | 70 (34 %) | 8 (4 %) | 69 of 119 (58 % [49, 66]); median 1, mean 1.76, max 7 |
+| After #741, this repository | 13 | 57 | 41 (72 % [59, 82]) | 13 (23 %) | 1 (2 %) | 27 of 41; median 1 |
+| After #741, other project P1 | 10 | 141 | 74 (52 % [44, 61]) | 57 (40 %) | 6 (4 %) | 42 of 74; median 1 |
+| After #741, other project P2 | 2 | 5 | 4 (80 % [38, 96]) | 0 | 1 | 0 of 4; median 3 |
+| After #741, issue mode | 21 | 174 | 90 (52 % [44, 59]) | 70 (40 %) | 8 (5 %) | 50 of 90; median 1 |
+| After #741, round mode | 4 | 29 | 29 (100 % [88, 100]) | 0 | 0 | 19 of 29; median 1 |
+
+- The in-run full-text share rose from 24 % to 59 %, +35 points (Newcombe 95 % [+26, +43]). Papers within a run are
+  not independent, so a run-clustered bootstrap (10,000 resamples of the 25 runs) gives the wider interval [37, 85].
+  Its lower bound still clears r1's upper bound of 29 %. No full-text read in the window was a WebFetch answer alone,
+  and crediting id-less full-text reads raises the share to at most 64 % (VERIFIED, same script).
+- Every one of the 47 runs made a full-text call (median 17 a run), against 24 of 68 runs with none in r1. 15 of the 25
+  citing runs read every paper they newly cited in full text; 1 read none (VERIFIED).
+- Depth did not rise. A full-text-read paper got a median of 1 distinct section or passage, against 2 in r1, and 58 %
+  got exactly one, against 48 % (VERIFIED). More papers get one section read; the reading per paper is no deeper.
+- `--find` was called 0 times and `--page` 56 times; counting them as full-text reads changes no number above
+  (VERIFIED).
+- Attribution is not identifiable. The window also holds #742 (the auditor blocks on a wrong number and reads before
+  it holds), the quote backfills (#556-#567, #597-#599, #732), lead prompts that ask for quotes, and #512's quote rule
+  on every touched line. Any of these could move the share, and the runs are not randomised against #741's wording.
+  So "#741's wording raised the read share" is BELIEVED at most; "the share rose after #741" is VERIFIED.
+- Which harness the runs had: none had v0.1.22. This repository's runs load the plugin from its main checkout
+  (BELIEVED: the plugin registry lists 0.1.20 here, which lacks #741's text, yet the measuring run's own instructions
+  carry it). That checkout pulled #741 at 2026-11-30T23:40Z, before this repository's first run in the window, #851's
+  PDF numbering at 2026-12-01T15:29Z and v0.1.22 at 15:51Z; no run here started after 15:29Z. P1 pins v0.1.21, with
+  #741 and without #851 or #862's `--find`. P2 had v0.1.21's plugin (it logged receipts from 06:11Z) until v0.1.22's
+  install at 16:48Z, after all its runs started (VERIFIED from the plugin registry, the main branch's reflog and the
+  tag dates). So v0.1.22's PDF-numbering and `--find` changes are not measured here; the 0 `--find` calls agree.
+- Most of P2's 11 runs backfilled quotes on papers their notes already cited, so only 2 of them newly cite a paper and
+  P2 adds little to the measure.
 
 ### 2.2 Auditors
 
@@ -319,7 +363,7 @@ The backfill of all 135 parsed claims under the strict rule needs about 98 secti
 section of 685 words), 94 outlines (66 k) and 131 `against:` searches (124 k): about 280 k tokens of tool output, 1-5
 researcher runs (VERIFIED sizes, ASSUMED 4 characters a token, [backfill.py](_scratch/reading-due-diligence/scripts/backfill.py)).
 
-#### 4.2.1 What #729 shipped, and the measurement still to run
+#### 4.2.1 What #729 shipped, and how it is measured
 
 - **The hook.** `plugins/harness-ops/scripts/read_receipt.py` runs on `PostToolUse` for `Bash|WebFetch|mcp__arxiv__.*`.
   For each paper read it appends one line to `<git-common-dir>/devkit/receipts/<branch>.jsonl`. The line holds the
@@ -350,10 +394,50 @@ researcher runs (VERIFIED sizes, ASSUMED 4 characters a token, [backfill.py](_sc
     log.
   - The run ends with a count line: quotes on unfetchable papers held by a read's text, and located claims with a read
     that served their section.
-- **The measurement (not run yet).** Over the next 10 researcher runs, take each run's section notes. Then look in the
+- **The measurement.** Over the next 10 researcher runs, take each run's section notes. Then look in the
   run's transcripts, the lead's included, for a read that served the noted section. A note with such a read is a
   false note: the read happened, but the log missed it. Record the false share here. Promote section notes to a local
   FAIL only if at most 1 in 10 is false (ASSUMED threshold, r2 §6).
+
+#### 4.2.2 The measurement: about 1 in 5 section notes is false, so no FAIL (#729)
+
+[receipts_live.py](_scratch/reading-due-diligence/scripts/receipts_live.py) joins the live receipt logs
+(`<git-common-dir>/devkit/receipts/*.jsonl` in the three projects) to the researcher transcripts of §2.1.1's window by
+`tool_use_id` (output: [receipts_live_2026-12-01.txt](_scratch/reading-due-diligence/scripts/receipts_live_2026-12-01.txt),
+counts only). Its window holds 46 runs; §2.1.1 counts 47 with one more run that the transcript parser alone admits.
+For each SOURCED claim a run wrote at a section, table, figure or page, it applies cite-check's own judge
+(`devkit.receipts._served`, with its 80 % floor and the quote) twice. Once to the receipts of the note's branch up to
+the run's end, as cite-check would. Once to the reads in the run's and its lead's transcripts, the tool result
+standing for the served text. A note with no logged read serving it is a section note; it is false when a
+transcript read served it. The hook's scope is replayed from the version the runs had installed (v0.1.21).
+
+- **The hook itself drops nothing.** 28 runs started with the hook on; the 18 earlier runs in this repository had no
+  receipts yet. In those 28 runs every call in the hook's scope was logged: 146 of 146 (100 %, [97, 100]) (VERIFIED,
+  receipts_live.py).
+- **Its scope misses most reads.** Out of scope were 279 `dev lit read` lines piped into more than one filter or into
+  a program, 268 lines with several reads, 161 loops, 55 `--page` renders, 39 WebFetches of non-paper URLs and 36
+  `pdftotext` calls (VERIFIED). These are refused by design (§4.2.1: the output may hold another command's text).
+- **Section notes, as the logs stood (variant A).** 282 located claims in 22 runs. 141 sat on a branch with no log at
+  all, where cite-check prints one "no read receipts" line instead of per-claim notes. The other 141 were in 13 runs:
+  138 got a section note, and **26 of 138 were false (19 %, Wilson [13, 26])**. 7 of the 13 runs had at least one
+  false note, and one run held 15 of the 26. Of the 112 true notes, 39 were on a paper with no read of it anywhere
+  (VERIFIED, receipts_live.py). Crediting `pdftotext` of the paper as a whole-text read changes nothing (variant B).
+- **With this repository's wider hook scope (variant C, simulated).** v0.1.22's hook also logs a read piped into one
+  plain filter (#836). Replaying the transcripts as if it had been installed puts 265 of the 282 claims on a branch
+  with a log. 258 get a note and **48 of 258 are false (19 %, [14, 24])**, in 12 of 19 runs (VERIFIED, simulated).
+  So the wider scope covers more claims at the same false share: the misses are mostly loops and lines with several
+  reads.
+- **Verdict.** The threshold is at most 1 false note in 10. Both lower bounds (13 % and 14 %) sit above 10 %, so the
+  bar is not met under either scope over at least 10 runs. Section notes stay notes, and a local FAIL is not warranted
+  (VERIFIED counts; the threshold itself is ASSUMED, r2 §6).
+- **Bounds on the measure.** The truth side counts only the run's and the lead's reads, not a sibling subagent's on
+  the same branch, so a few notes counted true may be false (the log side found 2 claims served by another agent's
+  read). It applies the same 80 % floor and quote test as cite-check, so a `| head` read is not a served read on
+  either side. The window has no run with v0.1.22 installed (§2.1.1), so variant C is a replay, not a live
+  measurement.
+- **What would cut false notes.** Have `dev lit read` write its own receipt, at the point where it knows the paper and
+  the text it served, so a loop or several reads in one line still log each read; the hook then keeps only the MCP and
+  WebFetch reads. This is a design proposal (BELIEVED), filed as #913 with its own re-measure.
 
 ### 4.3 Does the auditor catch errors? The blind pilot (G2)
 
@@ -693,7 +777,7 @@ auditor. The share of cited papers that are PDF-only is unknown (#730).
   conditions with the source: the auditor's forced re-read (#726), and cards' check B (#728).
 - **Receipts last vs "the pilot's misses were coverage."** Receipts measure coverage, but the cheaper forcing function
   is the auditor's own rule (hold no numeric claim without its body section) plus cite-check's full coverage. Receipts
-  stay a note until their false-refusal rate is known (#729).
+  stay a note: about 1 in 5 section notes was false over 13 runs (§4.2.2, #729).
 - **"Add a second reader" vs "two readers agreeing is not proof."** A second reader helps when it is blind to the draft
   and answers open questions; discordances are settled against the source, not by vote (§3.3, §3.4).
 - **Cards vs the contrarian "keep only checks that read the source."** Cards are accepted only with machine checks A-C
@@ -774,8 +858,10 @@ prompt changes with no new reading cost.
    tooling stays as an opt-in.
 7. **Read receipts as a note (#729, P3).** Value: checkable text for 21 of 58 received quotes on papers `dev lit`
    cannot fetch, and section-read evidence; expected direct catches of r1's errors 0 of 4. Promote to a local FAIL only
-   if at most 1 in 10 refusals over 10 researcher runs is false (ASSUMED threshold). The hook and the notes have
-   shipped; the 10-run measurement is pending (§4.2.1).
+   if at most 1 in 10 refusals over 10 researcher runs is false (ASSUMED threshold). **Outcome (§4.2.2): stays a
+   note.** 26 of 138 section notes were false (19 %, [13, 26]) over 13 runs with a log, and 48 of 258 (19 %, [14, 24])
+   with v0.1.22's wider scope replayed. The hook logged 146 of 146 calls in its scope; the misses are reads it refuses
+   by design (loops, several reads in one line).
 8. **Tables, math and PDF-only papers: finish the in-flight work, add no parser.** #718 (agent docs name `dev lit read
    --source`), #719, #720, #723 and #731 (precision of #699's source check), #700 (rendered page for PDF-only papers),
    #706 (full-text reach: 16 % of sampled papers read with tables and math intact today), #712 (refused copies), #703
@@ -795,7 +881,8 @@ self-attested checklist or card without a machine or blind check; a parser depen
   10 of the plants body-only). Run-to-run variance on one note is unmeasured.
 - Extraction evidence is from clinical systematic reviews; the Annals numbers were read in the medRxiv preprint.
   Transfer to CS papers is ASSUMED.
-- Transcripts cover 5 projects, 2026-10-21 to 2026-11-30, and credit only in-run reads.
+- Transcripts cover 5 projects, 2026-10-21 to 2026-11-30, and credit only in-run reads; the re-measures (§2.1.1,
+  §4.2.2) add 3 projects' runs from 2026-11-30T23:32Z to 2026-12-01T18:00Z, none with v0.1.22 installed.
 
 ## Sources
 
@@ -837,12 +924,13 @@ Parser data (r3 §A): OmniDocBench, olmocr, marker and GROBID READMEs and benchm
 - [ ] Blind the answer keys from the auditor (#655): in #726 the keys sat in the session scratchpad that run D wrote into (§4.3.1) DONE WHEN the next planted run keeps its keys in a directory the auditor cannot list or write, or denies that path in the run's permissions, and the void check confirms no call named it
 - [ ] #701 arXiv version pin DONE WHEN cite-check notes an unversioned or outdated arXiv link and checks the quote against the pinned version
 - [ ] #732 and #556-#567, #597-#599 backfill DONE WHEN strict `--all` reports 0 problems on each note
-- [ ] #727 researcher names the claim's own targets (outcome-specific extraction, generic field list as the baseline) DONE WHEN the transcript measure over at least 10 new runs is recorded against 24 % [19, 29]
+- [x] #727 researcher names the claim's own targets (outcome-specific extraction, generic field list as the baseline) DONE WHEN the transcript measure over at least 10 new runs is recorded against 24 % [19, 29] (59 % [52, 65] over 25 runs, §2.1.1)
 - [x] #728 extraction cards DONE WHEN checks A-C ship with tests and cards are scored on #726's 18 plants against the auditor alone (scored, not adopted: §4.4.2)
 - [ ] Before any card rerun: check B skips note-local labels and compares number forms and rounding; a card records every number its paper's abstract states; the writer reads no pilot section of this note and not r2-audit-pilot.md DONE WHEN a rerun flags at most 3 of 24 controls by check B, counts the writer's and the readers' cost in its bar, and its writer transcript names no pilot section
 - [ ] A card rerun scores natural (unkeyed) errors in both arms, not only plants (here the card arm caught Repo2Skill-Evo, Nygard and Fluri, which the cardless run held, two of them contaminated) DONE WHEN the rerun's protocol lists the natural errors known before the run and reports catches of them per arm
 - [ ] Read Buscemi et al. 2006 ([Single data extraction generated more errors than double data extraction in systematic reviews](https://doi.org/10.1016/j.jclinepi.2005.11.010)) in full as the human base rate for a second extractor DONE WHEN §3.4 states its design, effect and time cost with a verbatim quote, and the blind reader's cost-benefit in §4.4.2 is restated against it
-- [ ] #729 read receipts as a note DONE WHEN the false-refusal rate over 10 researcher runs is recorded
+- [ ] #913 `dev lit read` writes its own receipt DONE WHEN a re-run of receipts_live.py over at least 10 runs with it installed reports the false section-note share beside 19 % [13, 26]
+- [x] #729 read receipts as a note DONE WHEN the false-refusal rate over 10 researcher runs is recorded (26 of 138, 19 % [13, 26], over 13 runs: no FAIL, §4.2.2)
 - [ ] #730 PDF-only share and parser head-to-head DONE WHEN at least 10 PDF-only papers are scored cell by cell
 - [ ] #731 Table check and a table's own label DONE WHEN a prose quote naming "Table N" falls back to the full text with a note
 - [ ] #736 unnumbered paragraph headings DONE WHEN a quote under one passes its numbered parent's locator

@@ -1,0 +1,167 @@
+window 2026-11-30T23:32:53Z .. 2026-12-01T18:00:00Z; researcher runs 47; per project {'P1': 13, 'P2': 11, 'H': 23}
+modes {'issue': 41, 'round': 6}
+paper-reading calls: {'section': 802, 'whole': 11, 'pdf_fetch': 8, 'search_text': 74, 'pdftotext': 76, 'outline': 464, 'abstract': 102, 'download': 30, 'web_fetch': 34, 'find': 0, 'page': 56, 'meta': 114, 'search': 232, 'citecheck': 418}
+full-text calls per run: median 17, runs with none 0/47
+
+######## r1 definition: researcher runs that newly cited a paper: 25 of 47
+
+all: runs 25; newly cited papers 203
+  full text read in-run 119/203 (59 % [52, 65])
+  outline only 6/203 (3 % [1, 6]); abstract/landing only 70/203 (34 % [28, 41])
+  no read of that id in-run 8/203 (4 % [2, 8])
+  only full-text read a WebFetch (a model's answer): 0; without them 119/203 (59 % [52, 65])
+  upper bound crediting id-less full-text reads: 130/203 (64 % [57, 70])
+  run-clustered bootstrap 95 % interval of the pooled share: [37, 85]
+  difference from r1's 61/256: +35 points [+26, +43] (Newcombe)
+  per-run share: median 1.00; runs at 0: 1; at 1: 15
+  distinct sections/passages per full-text-read paper: median 1, mean 1.76, max 7; exactly 1: 69/119 (58 % [49, 66]) (r1: 29/61, median 2, max 6)
+
+project H: runs 13; newly cited papers 57
+  full text read in-run 41/57 (72 % [59, 82])
+  outline only 2/57 (4 % [1, 12]); abstract/landing only 13/57 (23 % [14, 35])
+  no read of that id in-run 1/57 (2 % [0, 9])
+  only full-text read a WebFetch (a model's answer): 0; without them 41/57 (72 % [59, 82])
+  upper bound crediting id-less full-text reads: 46/57 (81 % [69, 89])
+  run-clustered bootstrap 95 % interval of the pooled share: [40, 95]
+  difference from r1's 61/256: +48 points [+34, +59] (Newcombe)
+  per-run share: median 1.00; runs at 0: 1; at 1: 8
+  distinct sections/passages per full-text-read paper: median 1, mean 1.85, max 7; exactly 1: 27/41 (66 % [51, 78]) (r1: 29/61, median 2, max 6)
+
+project P1: runs 10; newly cited papers 141
+  full text read in-run 74/141 (52 % [44, 61])
+  outline only 4/141 (3 % [1, 7]); abstract/landing only 57/141 (40 % [33, 49])
+  no read of that id in-run 6/141 (4 % [2, 9])
+  only full-text read a WebFetch (a model's answer): 0; without them 74/141 (52 % [44, 61])
+  upper bound crediting id-less full-text reads: 80/141 (57 % [48, 65])
+  run-clustered bootstrap 95 % interval of the pooled share: [28, 89]
+  difference from r1's 61/256: +29 points [+19, +38] (Newcombe)
+  per-run share: median 1.00; runs at 0: 0; at 1: 6
+  distinct sections/passages per full-text-read paper: median 1.0, mean 1.62, max 5; exactly 1: 42/74 (57 % [45, 67]) (r1: 29/61, median 2, max 6)
+
+project P2: runs 2; newly cited papers 5
+  full text read in-run 4/5 (80 % [38, 96])
+  outline only 0/5 (0 % [0, 43]); abstract/landing only 0/5 (0 % [0, 43])
+  no read of that id in-run 1/5 (20 % [4, 62])
+  only full-text read a WebFetch (a model's answer): 0; without them 4/5 (80 % [38, 96])
+  upper bound crediting id-less full-text reads: 4/5 (80 % [38, 96])
+  run-clustered bootstrap 95 % interval of the pooled share: [50, 100]
+  difference from r1's 61/256: +56 points [+13, +73] (Newcombe)
+  per-run share: median 0.75; runs at 0: 0; at 1: 1
+  distinct sections/passages per full-text-read paper: median 3.0, mean 3.50, max 6; exactly 1: 0/4 (0 % [0, 49]) (r1: 29/61, median 2, max 6)
+
+issue mode: runs 21; newly cited papers 174
+  full text read in-run 90/174 (52 % [44, 59])
+  outline only 6/174 (3 % [2, 7]); abstract/landing only 70/174 (40 % [33, 48])
+  no read of that id in-run 8/174 (5 % [2, 9])
+  only full-text read a WebFetch (a model's answer): 0; without them 90/174 (52 % [44, 59])
+  upper bound crediting id-less full-text reads: 101/174 (58 % [51, 65])
+  run-clustered bootstrap 95 % interval of the pooled share: [31, 79]
+  difference from r1's 61/256: +28 points [+19, +37] (Newcombe)
+  per-run share: median 1.00; runs at 0: 1; at 1: 11
+  distinct sections/passages per full-text-read paper: median 1.0, mean 1.72, max 6; exactly 1: 50/90 (56 % [45, 65]) (r1: 29/61, median 2, max 6)
+
+round mode: runs 4; newly cited papers 29
+  full text read in-run 29/29 (100 % [88, 100])
+  outline only 0/29 (0 % [0, 12]); abstract/landing only 0/29 (0 % [0, 12])
+  no read of that id in-run 0/29 (0 % [0, 12])
+  only full-text read a WebFetch (a model's answer): 0; without them 29/29 (100 % [88, 100])
+  upper bound crediting id-less full-text reads: 29/29 (100 % [88, 100])
+  run-clustered bootstrap 95 % interval of the pooled share: [100, 100]
+  difference from r1's 61/256: +76 points [+63, +81] (Newcombe)
+  per-run share: median 1.00; runs at 0: 0; at 1: 4
+  distinct sections/passages per full-text-read paper: median 1, mean 1.90, max 7; exactly 1: 19/29 (66 % [47, 80]) (r1: 29/61, median 2, max 6)
+
+######## r1 definition + --find/--page: researcher runs that newly cited a paper: 25 of 47
+
+all: runs 25; newly cited papers 203
+  full text read in-run 119/203 (59 % [52, 65])
+  outline only 6/203 (3 % [1, 6]); abstract/landing only 70/203 (34 % [28, 41])
+  no read of that id in-run 8/203 (4 % [2, 8])
+  only full-text read a WebFetch (a model's answer): 0; without them 119/203 (59 % [52, 65])
+  upper bound crediting id-less full-text reads: 130/203 (64 % [57, 70])
+  run-clustered bootstrap 95 % interval of the pooled share: [37, 85]
+  difference from r1's 61/256: +35 points [+26, +43] (Newcombe)
+  per-run share: median 1.00; runs at 0: 1; at 1: 15
+  distinct sections/passages per full-text-read paper: median 1, mean 1.76, max 7; exactly 1: 69/119 (58 % [49, 66]) (r1: 29/61, median 2, max 6)
+
+project H: runs 13; newly cited papers 57
+  full text read in-run 41/57 (72 % [59, 82])
+  outline only 2/57 (4 % [1, 12]); abstract/landing only 13/57 (23 % [14, 35])
+  no read of that id in-run 1/57 (2 % [0, 9])
+  only full-text read a WebFetch (a model's answer): 0; without them 41/57 (72 % [59, 82])
+  upper bound crediting id-less full-text reads: 46/57 (81 % [69, 89])
+  run-clustered bootstrap 95 % interval of the pooled share: [40, 95]
+  difference from r1's 61/256: +48 points [+34, +59] (Newcombe)
+  per-run share: median 1.00; runs at 0: 1; at 1: 8
+  distinct sections/passages per full-text-read paper: median 1, mean 1.85, max 7; exactly 1: 27/41 (66 % [51, 78]) (r1: 29/61, median 2, max 6)
+
+project P1: runs 10; newly cited papers 141
+  full text read in-run 74/141 (52 % [44, 61])
+  outline only 4/141 (3 % [1, 7]); abstract/landing only 57/141 (40 % [33, 49])
+  no read of that id in-run 6/141 (4 % [2, 9])
+  only full-text read a WebFetch (a model's answer): 0; without them 74/141 (52 % [44, 61])
+  upper bound crediting id-less full-text reads: 80/141 (57 % [48, 65])
+  run-clustered bootstrap 95 % interval of the pooled share: [28, 89]
+  difference from r1's 61/256: +29 points [+19, +38] (Newcombe)
+  per-run share: median 1.00; runs at 0: 0; at 1: 6
+  distinct sections/passages per full-text-read paper: median 1.0, mean 1.62, max 5; exactly 1: 42/74 (57 % [45, 67]) (r1: 29/61, median 2, max 6)
+
+project P2: runs 2; newly cited papers 5
+  full text read in-run 4/5 (80 % [38, 96])
+  outline only 0/5 (0 % [0, 43]); abstract/landing only 0/5 (0 % [0, 43])
+  no read of that id in-run 1/5 (20 % [4, 62])
+  only full-text read a WebFetch (a model's answer): 0; without them 4/5 (80 % [38, 96])
+  upper bound crediting id-less full-text reads: 4/5 (80 % [38, 96])
+  run-clustered bootstrap 95 % interval of the pooled share: [50, 100]
+  difference from r1's 61/256: +56 points [+13, +73] (Newcombe)
+  per-run share: median 0.75; runs at 0: 0; at 1: 1
+  distinct sections/passages per full-text-read paper: median 3.0, mean 3.50, max 6; exactly 1: 0/4 (0 % [0, 49]) (r1: 29/61, median 2, max 6)
+
+issue mode: runs 21; newly cited papers 174
+  full text read in-run 90/174 (52 % [44, 59])
+  outline only 6/174 (3 % [2, 7]); abstract/landing only 70/174 (40 % [33, 48])
+  no read of that id in-run 8/174 (5 % [2, 9])
+  only full-text read a WebFetch (a model's answer): 0; without them 90/174 (52 % [44, 59])
+  upper bound crediting id-less full-text reads: 101/174 (58 % [51, 65])
+  run-clustered bootstrap 95 % interval of the pooled share: [31, 79]
+  difference from r1's 61/256: +28 points [+19, +37] (Newcombe)
+  per-run share: median 1.00; runs at 0: 1; at 1: 11
+  distinct sections/passages per full-text-read paper: median 1.0, mean 1.72, max 6; exactly 1: 50/90 (56 % [45, 65]) (r1: 29/61, median 2, max 6)
+
+round mode: runs 4; newly cited papers 29
+  full text read in-run 29/29 (100 % [88, 100])
+  outline only 0/29 (0 % [0, 12]); abstract/landing only 0/29 (0 % [0, 12])
+  no read of that id in-run 0/29 (0 % [0, 12])
+  only full-text read a WebFetch (a model's answer): 0; without them 29/29 (100 % [88, 100])
+  upper bound crediting id-less full-text reads: 29/29 (100 % [88, 100])
+  run-clustered bootstrap 95 % interval of the pooled share: [100, 100]
+  difference from r1's 61/256: +76 points [+63, +81] (Newcombe)
+  per-run share: median 1.00; runs at 0: 0; at 1: 4
+  distinct sections/passages per full-text-read paper: median 1, mean 1.90, max 7; exactly 1: 19/29 (66 % [47, 80]) (r1: 29/61, median 2, max 6)
+
+per run (project, date, mode, cited, full, outline, abstract, none, id-less full reads):
+  H 2026-12-01 round cited   7 full   7 outline  0 abs   0 none  0 id-less-full 0
+  H 2026-12-01 issue cited   3 full   1 outline  1 abs   1 none  0 id-less-full 9
+  H 2026-12-01 issue cited   1 full   1 outline  0 abs   0 none  0 id-less-full 0
+  H 2026-12-01 issue cited   2 full   0 outline  0 abs   1 none  1 id-less-full 8
+  H 2026-12-01 issue cited   2 full   2 outline  0 abs   0 none  0 id-less-full 0
+  H 2026-12-01 round cited   2 full   2 outline  0 abs   0 none  0 id-less-full 0
+  H 2026-12-01 round cited  16 full  16 outline  0 abs   0 none  0 id-less-full 0
+  H 2026-12-01 issue cited   1 full   1 outline  0 abs   0 none  0 id-less-full 0
+  H 2026-12-01 issue cited  11 full   1 outline  0 abs  10 none  0 id-less-full 0
+  H 2026-12-01 issue cited   4 full   3 outline  0 abs   1 none  0 id-less-full 8
+  H 2026-12-01 round cited   4 full   4 outline  0 abs   0 none  0 id-less-full 0
+  H 2026-12-01 issue cited   2 full   1 outline  1 abs   0 none  0 id-less-full 0
+  H 2026-12-01 issue cited   2 full   2 outline  0 abs   0 none  0 id-less-full 0
+  P1 2026-12-01 issue cited  30 full  20 outline  1 abs   8 none  1 id-less-full 3
+  P1 2026-12-01 issue cited   2 full   2 outline  0 abs   0 none  0 id-less-full 6
+  P1 2026-12-01 issue cited   1 full   1 outline  0 abs   0 none  0 id-less-full 0
+  P1 2026-12-01 issue cited   9 full   7 outline  0 abs   1 none  1 id-less-full 18
+  P1 2026-12-01 issue cited   2 full   2 outline  0 abs   0 none  0 id-less-full 0
+  P1 2026-12-01 issue cited   5 full   5 outline  0 abs   0 none  0 id-less-full 12
+  P1 2026-12-01 issue cited  27 full  17 outline  0 abs  10 none  0 id-less-full 1
+  P1 2026-12-01 issue cited  11 full  11 outline  0 abs   0 none  0 id-less-full 8
+  P1 2026-12-01 issue cited  51 full   6 outline  3 abs  38 none  4 id-less-full 0
+  P1 2026-12-01 issue cited   3 full   3 outline  0 abs   0 none  0 id-less-full 4
+  P2 2026-12-01 issue cited   3 full   3 outline  0 abs   0 none  0 id-less-full 0
+  P2 2026-12-01 issue cited   2 full   1 outline  0 abs   0 none  1 id-less-full 0

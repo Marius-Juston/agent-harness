@@ -1,0 +1,71 @@
+hook replayed: given version
+researcher runs in the window: 46; receipt logs read: 26 files, 235 receipts with a tool_use_id
+
+== 1. coverage per call (runs with the hook on)
+  runs, hook on: 28
+  in-scope reads: 146
+    logged: 146
+  runs, hook not yet on: 18
+  in-scope reads logged: 146/146 (100 % [97, 100]); misses by tool {}
+  paper reads out of the hook's scope, by reason: {'dev lit read in a compound line: a pipe the hook refuses (several filters, awk, python, ...)': 279, 'dev lit read in a compound line: several reads in one line': 268, 'dev lit read in a compound line: a loop': 161, 'dev lit read --page': 55, 'WebFetch of a non-paper URL (publisher page, PDF host)': 39, 'pdftotext': 36, 'mcp__arxiv__get_paper_outline (no paper id)': 18, 'dev lit read in a compound line: a redirection to a file': 11, 'dev lit read in a compound line: other': 7, 'dev lit read in a compound line: stderr to /dev/null': 4, 'mcp__arxiv__list_paper_latex_sections (no paper id)': 3, 'dev lit read in a compound line: another command before or after it': 1}
+  eligible runs per project: {'P1': 12, 'P2': 11, 'H': 5}
+
+== 2. section notes (claims a run wrote, located at a section, table, figure or page)
+  runs with such a claim: 22; with a log on the note's branch: 13; per project {'P1': 11, 'P2': 6, 'H': 5}
+  variant A (hook-shaped channels only):
+    located claims: 282
+      on a branch with no log (one 'no receipts' note): 141
+      of which a read in the transcripts served it: 28
+      on a branch with a log: 141
+        section notes (no logged read served it): 138
+        false notes (a transcript read served it): 26
+        served in the log, not in the transcripts (another agent's read): 2
+        no log read and no transcript read of the paper: 39
+    false share of section notes: 26/138 (19 % [13, 26])
+    runs with a note: 13; runs with a false note: 7
+  variant B (+ pdftotext as a whole-text read):
+    located claims: 282
+      on a branch with no log (one 'no receipts' note): 141
+      of which a read in the transcripts served it: 28
+      on a branch with a log: 141
+        section notes (no logged read served it): 138
+        false notes (a transcript read served it): 26
+        served in the log, not in the transcripts (another agent's read): 2
+        no log read and no transcript read of the paper: 39
+    false share of section notes: 26/138 (19 % [13, 26])
+    runs with a note: 13; runs with a false note: 7
+  variant C (as A, the log simulated with this repository's hook scope):
+    located claims: 282
+      on a branch with a log: 265
+        section notes (no logged read served it): 258
+        false notes (a transcript read served it): 48
+        served in the log, not in the transcripts (another agent's read): 2
+        no log read and no transcript read of the paper: 68
+      on a branch with no log (one 'no receipts' note): 17
+      of which a read in the transcripts served it: 2
+    false share of section notes: 48/258 (19 % [14, 24])
+    runs with a note: 19; runs with a false note: 12
+
+per run (project, located claims, log on branch, notes A, false A, notes B, false B, notes C, false C):
+  P1  46 none   0   0   0   0  46   8
+  P1   4 none   0   0   0   0   0   0
+  P1   2 log    2   0   2   0   2   0
+  P1   5 log    5   0   5   0   5   0
+  P1  10 none   0   0   0   0  10   1
+  P1   2 log    2   0   2   0   2   0
+  P1   5 none   0   0   0   0   5   0
+  P1  27 log   27  15  27  15  25  13
+  P1  36 log   36   2  36   2  36   2
+  P1  10 none   0   0   0   0   0   0
+  P1   9 none   0   0   0   0   9   2
+  P2  48 none   0   0   0   0  46  12
+  P2   1 log    1   0   1   0   1   0
+  P2   5 log    4   1   4   1   4   1
+  P2   4 log    3   0   3   0   3   0
+  P2   3 none   0   0   0   0   0   0
+  P2   6 none   0   0   0   0   6   1
+  H  11 log   10   0  10   0  10   0
+  H  12 log   12   1  12   1  12   1
+  H  11 log   11   1  11   1  11   1
+  H  19 log   19   4  19   4  19   4
+  H   6 log    6   2   6   2   6   2
