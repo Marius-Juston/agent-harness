@@ -10,8 +10,8 @@ A CI fix release. Since about 22:00 UTC on 2026-12-01 the arXiv API answers GitH
 cite-check failed every CI run that touched a research note with "arXiv API unreachable".
 
 ### Upgrading a project
-Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. Nothing else
-needs attention.
+Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. These can need
+attention:
 - **An arXiv API outage under CI is now a note, never a silent pass.** When the API cannot be reached, cite-check
   still checks each arXiv id against its cite cache (`cite-cache.json`), so a cached title mismatch or a missing
   version stays a problem. The note names every id it could not check, for example `arXiv API unreachable (arXiv
