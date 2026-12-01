@@ -287,11 +287,26 @@ def test_a_float_or_equation_counter_set_by_hand_numbers_none_of_them():
     next one Eq. 5, which the walk never claimed to be Eq. 1."""
     tex = "\\setcounter{equation}{4}" + DOC % (
         "\\begin{equation}x\\end{equation}\\begin{table}\\caption{T}\\end{table}",
-        "",
+        "\\begin{subequations}\\begin{align}a &= b \\\\ c &= d \\label{eq:cd}\\end{align}\\end{subequations}",
     )
     src = eprint.parse(tex, EPRINT)
     assert src.find("Eq. 1") is None and src.find("Eq. 5") is None and src.find("Table 1") is not None
+    assert src.find("eq:cd") is None and not [e for e in src.envs if e.kind == "Eq."]
     assert "\\setcounter{equation}" in src.doubt("Eq.")
+    figures = eprint.parse("\\setcounter{figure}{2}" + DOC % ("\\begin{figure}\\caption{F}\\end{figure}", ""), EPRINT)
+    (fig,) = figures.envs
+    assert fig.numbers == [] and figures.find("Figure 1") is None
+
+
+def test_a_title_on_a_proven_and_an_unproven_counter_is_doubted_whole():
+    """Two environments print 'Theorem', one on a counter set by hand: no Theorem number is the paper's."""
+    tex = "\\newtheorem{theorem}{Theorem}\\newtheorem{thm}{Theorem}\\setcounter{theorem}{2}" + DOC % (
+        "\\begin{thm}A.\\end{thm}\\begin{theorem}B.\\end{theorem}",
+        "",
+    )
+    src = eprint.parse(tex, EPRINT)
+    ft = fulltext.FullText(HTML_URL, "html", [("Theorem 1", "A.")], [6])  # pairs with thm, were the title trusted
+    assert src.doubt("Theorem") and src.find("Theorem 1") is None and eprint.pairs(src, ft) == []
 
 
 def test_a_named_statement_keeps_its_name_and_never_takes_a_float_number():
