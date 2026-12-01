@@ -738,7 +738,7 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
         # every quote of the sentence the citation closes and inside it is checked (#781); an earlier sentence's is
         # another source's, or none's, and one before or in an aside is the aside's: '"q" (§2.3)', '(x.md:33, "q")'
         own = x.before[_sentence_start(_mask(x.before), 0, len(x.before)) :]
-        own = own[max([0, *(g[1] for g in _groups(_mask(own)))]) :]
+        own = own[max([0, *(g[1] for g in _groups(_unquoted(_mask(own))))]) :]  # '"18,751 (63.2%) do"' is no aside
         rest = [q for q in QUOTE.findall(own) if _quote_sized(q)] + inside
         more = tuple(q for q in dict.fromkeys(rest) if q != quote)
         loc = fulltext.LOCATOR.findall(QUOTED.sub(" ", seg))
