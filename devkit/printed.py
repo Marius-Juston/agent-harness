@@ -77,19 +77,20 @@ def fits(src: eprint.Source, env: eprint.Env, quote: str) -> bool:
 
 
 def beside(src: eprint.Source, env: eprint.Env, locator: str, quote: str) -> tuple[str, str]:
-    """For a quote at a confirmed Eq. N that the row carrying N does not hold (#889): (the name of the other numbered
-    row of `env` that holds it, '') — a quote of another number; ('', why) when that row with the unnumbered rows
-    next to it holds it — a \\nonumber row may continue N, the previous number or none, so the page decides; else
-    ('', ''): the row carrying N alone decides."""
+    """For a quote at a confirmed Eq. N that the row carrying N does not hold (#889): ('', why) when that row with
+    the unnumbered rows next to it holds it — a \\nonumber row may continue N, the previous number or none, so the
+    page decides, even when another numbered row holds it too (#909 round 3: a fragment of N's unnumbered first
+    line can recur in M); else (the name of the other numbered row of `env` that holds it, '') — a quote of another
+    number; else ('', ''): the row carrying N alone decides."""
+    span = env.around(locator)
+    if span is not None and fits(src, span, quote):
+        return "", ("the quote runs into an unnumbered row next to the row numbered "
+                    f"{span.numbers[0]}, which the layout, not the source, assigns to a number")  # fmt: skip
     number = env.numbered(locator)
     for m in env.numbers:
         other = env.numbered(f"Eq. {m}")
         if other is not None and number is not None and m != number.numbers[0] and fits(src, other, quote):
             return other.name(), ""
-    span = env.around(locator)
-    if span is not None and fits(src, span, quote):
-        return "", ("the quote runs into an unnumbered row next to the row numbered "
-                    f"{span.numbers[0]}, which the layout, not the source, assigns to a number")  # fmt: skip
     return "", ""
 
 

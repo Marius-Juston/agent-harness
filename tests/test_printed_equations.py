@@ -262,6 +262,15 @@ LAST_LINE = (
     "\\begin{align} f &= a + 11 \\nonumber \\\\ &\\quad + c + 12 \\\\ g &= h + 13 \\end{align}",
     "f = a + 11\n+ c + 12 (1)\ng = h + 13 (2)",
 )
+# round 3: a fragment of an unnumbered row recurs in the other numbered row, (1)'s first line in (2), and mirrored
+RECUR = (
+    "\\begin{align} m &= a + b + c + d \\nonumber \\\\ &= u + v + w + z \\\\ s &= a + b + c + d + e \\end{align}",
+    "m = a + b + c + d\n= u + v + w + z (1)\ns = a + b + c + d + e (2)",
+)
+MIRROR = (
+    "\\begin{align} s &= a + b + c + d + e \\\\ m &= a + b + c + d \\nonumber \\\\ &= u + v + w + z \\end{align}",
+    "s = a + b + c + d + e (1)\nm = a + b + c + d\n= u + v + w + z (2)",
+)
 PASS, NOTE = "pass", "note"
 
 
@@ -284,6 +293,14 @@ PASS, NOTE = "pass", "note"
         (LAST_LINE, "Eq. 1", "f = a + 11", NOTE),
         (LAST_LINE, "Eq. 2", "+ c + 12", "the quote is Eq. 1"),
         (LAST_LINE, "Eq. 2", "g = h + 13", PASS),
+        (RECUR, "Eq. 1", "a + b + c + d", NOTE),  # round-3 reproduction: it was "the quote is Eq. 2, not Eq. 1"
+        (RECUR, "Eq. 1", "m = a + b + c + d", NOTE),
+        (RECUR, "Eq. 2", "a + b + c + d + e", PASS),
+        (RECUR, "Eq. 2", "a + b + c + d", PASS),  # row 2 holds it: row N decides
+        (RECUR, "Eq. 2", "= u + v + w + z", "the quote is Eq. 1"),
+        (MIRROR, "Eq. 2", "a + b + c + d", NOTE),  # the mirror: in (2)'s unnumbered row and in row (1)
+        (MIRROR, "Eq. 1", "a + b + c + d", PASS),
+        (MIRROR, "Eq. 1", "= u + v + w + z", "the quote is Eq. 2"),
     ],
 )  # fmt: skip
 def test_a_quote_at_eq_n_passes_on_row_n_alone_is_a_problem_at_another_number_and_else_the_note(
