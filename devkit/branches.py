@@ -6,6 +6,7 @@ tip is contained in a merged PR head this clone has, and no worktree holds it.
 
 import contextlib
 import json
+import os
 import re
 import subprocess
 from collections.abc import Sequence
@@ -39,10 +40,22 @@ SHA = re.compile(r"[0-9a-f]{40}")
 IN_USE = ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START")
 
 
+def submodules(wt: Path) -> list[str] | None:
+    """Paths (relative to `wt`) of the submodules checked out in worktree `wt`, not nested ones; None on a git error."""
+    found = subprocess.run(
+        ["git", "-C", str(wt), "submodule", "foreach", "--quiet", 'printf "%s\\0" "$sm_path"'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return None if found.returncode else [p for p in found.stdout.split("\0") if p]
+
+
 def losses(wt: Path, heads: Sequence[str] = ()) -> list[str]:
     """What deleting worktree `wt` would lose, one line each: a tracked change, an untracked file .gitignore does not
     cover (`git status` without --ignored, so .venv, .scratch and caches never count), and a commit of its HEAD that
-    no remote-tracking branch nor any of `heads` contains. A git error counts as a loss (fail closed)."""
+    no remote-tracking branch nor any of `heads` contains; the same, prefixed, for each checked-out submodule, whose
+    commits live only in this worktree's git dir. A git error counts as a loss (fail closed)."""
 
     def run(*args: str) -> subprocess.CompletedProcess:
         return subprocess.run(["git", "-C", str(wt), *args], capture_output=True, text=True, check=False)
@@ -59,18 +72,49 @@ def losses(wt: Path, heads: Sequence[str] = ()) -> list[str]:
     log = run("log", "--format=%h %s", "HEAD", "--not", "--remotes", *(h for h in heads if SHA.fullmatch(h)))
     if log.returncode:
         return [*lost, f"git log failed: {log.stderr.strip()}"]
-    return lost + [f"unpushed commit {line}" for line in log.stdout.splitlines()]
+    lost += [f"unpushed commit {line}" for line in log.stdout.splitlines()]
+    if (subs := submodules(wt)) is None:
+        return [*lost, "git submodule foreach failed"]
+    return lost + [f"submodule {sub}: {line}" for sub in subs for line in losses(wt / sub)]
+
+
+def processes_in(target: Path) -> list[str]:
+    """One line per other process of this user whose cwd is `target` or under it (an agent still working there),
+    read from /proc; none where /proc is absent."""
+    found, procs = [], Path("/proc")
+    for proc in procs.iterdir() if procs.is_dir() else ():
+        if not proc.name.isdigit() or proc.name == str(os.getpid()):
+            continue
+        with contextlib.suppress(OSError):  # another user's process, or one that just exited
+            cwd = Path(os.readlink(proc / "cwd"))
+            if cwd == target or target in cwd.parents:
+                found.append(f"process {proc.name} ({(proc / 'comm').read_text().strip()}) works in {cwd}")
+    return found
+
+
+def nested_repositories(target: Path, skip: set[Path]) -> list[str]:
+    """One line per `.git` (a clone, or a worktree's .git file) below `target`'s top level outside `skip`: a gitignored
+    folder can hold one, and deleting the folder would take its unsaved work along."""
+    found = []
+    for top, dirs, files in os.walk(target):
+        here = Path(top)
+        if here != target and here not in skip and (".git" in dirs or ".git" in files):
+            found.append(f"a git repository or worktree lies inside it: {here}")
+        dirs[:] = [d for d in dirs if d != ".git"]
+    return found
 
 
 def removal_refusals(path: str | Path, heads: Sequence[str] = ()) -> tuple[str, list[str]]:
     """(the worktree at `path` as `git worktree list` names it, why it must not be removed); no reasons means it is
     safe to delete. Never the main worktree, the caller's cwd or a worktree under it, a locked one, or one mid-rebase
-    or mid-bisect; otherwise refused for each of its `losses`. Symlinks in `path` and in git's paths are resolved."""
+    or mid-bisect; otherwise refused for each other process working in it, each worktree or repository nested in it,
+    and each of its `losses`. Symlinks in `path` and in git's paths are resolved."""
     target, here = Path(path).resolve(), Path.cwd().resolve()
     blocks = [b for b in git("worktree", "list", "--porcelain").split("\n\n") if b.startswith("worktree ")]
+    paths = [Path(b.splitlines()[0].removeprefix("worktree ")).resolve() for b in blocks]
     for i, block in enumerate(blocks):
         listed = block.splitlines()[0].removeprefix("worktree ")
-        if Path(listed).resolve() != target:
+        if paths[i] != target:
             continue
         if i == 0:
             return listed, ["it is the main worktree"]
@@ -81,18 +125,25 @@ def removal_refusals(path: str | Path, heads: Sequence[str] = ()) -> tuple[str, 
         gitdir = Path(git("-C", listed, "rev-parse", "--absolute-git-dir", check=False) or "/nonexistent")
         if any((gitdir / name).exists() for name in IN_USE):
             return listed, ["it is mid-rebase or mid-bisect"]
-        return listed, losses(Path(listed), heads)
-    return str(path), ["not a worktree of this repository (`git worktree list`)"]
+        inner = [p for p in paths if target in p.parents]
+        why = processes_in(target) + [f"worktree {p} lies inside it" for p in inner]
+        subs = {target / s for s in submodules(target) or ()}  # their losses are checked below
+        why += nested_repositories(target, set(inner) | subs)
+        return listed, why + losses(Path(listed), heads)
+    return str(target), ["not a worktree of this repository (`git worktree list`)"]
 
 
 def delete_worktree(listed: str, heads: Sequence[str] = ()) -> str | None:
     """Delete a worktree `removal_refusals` cleared; None, or git's error. Plain `git worktree remove` first: it
-    re-checks for changes itself. Only if it still refuses and `losses` again finds nothing (a git that counts ignored
-    files, or a clean submodule) does `--force` run, so it deletes gitignored files alone."""
+    re-checks for changes itself. Only if it still refuses, the worktree has no submodule (`--force` would delete
+    their git dirs, the only copy of their local commits), and `losses` again finds nothing (a git that counts ignored
+    files) does `--force` run, so it deletes gitignored files alone."""
     try:
         git("worktree", "remove", listed)
         return None
     except RuntimeError as exc:
+        if submodules(Path(listed)) != []:
+            return f"{exc}; it has submodules, so it is never forced"
         if lost := losses(Path(listed), heads):
             return f"{exc}; it now has " + "; ".join(lost)
     try:

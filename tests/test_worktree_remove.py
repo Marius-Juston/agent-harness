@@ -1,6 +1,7 @@
 """`dev worktree remove <path>` (#876): remove a worktree whose only leftovers are gitignored, else name each file or
 commit that would be lost; `dev worktree prune` removes a merged branch's worktree under the same check."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -120,7 +121,82 @@ def test_never_the_main_worktree_the_callers_cwd_or_a_stranger(repo, tmp_path, m
     stranger = tmp_path / "stranger"
     stranger.mkdir()
     assert branches.remove_worktree(str(stranger))[1][1].startswith("  not a worktree of this repository")
+    assert branches.remove_worktree("../stranger")[1][0] == f"kept worktree {stranger}:"  # resolved, not as typed
     assert wt.exists() and stranger.exists()
+
+
+def _submodule_worktree(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
+    """A pushed worktree with submodule `sub` checked out; returns (worktree, its submodule checkout)."""
+    upstream = tmp_path / "sub-origin"
+    sh(tmp_path, "git", "init", "-q", "-b", "main", str(upstream))
+    commit(upstream, {"s.txt": "s\n"}, "sub init")
+    allow = ("git", "-c", "protocol.file.allow=always")
+    sh(repo, *allow, "submodule", "-q", "add", str(upstream), "sub")
+    sh(repo, "git", "commit", "-q", "-m", "add sub")
+    sh(repo, "git", "push", "-q", "origin", "main")
+    wt = _worktree(repo, tmp_path, "14-sub")
+    sh(wt, *allow, "submodule", "-q", "update", "--init")
+    return wt, wt / "sub"
+
+
+def test_a_submodules_unpushed_commit_or_edit_is_a_loss_and_a_submodule_is_never_forced(repo, tmp_path):
+    """Round 1: `--force` deleted the worktree's modules/<sub> git dir, the only copy of a submodule commit pushed
+    nowhere, though the superproject's bump was pushed."""
+    r, _ = repo
+    wt, sub = _submodule_worktree(r, tmp_path)
+    local = commit(sub, {"n.txt": "new\n"}, "sub unpushed")
+    sh(wt, "git", "commit", "-q", "-am", "bump sub")
+    sh(wt, "git", "push", "-q", "origin", "14-sub")
+    (sub / "draft.md").write_text("unsaved\n")
+    removed, lines = branches.remove_worktree(str(wt))
+    assert not removed
+    assert lines[1:] == [
+        "  changed file sub",
+        "  submodule sub: untracked file draft.md",
+        f"  submodule sub: unpushed commit {local[:7]} sub unpushed",
+    ]
+    (sub / "draft.md").unlink()
+    sh(sub, "git", "push", "-q", "origin", "HEAD:refs/heads/saved")
+    sh(sub, "git", "fetch", "-q", "origin")
+    removed, lines = branches.remove_worktree(str(wt))  # nothing to lose, yet plain remove refuses a submodule
+    assert not removed and lines[0].endswith("it has submodules, so it is never forced") and sub.exists()
+
+
+def test_a_worktree_or_repository_nested_in_an_ignored_folder_is_never_deleted(repo, tmp_path):
+    r, _ = repo
+    wt = _worktree(r, tmp_path, "15-outer")
+    inner = wt / ".scratch" / "inner"
+    sh(r, "git", "worktree", "add", "-q", "-b", "15-inner", str(inner), "main")
+    (inner / "draft.md").write_text("precious\n")
+    clone = wt / ".venv" / "clone"
+    sh(tmp_path, "git", "init", "-q", str(clone))
+    removed, lines = branches.remove_worktree(str(wt))
+    assert not removed and f"  worktree {inner} lies inside it" in lines
+    assert f"  a git repository or worktree lies inside it: {clone}" in lines
+    assert sum(str(inner) in line for line in lines) == 1  # named once, as a worktree
+    assert (inner / "draft.md").exists()
+
+
+@pytest.mark.skipif(not Path("/proc/self/cwd").exists(), reason="needs /proc")
+def test_never_a_worktree_another_process_works_in(repo, tmp_path):
+    r, _ = repo
+    wt = _worktree(r, tmp_path, "16-busy")
+    (wt / "deep").mkdir()
+    agent = subprocess.Popen(["sleep", "60"], cwd=wt / "deep")
+    try:
+        assert f"  process {agent.pid} (sleep) works in {wt / 'deep'}" in branches.remove_worktree(str(wt))[1]
+    finally:
+        agent.kill()
+        agent.wait()
+    assert branches.remove_worktree(str(wt))[0] and not wt.exists()
+
+
+def test_a_git_error_is_a_loss(repo, tmp_path):
+    r, _ = repo
+    wt = _worktree(r, tmp_path, "17-broken")
+    (wt / ".git").write_text(f"gitdir: {tmp_path / 'missing'}\n")
+    removed, lines = branches.remove_worktree(str(wt))
+    assert not removed and lines[1].startswith("  git status failed: ") and wt.exists()
 
 
 def test_never_a_locked_worktree_or_one_mid_rebase(repo, tmp_path):

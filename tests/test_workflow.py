@@ -982,7 +982,8 @@ def test_integrate_keeps_a_branch_checked_out_in_a_dirty_worktree(project, capsy
 
 
 def test_integrate_removes_the_worktree_of_the_merged_branch_with_only_ignored_leftovers(project, capsys, tmp_path):  # noqa: F811
-    """#876: integrate removes the merged branch's worktree when all it holds is gitignored (.venv), then the branch."""
+    """#876: integrate removes the merged branch's worktree when all it holds is gitignored (.venv), then the branch;
+    another worktree as removable stays, since its branch is not the one merged."""
     clone = project["clone"]
     open_pr(project, note(clone, "c"))
     wt = tmp_path / "wt"
@@ -990,9 +991,12 @@ def test_integrate_removes_the_worktree_of_the_merged_branch_with_only_ignored_l
     (Path(out(clone, "git", "rev-parse", "--git-common-dir")) / "info" / "exclude").write_text(".venv/\n")
     (wt / ".venv").mkdir()
     (wt / ".venv" / "pyvenv.cfg").write_text("home = x\n")
+    other = tmp_path / "other"  # clean, its commits in the merged head: removable, but not the merged branch's
+    sh(clone, "git", "worktree", "add", "-q", "-b", "13-other", str(other), "12-c")
     assert workflow.integrate(7, harness_ok=True, dry_run=False) == 0
     said = capsys.readouterr().out
     assert not wt.exists() and not _local(clone, "12-c") and "deleted branch 12-c" in said
+    assert other.exists() and _local(clone, "13-other")
 
 
 @pytest.fixture
