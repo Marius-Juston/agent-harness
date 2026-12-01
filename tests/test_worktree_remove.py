@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from devkit import board, branches, cli
+from devkit import board, board_gh, branches, cli
 from tests.test_hooks import GUARD
 from tests.test_merge_hygiene import commit, out, sh
 from tests.test_workflow import _local, _pr
@@ -213,7 +213,7 @@ def test_unreadable_merged_pr_heads_keep_the_refusal(repo, tmp_path, monkeypatch
     def offline(*a, **k):
         raise board.BoardError("gh: network down")
 
-    monkeypatch.setattr(board, "gh", offline)
+    monkeypatch.setattr(board_gh, "gh", offline)
     removed, lines = branches.remove_worktree(str(wt))
     assert not removed and wt.exists() and "13-offline work" in "\n".join(lines)
     assert lines[-1] == "  (cannot read merged PR heads from GitHub: gh: network down)"
