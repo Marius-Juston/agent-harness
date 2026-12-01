@@ -22,8 +22,8 @@ from html.parser import HTMLParser
 
 # Kinds whose sections come from heading-looking lines of extracted text, so a section boundary is a guess.
 APPROXIMATE = frozenset({"pdf", "text"})
-FORMAT = 2  # bump when parsing changes what a cached full text holds: older cache records are then read again (#698)
-MARKUP = frozenset({"html", "xml"})  # the kinds FORMAT 2 changed; a cached PDF or text record still reads
+FORMAT = 3  # bump when parsing changes what a cached full text holds: older cache records are then read again (#698)
+MARKUP = frozenset({"html", "xml"})  # the kinds a FORMAT bump re-reads (2: #698, 3: #849); cached PDF or text reads
 MIN_WORDS = 1000  # fewer words is a landing page or an abstract, not a paper
 FULLTEXT_META = ("citation_pdf_url", "citation_fulltext_html_url")  # a landing page's links to the paper, best first
 MAX_META_LINKS = 3  # of them followed from one landing page
@@ -206,6 +206,9 @@ SKIP = {"script", "style", "nav", "header", "footer", "head", "annotation", "ann
 CELL = " | "  # between a table row's cells; normalise() drops it, so a quote of a row's words still matches
 LAYOUT_TABLE = re.compile(r"\bltx_eqn|\bltx_equation")  # LaTeXML lays a displayed equation out as a table
 JATS_SECTIONS = {"sec", "abstract", "ref-list", "app", "ack"}
+# The MathML elements that hold a formula's characters. Only their text is dropped under a <math> read as its
+# alttext: text anywhere else in it (after a <math> left unclosed) is prose and reads, as a browser shows it (#849).
+MATH_TOKENS = {"mi", "mn", "mo", "mtext", "ms", "mspace", "mglyph"}
 
 
 class _Sections(HTMLParser):
@@ -225,6 +228,8 @@ class _Sections(HTMLParser):
         self.rows: list[int] = []  # per open table: rows so far
         self.open_cells = 0  # data cells open now: a table inside one keeps its rows on the cell's line, joined by /
         self.note = 0  # open footnote bodies (LaTeXML ltx_note_outer)
+        self.math = 0  # open <math> elements read as their alttext
+        self.tokens = 0  # open MathML tokens inside one: their text is the alttext's, so dropped
 
     def handle_starttag(self, tag, attrs):
         if tag in ("br", "img", "hr", "meta", "link", "input"):
@@ -241,10 +246,13 @@ class _Sections(HTMLParser):
         self.closers.append("")
         if tag in JATS_SECTIONS:
             self.depth += 1
-        if tag == "math" and a.get("alttext") and not self.skip:  # its LaTeX, not the MathML tokens
+        if tag == "math" and a.get("alttext") and not self.skip and not self.math:  # its LaTeX, not the MathML tokens
             self._text(a["alttext"])
-            self.skip += 1
-            self.closers[-1] = "\0skip"
+            self.math += 1
+            self.closers[-1] = "\0math"
+        elif self.math and tag in MATH_TOKENS:
+            self.tokens += 1
+            self.closers[-1] = "\0token"
         elif tag == "table":
             self.cells.append(None if LAYOUT_TABLE.search(cls) else 0)
             self.rows.append(0)
@@ -295,6 +303,10 @@ class _Sections(HTMLParser):
                 self._text(closer[len("\0cell") :])
             elif closer == "\0skip":
                 self.skip -= 1
+            elif closer == "\0math":
+                self.math -= 1
+            elif closer == "\0token":
+                self.tokens -= 1
             elif closer == "\0note":
                 self.note -= 1
                 self._text("] ")
@@ -324,7 +336,7 @@ class _Sections(HTMLParser):
         self._text(data.replace("\n", " "))  # source line breaks are layout; rows and tables write their own
 
     def _text(self, s: str) -> None:
-        if self.skip:
+        if self.skip or self.tokens:
             return
         (self.heading if self.heading is not None else self.sections[-1][1]).append(s)
 
