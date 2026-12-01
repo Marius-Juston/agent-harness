@@ -11,7 +11,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 
 import yaml
@@ -373,10 +373,12 @@ def settings_shape(data: object) -> list[str]:
     return problems
 
 
-def harness_settings(data: dict, plugins: Mapping[str, str], hook_script: bool) -> list[str]:
+def harness_settings(
+    data: dict, plugins: Mapping[str, str], hook_script: bool, skip: Collection[str] = ()
+) -> list[str]:
     """Add to a project's parsed settings what this harness release needs and they lack, and say each change: the
     plugin_check SessionStart hook (when its script exists), merged into the "hooks" object there is; each
-    SETTINGS_DENY rule missing, after the project's own; and the ref of a marketplace entry naming a pinned plugin's
+    SETTINGS_DENY rule missing but those in `skip` (`[tool.devkit] settings_deny_skip`), after the project's own; and the ref of a marketplace entry naming a pinned plugin's
     repository, moved to the pin. Never adds or changes any other key, nor removes or reorders an entry. Raises
     MalformedSettings, changing nothing, when `settings_shape` names a problem."""
     if problems := settings_shape(data):
@@ -389,7 +391,7 @@ def harness_settings(data: dict, plugins: Mapping[str, str], hook_script: bool) 
         changes.append(f"hooks.SessionStart: added the {PLUGIN_CHECK} entry")
     perms = data.get("permissions", {})
     deny = perms.get("deny", [])
-    if missing := [rule for rule in SETTINGS_DENY if rule not in deny]:
+    if missing := [rule for rule in SETTINGS_DENY if rule not in deny and rule not in skip]:
         data["permissions"] = perms | {"deny": [*deny, *missing]}
         changes += [f"permissions.deny: added {rule}" for rule in missing]
     markets = data.get("extraKnownMarketplaces")
@@ -404,23 +406,23 @@ def harness_settings(data: dict, plugins: Mapping[str, str], hook_script: bool) 
     return changes
 
 
-def settings_changes(base: Path, plugins: Mapping[str, str]) -> tuple[dict, list[str]]:
+def settings_changes(base: Path, plugins: Mapping[str, str], skip: Collection[str] = ()) -> tuple[dict, list[str]]:
     """`base`'s settings with `harness_settings` applied, and its changes. Raises ValueError when the file does not
     parse or repeats a key, MalformedSettings when its shape is not one setup adds to; no file is no change."""
     path = base / SETTINGS
     if not path.is_file():
         return {}, []
     data = strictjson.loads(path.read_text())
-    return data, harness_settings(data, plugins, (base / PLUGIN_CHECK).is_file())
+    return data, harness_settings(data, plugins, (base / PLUGIN_CHECK).is_file(), skip)
 
 
-def sync_settings(base: Path, plugins: Mapping[str, str]) -> list[str]:
+def sync_settings(base: Path, plugins: Mapping[str, str], skip: Collection[str] = ()) -> list[str]:
     """Write `settings_changes` back to `base`'s settings file when there are any (two-space JSON, as Claude Code
     writes it) and print each. A file that does not parse, repeats a key or is malformed is left as it is."""
     if not (base / SETTINGS).is_file():
         return []
     try:
-        data, changes = settings_changes(base, plugins)
+        data, changes = settings_changes(base, plugins, skip)
     except ValueError as exc:
         print(f"FAIL {SETTINGS}: {exc}: nothing added")
         return []
@@ -472,7 +474,7 @@ def doctor() -> int:
     for line in json_file_lines(root()):
         report(*line)
     try:
-        if missing := settings_changes(root(), config.get().plugins)[1]:
+        if missing := settings_changes(root(), config.get().plugins, config.get().settings_deny_skip)[1]:
             report(False, f"{SETTINGS} lacks what this release needs ({'; '.join(missing)})", "uv run dev setup")
     except MalformedSettings as exc:
         report(False, f"{SETTINGS}: {exc}", "fix it by hand: setup adds nothing to a malformed file")
@@ -701,7 +703,7 @@ def setup(repin_all: bool = False) -> int:
         PREK_HOOK,
     ]
     run_steps(steps)
-    sync_settings(root(), config.get().plugins)
+    sync_settings(root(), config.get().plugins, config.get().settings_deny_skip)
     run_steps(plugin_steps(), cwd=_main_checkout())
     if still := repin_skewed(everywhere=repin_all):
         print("FAIL the plugin is still not the pinned build after a re-pin: " + "; ".join(still))

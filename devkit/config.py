@@ -152,6 +152,10 @@ class Config:
     # binaries it needs on PATH, e.g. `mcp_prereqs = { "lean-lsp" = ["rg"] }`. A shell function of that name does not
     # count: the server starts without the shell.
     mcp_prereqs: dict[str, list[str]] = field(default_factory=dict)
+    # #829: template `permissions.deny` rules the project removed from .claude/settings.json on purpose, e.g.
+    # `settings_deny_skip = ["Bash(git push origin main*)"]`: `dev setup` never re-adds them and `dev doctor` does not
+    # flag them missing. Every other template deny rule the file lacks, setup appends (devkit/setup.py SETTINGS_DENY).
+    settings_deny_skip: list[str] = field(default_factory=list)
     # #431: workflow -> globs of its copies whose action pins follow it (`dev docs` rewrites them; the gate fails when
     # they lag), e.g. `{ ".github/workflows/ci.yml" = ["template/.github/workflows/*.yml"] }`: Dependabot bumps only
     # the workflows it reads.
@@ -199,6 +203,8 @@ def parse(data: dict) -> Config:
     for match, tools in data.get("mcp_prereqs", {}).items():
         if not (isinstance(tools, list) and all(isinstance(t, str) and t for t in tools)):
             raise ConfigError(f"[tool.devkit.mcp_prereqs] {match} = {tools!r}: expected a list of binary names")
+    if not all(isinstance(rule, str) and rule for rule in data.get("settings_deny_skip", [])):
+        raise ConfigError(f"[tool.devkit] settings_deny_skip = {data['settings_deny_skip']!r}: expected deny rules")
     for source, globs in data.get("action_pins", {}).items():
         if not (isinstance(globs, list) and globs and all(isinstance(g, str) and g for g in globs)):
             raise ConfigError(f"[tool.devkit.action_pins] {source} = {globs!r}: expected a list of path globs")

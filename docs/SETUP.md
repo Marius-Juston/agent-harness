@@ -61,6 +61,15 @@ The harness runs in the environment the project declares, not the one your shell
   and removes any you installed by hand. If the tests import an extra, list it in the dev group, e.g.
   `dev = ["<your-package>[<extra>, ...]", ...]`.
 
+## Project settings after an update
+`.claude/settings.json` is the project's own after its first render: `copier update` leaves it alone, and
+`uv run dev setup` adds what a release needs there, printing each change. That includes every template
+`permissions.deny` rule the file lacks, appended after the project's own rules (none removed or moved);
+`uv run dev doctor` flags a missing one. To keep a template deny rule out on purpose, list it in `[tool.devkit]
+settings_deny_skip`, e.g. `settings_deny_skip = ["Bash(git push origin main*)"]`: setup never re-adds it and doctor
+stays quiet about it. Setup adds nothing to a file whose `hooks` or `permissions` is not the shape Claude Code reads;
+it and doctor name the place to fix by hand.
+
 ## Weekly quota cap
 The spawn guard refuses new agents at `[tool.devkit] quota_cap`; `! uv run dev quota-cap 90` overrides it on this
 machine only (`.git/devkit/quota_cap`, no PR), `--clear` drops the override, and agents are denied both.

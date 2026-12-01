@@ -12,9 +12,11 @@ file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness
 change. Today that is the plugin_check SessionStart entry, merged into the project's one `hooks` object, and the
 harness marketplace ref moved to the pin, and each template `permissions.deny` rule the project lacks (a project
 rendered before v0.1.3 lacks `Read(~/.config/api-keys.env)`), appended after the project's own rules, none removed or
-moved. It adds or changes nothing else, so other template changes to that file (a new allow rule, say) no longer
-reach an existing project. `uv run dev doctor` names anything setup would add. A `hooks` or `permissions` that is not
-the shape Claude Code reads is refused by setup and named by doctor and the gate. (#829, #830)
+moved. A deny rule the project removed on purpose goes in `[tool.devkit] settings_deny_skip`: setup never re-adds it
+and doctor does not flag it ([docs/SETUP.md](docs/SETUP.md#project-settings-after-an-update)). Setup adds or changes
+nothing else, so other template changes to that file (a new allow rule, say) no longer reach an existing project.
+`uv run dev doctor` names anything setup would add. A `hooks` or `permissions` that is not the shape Claude Code
+reads is refused by setup and named by doctor and the gate. (#829, #830)
 
 ### Fixed
 - A project that kept its own `hooks` in `.claude/settings.json` and updated to v0.1.21 could get a second top-level

@@ -383,9 +383,10 @@ OWN_DENY = ["Bash(rm -rf*)", "Read(./.env)", 3, {"odd": "entry"}, "Read(./.env)"
     st.sampled_from([None, {}, {"allow": ["a"]}, {"deny": []}, {"deny": OWN_DENY, "ask": []}, *MALFORMED_PERMISSIONS]),
     st.sampled_from([None, "v1", "v2"]),
     st.booleans(),
+    st.lists(st.sampled_from(setup.SETTINGS_DENY), unique=True),
 )
 def test_harness_settings_only_adds_the_hook_the_deny_rules_and_the_pinned_ref_or_refuses_a_malformed_shape(
-    settings, hooks, permissions, ref, script
+    settings, hooks, permissions, ref, script, skip
 ):
     """#816, #829, #830: setup appends what it adds after the project's own entries; a hooks or permissions shape
     Claude Code does not read is refused, naming the place, with nothing changed."""
@@ -398,11 +399,11 @@ def test_harness_settings_only_adds_the_hook_the_deny_rules_and_the_pinned_ref_o
     before = json.loads(json.dumps(data))
     if hooks in MALFORMED_HOOKS or permissions in MALFORMED_PERMISSIONS:
         with pytest.raises(setup.MalformedSettings, match=r"hooks|permissions"):
-            setup.harness_settings(data, SETTINGS_PIN, script)
+            setup.harness_settings(data, SETTINGS_PIN, script, skip)
         assert data == before
         return
     try:
-        changes = setup.harness_settings(data, SETTINGS_PIN, script)
+        changes = setup.harness_settings(data, SETTINGS_PIN, script, skip)
     except setup.MalformedSettings:  # a drawn `settings` value under "hooks" or "permissions"
         assert setup.settings_shape(before) and data == before
         return
@@ -416,19 +417,17 @@ def test_harness_settings_only_adds_the_hook_the_deny_rules_and_the_pinned_ref_o
         assert data["hooks"] == old_hooks | {"SessionStart": [*starts, setup.PLUGIN_CHECK_ENTRY]}
     else:
         assert data.get("hooks") == before.get("hooks")
-    old_perms = before.get("permissions", {})
-    old_deny, deny = old_perms.get("deny", []), data["permissions"]["deny"]
-    assert {k: v for k, v in data["permissions"].items() if k != "deny"} == {
-        k: v for k, v in old_perms.items() if k != "deny"
-    }
+    old_perms, perms = before.get("permissions", {}), data.get("permissions", {})  # absent: nothing to add
+    old_deny, deny = old_perms.get("deny", []), perms.get("deny", [])
+    assert {k: v for k, v in perms.items() if k != "deny"} == {k: v for k, v in old_perms.items() if k != "deny"}
     assert deny[: len(old_deny)] == old_deny  # the project's entries: none removed, none moved
     appended = deny[len(old_deny) :]
-    assert appended == [rule for rule in setup.SETTINGS_DENY if rule not in old_deny]
+    assert appended == [rule for rule in setup.SETTINGS_DENY if rule not in old_deny and rule not in skip]
     if ref is not None:
         assert data["extraKnownMarketplaces"]["agent-harness"]["source"]["ref"] == "v2"
     assert changes[added : added + len(appended)] == [f"permissions.deny: added {rule}" for rule in appended]
     assert len(changes) == added + len(appended) + (ref == "v1")
-    assert setup.harness_settings(data, SETTINGS_PIN, script) == []
+    assert setup.harness_settings(data, SETTINGS_PIN, script, skip) == []
 
 
 def test_the_deny_rules_setup_adds_are_the_templates_in_its_order():
@@ -466,6 +465,31 @@ def test_a_pre_v0_1_3_project_gets_the_missing_deny_rule_after_its_own_and_docto
     assert data == {"permissions": {"allow": ["Bash(ls)"], "deny": [*own, "Read(~/.config/api-keys.env)"]}}
     assert setup.doctor() == 0
     assert setup.sync_settings(project, stub_project.plugins) == []
+
+
+def test_a_deny_rule_listed_in_settings_deny_skip_stays_deleted_and_an_unlisted_one_is_re_added(
+    stub_project, monkeypatch, capsys
+):
+    """#829: a project that removed a template deny rule on purpose lists it in `[tool.devkit] settings_deny_skip`;
+    setup never re-adds it and doctor is quiet about it. A deleted rule it does not list comes back."""
+    stub_project.install(stub_project.pinned)
+    project, kept_out, deleted = stub_project.project, "Bash(git push origin main*)", "Bash(git push --force*)"
+    own = [rule for rule in setup.SETTINGS_DENY if rule not in (kept_out, deleted)]
+    (project / ".claude").mkdir()
+    (project / setup.SETTINGS).write_text(json.dumps({"permissions": {"deny": own}}))
+    skipping = setup.config.Config(plugins=stub_project.plugins, settings_deny_skip=[kept_out])
+    monkeypatch.setattr(setup.config, "get", lambda: skipping)
+    assert setup.doctor() == 1
+    out = capsys.readouterr().out
+    assert f"FIX  {setup.SETTINGS} lacks what this release needs (permissions.deny: added {deleted})" in out
+    assert setup.setup() == 0  # setup's own settings step, then doctor: all good
+    out = capsys.readouterr().out
+    assert f"ok   {setup.SETTINGS}: permissions.deny: added {deleted}" in out and kept_out not in out
+    assert json.loads((project / setup.SETTINGS).read_text()) == {"permissions": {"deny": [*own, deleted]}}
+    assert setup.sync_settings(project, stub_project.plugins, skipping.settings_deny_skip) == []
+    monkeypatch.setattr(setup.config, "get", lambda: setup.config.Config(plugins=stub_project.plugins))
+    assert setup.doctor() == 1  # unlisted again: the rule is missing, and doctor says so
+    assert f"permissions.deny: added {kept_out})" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
