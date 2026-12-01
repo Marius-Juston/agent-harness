@@ -164,6 +164,16 @@ def test_a_link_that_is_not_http_is_never_opened(tmp_path):
     assert code == 1 and "refused URL scheme 'file'" in text and not any(u.startswith("file:") for u in calls)
 
 
+def test_a_landing_page_pdf_on_a_private_host_is_never_fetched(tmp_path):
+    """#746's class: a meta tag names the PDF, so its host is checked like any copy dev lit read fetches."""
+    page, inner = "https://repo.example.org/item/9", "http://169.254.169.254/latest/paper.pdf"
+    meta = f'<html><meta name="citation_pdf_url" content="{inner}"><p>Abstract only.</p></html>'
+    answers = {OA: (200, record("10.1000/m", oa_url=page)), page: (200, meta), inner: (200, PDF)}
+    c, calls = client(tmp_path / "lit", answers)
+    code, text = pdfpage.read(c, "10.1000/m", 1, tmp_path / "pages", fake_pdftoppm([]), which)
+    assert code == 1 and f"{inner}: refused host (private address)" in text and inner not in calls
+
+
 def test_an_arxiv_outage_is_transient(tmp_path):
     c, _ = client(tmp_path / "lit", {AX: (503, b"")})
     with pytest.raises(lit.SourceError, match="after 2 tries"):

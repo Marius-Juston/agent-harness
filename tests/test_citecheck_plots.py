@@ -53,7 +53,7 @@ def test_an_untouched_read_from_plot_claim_reports_its_problem_as_a_note(tmp_pat
 
 def test_the_note_line_names_the_read_from_plot_count_only_when_a_note_has_one(tmp_path, monkeypatch):
     monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
-    monkeypatch.setattr(citecheck, "arxiv_titles", lambda ids: dict.fromkeys(ids, "Proximal Policy Optimization"))
+    monkeypatch.setattr(citecheck, "arxiv_entries", lambda ids: dict.fromkeys(ids, ("Proximal Policy Optimization", 1)))
     note = tmp_path / "n.md"
     note.write_text(NOTE)
     _, _, said = citecheck.check_notes([note], texts=texts_never_asked)

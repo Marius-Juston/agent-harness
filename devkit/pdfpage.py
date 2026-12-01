@@ -31,7 +31,6 @@ LONG_EDGE = 1568  # pixels on the long side: the most Claude's vision reads befo
 SECONDS = 60.0
 MEMORY = 2_000_000_000  # bytes of address space pdftoppm may map
 PACKAGE = "poppler: the package poppler-utils on Debian and Ubuntu, poppler on Homebrew and conda-forge"
-VERSION = re.compile(r"v\d+$")
 
 Run = Callable[..., subprocess.CompletedProcess]
 
@@ -48,7 +47,7 @@ def _bucket(url: str) -> str:
 
 def _get(c: lit.Client, url: str) -> tuple[bytes | None, list[str], str]:
     """(the PDF at `url`, or None with the PDF links its landing page's meta tags name, and why not)."""
-    if why := netsafe.bad_scheme(url):
+    if why := c._refused(url):  # its scheme, or a private host (#746), as dev lit read refuses a copy
         return None, [], f"{url}: {why}"
     status, body = c._fetch_bytes(_bucket(url), url)
     if status != 200:
@@ -66,7 +65,7 @@ def _locate(c: lit.Client, ident: str) -> tuple[bytes | None, str, str]:
     names. Raises lit.SourceError when an answer was transient."""
     ax = eprint.arxiv_id(ident)
     if ax:
-        urls = [f"https://arxiv.org/pdf/{ax}{v.group(0) if (v := VERSION.search(ident.strip())) else ''}"]
+        urls = [f"https://arxiv.org/pdf/{ax}"]
     else:
         paper, notes = c.lookup(ident)
         if paper is None:
