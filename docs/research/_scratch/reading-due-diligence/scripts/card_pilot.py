@@ -29,8 +29,9 @@ def ident(paper: str) -> str:
     return m.group(0).rstrip(")") if m else paper
 
 
-def numbers(text: str) -> set[str]:
-    return {n.replace(",", "").rstrip(".0") or "0" for n in NUM.findall(text)}
+def numbers(text: str) -> set[float]:
+    """Every number in the text, as a value: 26.0 and 26 are equal, 100 and 1 are not."""
+    return {float(n.replace(",", "")) for n in NUM.findall(text)}
 
 
 def check_b(citecheck: str) -> dict[tuple[int, str], str]:
