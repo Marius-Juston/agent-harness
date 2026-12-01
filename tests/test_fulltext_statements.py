@@ -240,7 +240,7 @@ def test_the_html_number_is_paired_with_the_papers_by_order_within_each_kind():
     ft = html()
     assert [h for h, _ in ft.sections if h.startswith("Theorem")] == ["Theorem 4.1"]
     paired = eprint.pairs(huster(), ft)
-    assert ("Theorem", "1", "Theorem 4.1") in paired and ("Lemma", "2", "Lemma 2") in paired
+    assert ("Theorem", "1", "4.1", "Theorem 4.1") in paired and ("Lemma", "2", "2", "Lemma 2") in paired
     assert eprint.placed(huster(), "", ft, "Theorem 1") == (
         "Theorem 4.1",
         f"Theorem 1 is the paper's number (its LaTeX source, {EPRINT}); {HTML_URL} numbers it Theorem 4.1",

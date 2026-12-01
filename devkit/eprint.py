@@ -677,17 +677,17 @@ def read(c: lit.Client, ident: str, section: str = "") -> tuple[int, str]:
 # 4.1, since LaTeXML does not know the class that numbers it. The LaTeX source's numbering is the paper's.
 
 
-def pairs(src: Source, ft: fulltext.FullText) -> list[tuple[str, str, str]]:
-    """(kind, the source's number, the full text's heading) of each numbered statement, paired in reading order
-    kind by kind; a kind the two count differently (a statement restated, one the source does not number) pairs
-    none."""
+def pairs(src: Source, ft: fulltext.FullText) -> list[tuple[str, str, str, str]]:
+    """(kind, the source's number, the full text's number, its heading) of each numbered statement, paired in
+    reading order kind by kind; a kind the two count differently (a statement restated, one the source does not
+    number) pairs none."""
     heads = [(said, h) for h, _ in ft.sections if (said := fulltext.statement(h))]
     out = []
     for k in dict.fromkeys(e.kind for e in src.envs if e.kind not in COUNTER):
         mine = [n for e in src.envs if e.kind == k for n in e.numbers]
-        theirs = [h for said, h in heads if said[0].casefold() == k.casefold()]
+        theirs = [(said[1], h) for said, h in heads if said[0].casefold() == k.casefold()]
         if len(mine) == len(theirs):
-            out += [(k, n, h) for n, h in zip(mine, theirs, strict=True)]
+            out += [(k, n, t, h) for n, (t, h) in zip(mine, theirs, strict=True)]
     return out
 
 
@@ -699,23 +699,21 @@ def placed(src: Source | None, why: str, ft: fulltext.FullText, locator: str) ->
     if said is None:
         return None, ""
     k, num = said
-    paired = [(n, h) for kk, n, h in (pairs(src, ft) if src else []) if kk.casefold() == k.casefold()]
+    # (the source's number, the full text's number, its heading) of each statement of this kind
+    paired = [(n, t, h) for kk, n, t, h in (pairs(src, ft) if src else []) if kk.casefold() == k.casefold()]
     if src is not None and src.find(locator):
-        head = next((h for n, h in paired if n == num), None)
-        theirs = f"numbers its {k.lower()}s otherwise, so none is paired with it" if head is None else ""
-        if head is not None and fulltext.statement(head) != said:
-            theirs = f"numbers it {k} {fulltext.statement(head)[1]}"  # type: ignore[index]
-        return head, theirs and f"{k} {num} is the paper's number (its LaTeX source, {src.url}); {ft.url} {theirs}"
+        head, theirs = next(((h, t) for n, t, h in paired if n == num), (None, ""))
+        say = f"numbers its {k.lower()}s otherwise, so none is paired with it" if head is None else ""
+        say = f"numbers it {k} {theirs}" if head is not None and theirs != num else say
+        return head, say and f"{k} {num} is the paper's number (its LaTeX source, {src.url}); {ft.url} {say}"
     if src is not None:
-        if (mine := next((n for n, h in paired if fulltext.statement(h) == said), None)) is not None:
-            head = next(h for n, h in paired if n == mine)
-            return head, (f"{k} {num} is {ft.url}'s number; the paper's LaTeX source ({src.url}) numbers it "
-                          f"{k} {mine}: cite {k} {mine}")  # fmt: skip
+        if mine := next(((n, h) for n, t, h in paired if t == num), None):
+            return mine[1], (f"{k} {num} is {ft.url}'s number; the paper's LaTeX source ({src.url}) numbers it "
+                             f"{k} {mine[0]}: cite {k} {mine[0]}")  # fmt: skip
         why = f"{src.url} numbers no {k} {num}"
     found = ft.locate(locator)
-    return found[
-        0
-    ] if found else None, why and f"{k} {num} numbered as {ft.url} numbers it, not by the paper's LaTeX source ({why})"
+    said_so = why and f"{k} {num} numbered as {ft.url} numbers it, not by the paper's LaTeX source ({why})"
+    return (found[0] if found else None), said_so
 
 
 def read_statement(c: lit.Client, ident: str, section: str) -> tuple[int, str]:
