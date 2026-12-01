@@ -56,6 +56,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from devkit import backoff, config, fulltext, netsafe, oa
+from devkit.arxivid import ARXIV_ID as ARXIV_ID  # re-exported: scripts match ids as lit.ARXIV_ID
+from devkit.arxivid import arxiv_parts, from_doi
 from devkit.paths import state_dir, user_state_dir
 
 UA = "agent-harness-devkit-lit/0.1 (research tooling; mailto:noreply@example.invalid)"
@@ -315,18 +317,13 @@ def inverted_to_text(index: dict[str, list[int]] | None) -> str:
     return " ".join(w for _, w in words)
 
 
-def _arxiv_from_doi(doi: str) -> str:
-    m = re.match(r"10\.48550/arxiv\.(.+)$", doi, flags=re.I)
-    return arxiv_canon(m.group(1)) if m else ""
-
-
 def parse_openalex(body: str) -> list[Paper]:
     data = json.loads(body)
     out = []
     for w in data.get("results", [data] if "id" in data else []):
         loc = w.get("primary_location") or {}
         doi = _strip_doi(w.get("doi") or (w.get("ids") or {}).get("doi"))
-        ids = {"doi": doi, "arxiv": _arxiv_from_doi(doi), "openalex": (w.get("id") or "").rsplit("/", 1)[-1]}
+        ids = {"doi": doi, "arxiv": from_doi(doi), "openalex": (w.get("id") or "").rsplit("/", 1)[-1]}
         best = w.get("best_oa_location") or {}
         out.append(
             Paper(
@@ -377,7 +374,7 @@ def parse_crossref(body: str) -> list[Paper]:
                 year=parts[0] if parts else None,
                 venue=" ".join(it.get("container-title") or []),
                 cites=it.get("is-referenced-by-count"),
-                ids={"doi": it.get("DOI") or "", "arxiv": _arxiv_from_doi(it.get("DOI") or "")},
+                ids={"doi": it.get("DOI") or "", "arxiv": from_doi(it.get("DOI") or "")},
                 abstract=abstract,
                 source="crossref",
                 authors=[n for a in it.get("author") or [] if (n := a.get("name") or _person(a))],
@@ -502,31 +499,6 @@ OA_GET_SELECT = (
     "authorships,open_access,best_oa_location"
 )
 OA_BATCH = 50  # ids per OpenAlex OR-filter call (its documented cap is 100 values)
-# arXiv's archives while an id was archive/YYMMNNN (until March 2007): a closed list, so text holding "src/1234567"
-# is not read as a paper (https://info.arxiv.org/help/arxiv_identifier.html, #850)
-OLD_ARCHIVES = (
-    "acc-phys|adap-org|alg-geom|ao-sci|astro-ph|atom-ph|bayes-an|chao-dyn|chem-ph|cmp-lg|comp-gas|cond-mat|cs|dg-ga|"
-    "funct-an|gr-qc|hep-ex|hep-lat|hep-ph|hep-th|math|math-ph|mtrl-th|nlin|nucl-ex|nucl-th|patt-sol|physics|plasm-ph|"
-    "q-alg|q-bio|quant-ph|solv-int|supr-con"
-)
-# a paper's bare arXiv id: YYMM.NNNNN, or an old archive/YYMMNNN that may name a subject class (math.PR/0601001)
-ARXIV_BARE = rf"(?:\d{{4}}\.\d{{4,5}}|(?:{OLD_ARCHIVES})(?:\.[A-Za-z-]+)?/\d{{7}})"
-# group 1: the id as given, with its version when pinned (a full text, an e-print: #701); group 2: the paper's bare id
-ARXIV_ID = re.compile(rf"^(?:arxiv:)?(({ARXIV_BARE})(?:v\d+)?)$", re.I)
-
-
-def arxiv_canon(aid: str) -> str:
-    """An arXiv id as arXiv files it: an old id's archive in lower case and its subject class dropped (the arXiv API
-    finds math/0601001 and nothing for math.PR/0601001, #850)."""
-    return re.sub(r"^([a-z-]+)\.[a-z-]+/", r"\1/", aid, flags=re.I).lower()
-
-
-def arxiv_parts(ident: str) -> tuple[str, str] | None:
-    """(the id with its pinned version if any, the bare id), both canonical, for an arXiv id; None for anything else."""
-    m = ARXIV_ID.match(ident.strip())
-    return (arxiv_canon(m.group(1)), arxiv_canon(m.group(2))) if m else None
-
-
 DOI_ID = re.compile(r"^(?:doi:|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/\S+)$", re.I)
 
 
@@ -957,7 +929,7 @@ class Client:
         definite 'none' (no open-access copy, 404, 403), is cached CACHE_DAYS beside the responses, apart for each set
         of locator keys (a 'none' found without one, or by an older oa.READER, is asked again). Raises SourceError when
         the answer was transient (retry later)."""
-        key = (ax[0] if (ax := arxiv_parts(ident)) else _arxiv_from_doi(ident)) or ident.lower()
+        key = (ax[0] if (ax := arxiv_parts(ident)) else from_doi(ident)) or ident.lower()
         key += "".join(f"|{name}" for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if self.env.get(name))
         path = self.dir / "fulltext" / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".json")
         with contextlib.suppress(FileNotFoundError, json.JSONDecodeError, KeyError):
@@ -976,7 +948,7 @@ class Client:
 
     def _read_full_text(self, ident: str) -> tuple[fulltext.FullText | None, str]:
         m = arxiv_parts(ident)
-        ax, oa_link, tried = m[0] if m else _arxiv_from_doi(ident), "", []
+        ax, oa_link, tried = m[0] if m else from_doi(ident), "", []
         doi = (d.group(1) if (d := DOI_ID.match(ident.strip())) else "") if not m else ""
         transient: list[str] = []
         if not ax:

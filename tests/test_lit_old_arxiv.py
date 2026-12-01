@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from devkit import eprint, lit, pdfpage, receipts
+from devkit import arxivid, eprint, lit, pdfpage, receipts
 from tests.test_citecheck_versions import Net, client, long_html
 from tests.test_fulltext import PDF_LINES, pdf_bytes
 from tests.test_lit_eprint import paper
@@ -30,22 +30,22 @@ MEZZADRI = "math-ph/0609050"
     ],
 )
 def test_an_old_id_is_an_arxiv_id_its_subject_class_dropped(ident, parts):
-    assert lit.arxiv_parts(ident) == parts
+    assert arxivid.arxiv_parts(ident) == parts
 
 
 @pytest.mark.parametrize("ident", ["src/1234567", "math-ph/060905", "math-ph/06090501", "foo.PR/0601001", "math/"])
 def test_a_path_or_a_malformed_old_id_is_not_an_arxiv_id(ident):
-    assert lit.arxiv_parts(ident) is None
+    assert arxivid.arxiv_parts(ident) is None
 
 
 @given(
-    st.sampled_from(lit.OLD_ARCHIVES.split("|")),
+    st.sampled_from(arxivid.OLD_ARCHIVES.split("|")),
     st.sampled_from(["", ".PR", ".GT", ".AI", ".stat-mech"]),
     st.from_regex(r"\d{7}", fullmatch=True),
     st.sampled_from(["", "v1", "v12"]),
 )
 def test_every_old_archive_id_parses_to_its_archive_and_number(archive, subject, number, version):
-    assert lit.arxiv_parts(f"{archive}{subject}/{number}{version}") == (
+    assert arxivid.arxiv_parts(f"{archive}{subject}/{number}{version}") == (
         f"{archive}/{number}{version}",
         f"{archive}/{number}",
     )
@@ -59,8 +59,8 @@ def test_get_asks_s2_and_arxiv_for_the_bare_old_id():
 
 
 def test_an_old_arxiv_doi_is_its_id():
-    assert lit._arxiv_from_doi(f"10.48550/arXiv.{MEZZADRI}") == MEZZADRI
-    assert lit._arxiv_from_doi("10.48550/arxiv.math.PR/0601001") == "math/0601001"
+    assert arxivid.from_doi(f"10.48550/arXiv.{MEZZADRI}") == MEZZADRI
+    assert arxivid.from_doi("10.48550/arxiv.math.PR/0601001") == "math/0601001"
 
 
 def test_an_old_ids_full_text_is_arxivs_html_and_a_pinned_version_that_versions(tmp_path):

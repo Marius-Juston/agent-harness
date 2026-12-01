@@ -30,7 +30,7 @@ from collections.abc import Callable
 
 from pylatexenc import latex2text, latexwalker, macrospec
 
-from devkit import fulltext, lit, netsafe
+from devkit import arxivid, fulltext, lit, netsafe
 
 logging.getLogger("pylatexenc").setLevel(logging.ERROR)  # tolerant parsing warns on every odd macro; the text stands
 
@@ -527,8 +527,8 @@ def parse(doc: str, url: str, main: str = "main.tex", nfiles: int = 1) -> Source
 
 
 def arxiv_id(ident: str) -> str:
-    ax = lit.arxiv_parts(ident)
-    return ax[0] if ax else lit._arxiv_from_doi(ident.strip())
+    ax = arxivid.arxiv_parts(ident)
+    return ax[0] if ax else arxivid.from_doi(ident.strip())
 
 
 def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:

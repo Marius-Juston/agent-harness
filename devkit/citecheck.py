@@ -55,18 +55,15 @@ from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 
 from devkit import backoff, cards, config, diffparse, eprint, fulltext, lit, netsafe, oa, printed, receipts
+from devkit.arxivid import ARXIV, BARE_ARXIV, arxiv_canon, arxiv_link
 from devkit.paths import root, state_dir
 
 CACHE_DAYS = 14
 UA = "agent-harness-devkit-citecheck/0.1 (research verification; mailto:noreply@example.invalid)"
 LINK = re.compile(r"\[([^\]]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)")  # a DOI may hold "(83)"
 BARE = re.compile(r"(?<![(\[])\bhttps?://(?:[^\s()<>\]`'\"]|\([^\s()]*\))+")
-# an id right after '.', '/', '-' or a word character is part of a DOI or a path, not an arXiv id
-BARE_ARXIV = re.compile(rf"(?:\barXiv[: ]*|(?<![\w./-]))({lit.ARXIV_BARE})(?:v\d+)?\b")
 CODE = re.compile(r"(```|~~~).*?\1|`[^`\n]*`", re.S)
 FENCE = re.compile(r"(```|~~~).*?\1", re.S)
-# the id (an old one in any spelling: arxiv_link), the pinned version
-ARXIV = re.compile(rf"arxiv\.org/(?:abs|html|pdf|e-print|src)/({lit.ARXIV_BARE})(?:v(\d+))?")
 DOI = re.compile(r"doi\.org/(10\.\d{4,9}/[^\s?#]+)")
 GITHUB = re.compile(r"^https?://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 BLOB = re.compile(r"^https?://github\.com/([\w.-]+)/([\w.-]+)/blob/([^?#]+)")  # a file view: its text is in JSON
@@ -155,13 +152,6 @@ UNPINNED = (
     "change or withdraw it (#701): link the version you read; the latest is"
 )
 UNPINNED_COUNT = "on an unversioned arXiv link (untouched lines)"
-
-
-def arxiv_link(url: str) -> tuple[str, int] | None:
-    """(the paper's canonical arXiv id, the version the link pins or 0) for an arXiv abs, html, pdf or e-print link: an
-    old id's subject class is dropped (math.PR/0601001 is math/0601001, #850). None for any other URL."""
-    m = ARXIV.search(url)
-    return (lit.arxiv_canon(m.group(1)), int(m.group(2) or 0)) if m else None
 
 
 def _version(aid: str, pin: int, latest: int) -> tuple[bool, str] | None:
@@ -342,7 +332,7 @@ def check_notes(
         linked_ids = {ax[0] for u in linked if (ax := arxiv_link(u))}
         cites += [
             (p, "", f"https://arxiv.org/abs/{i}")
-            for i in sorted({lit.arxiv_canon(i) for i in BARE_ARXIV.findall(LINK.sub("", text))})
+            for i in sorted({arxiv_canon(i) for i in BARE_ARXIV.findall(LINK.sub("", text))})
             if i not in linked_ids
         ]
     problems, notes = [], []
