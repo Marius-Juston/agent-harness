@@ -297,7 +297,9 @@ def test_cite_check_reports_quote_problems_and_counts_per_note(tmp_path, monkeyp
     monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
     crossref = json.dumps({"message": {"title": ["Humans and Automation"]}})
     monkeypatch.setattr(citecheck, "_get", lambda url, timeout=20: (200, {}, crossref if "crossref" in url else ""))
-    monkeypatch.setattr(citecheck, "arxiv_titles", lambda ids: dict.fromkeys(ids, "Evaluating Citation Faithfulness"))
+    monkeypatch.setattr(
+        citecheck, "arxiv_entries", lambda ids: dict.fromkeys(ids, ("Evaluating Citation Faithfulness", 1))
+    )
     note = tmp_path / "n.md"
     note.write_text(NOTE)
     _, problems, notes = citecheck.check_notes([note], texts=lambda ident: (html(), ""))
@@ -514,7 +516,7 @@ def test_strict_rules_hold_only_for_claims_on_lines_the_branch_touched(tmp_path,
     """B1: an edit to one line of an old note must not fail the note's untouched claims (they become notes); a claim
     on a changed line, even its paragraph's second line, stays strict; `changed=None` (`--all`) is strict for all."""
     monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
-    monkeypatch.setattr(citecheck, "arxiv_titles", lambda ids: dict.fromkeys(ids, "Paper"))
+    monkeypatch.setattr(citecheck, "arxiv_entries", lambda ids: dict.fromkeys(ids, ("Paper", 1)))
     note = tmp_path / "n.md"
     note.write_text(OLD_AND_NEW)
 
