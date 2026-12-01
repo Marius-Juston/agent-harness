@@ -186,7 +186,7 @@ def test_a_row_quoted_at_its_neighbours_number_is_a_problem():
     silently, as the line (2) printed a row of that align and the quote was held to the whole display."""
     src = _source(ALIGN, [f"1 Intro\n{PAGE}\nwhere all are reals."])
     problems, _ = _check(src, "Eq. 2", "a + b = c + 1", PAGE)
-    assert "1 not in the cells of Eq. 2" in problems[0]
+    assert "the quote is Eq. 1 of the LaTeX source" in problems[0] and "not Eq. 2" in problems[0]
     assert _check(src, "Eq. 2", "e + f = g + 2", PAGE) == ([], [])
     assert _check(src, "Eq. 1", "a + b = c + 1", PAGE) == ([], [])
 
@@ -222,9 +222,9 @@ def test_every_multi_row_display_confirms_a_number_by_its_own_row(tex, page):
     assert _check(src, one, "a + b = c + 1", page) == ([], [])
     assert _check(src, two, "e + f = g + 2", page) == ([], [])
     problems, _ = _check(src, two, "a + b = c + 1", page)
-    assert f"1 not in the cells of {two}" in problems[0]
+    assert f"the quote is {one} of the LaTeX source" in problems[0]
     problems, _ = _check(src, one, "e + f = g + 2", page)
-    assert f"2 not in the cells of {one}" in problems[0]
+    assert f"the quote is {two} of the LaTeX source" in problems[0]
 
 
 def test_a_multline_is_one_number_over_all_its_lines():
@@ -232,15 +232,71 @@ def test_a_multline_is_one_number_over_all_its_lines():
     assert printed.unprinted(src, src.envs[0], "Eq. 1") == ""
 
 
-def test_unnumbered_rows_belong_to_the_number_they_continue():
+def test_a_number_is_its_own_row_and_no_unnumbered_row_is_assigned_to_one():
+    """#909 review round 2, the lead's decision: which number a \\nonumber row continues is the layout's, not the
+    source's, so Eq. N is the row carrying N alone; `around` adds the unnumbered rows next to it."""
     tex = (
         "\\begin{align}a + b &= c + 1 \\nonumber \\\\ &= g + 2 \\\\ e + f &= h + 3 \\\\ &= k + 4 \\nonumber\\end{align}"
     )
     (env,) = _source(tex, []).envs
     one, two = env.numbered("Eq. 1"), env.numbered("Eq. 2")
-    assert one is not None and [r[0] for r in one.rows] == ["a + b = c + 1", "= g + 2"] and one.at == [1]
-    assert two is not None and [r[0] for r in two.rows] == ["e + f = h + 3", "= k + 4"] and two.at == [0]
+    assert one is not None and [r[0] for r in one.rows] == ["= g + 2"] and one.at == [0]
+    assert two is not None and [r[0] for r in two.rows] == ["e + f = h + 3"]
+    near = [env.around("Eq. 1"), env.around("Eq. 2")]
+    assert [e.rows if e else None for e in near] == [[["a + b = c + 1 = g + 2"]], [["e + f = h + 3 = k + 4"]]]
     assert env.numbered("Eq. 3") is None and env.numbered("eq:none") is None  # two numbers: a label names neither
+    assert env.around("Eq. 3") is None and env.around("eq:none") is None
+
+
+# the reviewer's round-2 layouts: (a) a standalone unnumbered row between two numbers, (b) a row continuing the
+# number above it, (c) the number on the last line of a two-line equation; rows quoted at each number
+STANDALONE = (
+    "\\begin{align} x + 1 &= 10 \\\\ y + 2 &= 20 \\nonumber \\\\ z + 3 &= 30 \\end{align}",
+    "x + 1 = 10 (1)\ny + 2 = 20\nz + 3 = 30 (2)",
+)
+CONTINUED = (
+    "\\begin{align} f &= a + 11 \\\\ &\\quad + c + 12 \\nonumber \\\\ g &= h + 13 \\end{align}",
+    "f = a + 11 (1)\n+ c + 12\ng = h + 13 (2)",
+)
+LAST_LINE = (
+    "\\begin{align} f &= a + 11 \\nonumber \\\\ &\\quad + c + 12 \\\\ g &= h + 13 \\end{align}",
+    "f = a + 11\n+ c + 12 (1)\ng = h + 13 (2)",
+)
+PASS, NOTE = "pass", "note"
+
+
+@pytest.mark.parametrize(
+    ("layout", "locator", "quote", "want"),
+    [
+        (STANDALONE, "Eq. 1", "x + 1 = 10", PASS),
+        (STANDALONE, "Eq. 2", "z + 3 = 30", PASS),
+        (STANDALONE, "Eq. 2", "y + 2 = 20", NOTE),  # reproduction (a): it passed silently
+        (STANDALONE, "Eq. 1", "y + 2 = 20", NOTE),
+        (STANDALONE, "Eq. 2", "x + 1 = 10", "the quote is Eq. 1"),
+        (STANDALONE, "Eq. 1", "z + 3 = 30", "the quote is Eq. 2"),
+        (CONTINUED, "Eq. 1", "f = a + 11", PASS),
+        (CONTINUED, "Eq. 1", "f = a + 11 + c + 12", NOTE),  # reproduction (b): the right citation got a problem
+        (CONTINUED, "Eq. 2", "+ c + 12", NOTE),  # reproduction (b): it passed
+        (CONTINUED, "Eq. 2", "g = h + 13", PASS),
+        (CONTINUED, "Eq. 2", "f = a + 11", "the quote is Eq. 1"),
+        (LAST_LINE, "Eq. 1", "+ c + 12", PASS),
+        (LAST_LINE, "Eq. 1", "f = a + 11 + c + 12", NOTE),
+        (LAST_LINE, "Eq. 1", "f = a + 11", NOTE),
+        (LAST_LINE, "Eq. 2", "+ c + 12", "the quote is Eq. 1"),
+        (LAST_LINE, "Eq. 2", "g = h + 13", PASS),
+    ],
+)  # fmt: skip
+def test_a_quote_at_eq_n_passes_on_row_n_alone_is_a_problem_at_another_number_and_else_the_note(
+    layout, locator, quote, want
+):
+    tex, page = layout
+    problems, notes = _check(_source(tex, [page]), locator, quote, page)
+    if want == PASS:
+        assert (problems, notes) == ([], [])
+    elif want == NOTE:
+        assert problems == [] and "an unnumbered row next to the row numbered" in notes[0] and "--page" in notes[0]
+    else:
+        assert want in problems[0] and f"not {locator}" in problems[0]
 
 
 def test_a_subequations_parent_number_has_no_row_of_its_own():

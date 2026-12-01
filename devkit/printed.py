@@ -71,6 +71,28 @@ def unprinted(src: eprint.Source, env: eprint.Env, locator: str) -> str:
             "order and no other equation's")  # fmt: skip
 
 
+def fits(src: eprint.Source, env: eprint.Env, quote: str) -> bool:
+    """`env`'s cells hold the quote: every number of it, in its cells as quoted (eprint.missing_numbers, holds)."""
+    return not eprint.missing_numbers(src, env, quote) and eprint.holds(src, env, quote)
+
+
+def beside(src: eprint.Source, env: eprint.Env, locator: str, quote: str) -> tuple[str, str]:
+    """For a quote at a confirmed Eq. N that the row carrying N does not hold (#889): (the name of the other numbered
+    row of `env` that holds it, '') — a quote of another number; ('', why) when that row with the unnumbered rows
+    next to it holds it — a \\nonumber row may continue N, the previous number or none, so the page decides; else
+    ('', ''): the row carrying N alone decides."""
+    number = env.numbered(locator)
+    for m in env.numbers:
+        other = env.numbered(f"Eq. {m}")
+        if other is not None and number is not None and m != number.numbers[0] and fits(src, other, quote):
+            return other.name(), ""
+    span = env.around(locator)
+    if span is not None and fits(src, span, quote):
+        return "", ("the quote runs into an unnumbered row next to the row numbered "
+                    f"{span.numbers[0]}, which the layout, not the source, assigns to a number")  # fmt: skip
+    return "", ""
+
+
 def labelled(printed: fulltext.Printed, number: str, row: str, others: list[str]) -> int:
     """The page of the one printed line ending with the label '(number)' that prints `row` (an equation's line as
     the source renders it) and none of `others` (every other equation's rows), when no other line on that page ends
