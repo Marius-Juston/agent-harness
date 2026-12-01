@@ -173,7 +173,7 @@ No peer feature has public evidence that meets 1-5 for this harness's shape (Opu
 | 6 | Gate: a scenario that passes on an empty transcript fails | Harbor `nop` agent | 0 of 20 pass today (§8.4); guards future scenarios | safety of evals, zero tokens | **#846** |
 | 7 | Fence `dev lit read` output like the brief | hyperresearch, OpenHands | spotlighting stops static, not adaptive, attacks (§4) | safety, weak | **#644** (comment) |
 | 8 | Reuse eval trials keyed by a fingerprint of scenario, plugin, CLAUDE.md, model, effort, client version | harness2 `runmark.py` | saving ASSUMED until records show repeated unchanged arms | cost | **#847** |
-| 9 | Research eval questions answerable only from the body, with an abstain option | PaperQA2 LitQA2 (r3 M1) | separated their design choices at n = 3 runs (SOURCED in r3) | measurement | **#590** (comment) |
+| 9 | Research eval questions answerable only from the body, with an abstain option | PaperQA2 LitQA2 (r3 M1) | separated their design choices at n = 3 runs (BELIEVED here; quoted in [r3-research-agents.md](_scratch/best-harnesses/r3-research-agents.md) M1) | measurement | **#590** (comment) |
 | 10 | Count duplicate builder runs per head and merged PRs with no reviewer run | harness2 budget identity | none; would show part of #507's rework | measurement | **#534** (comment) |
 
 The four open measurements of [gaps-r1.md](_scratch/best-harnesses/gaps-r1.md) are rows 1, 2, 3 and 5.
