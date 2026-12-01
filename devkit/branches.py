@@ -105,13 +105,23 @@ def delete_worktree(listed: str, heads: Sequence[str] = ()) -> str | None:
 def remove_worktree(path: str, dry_run: bool = False) -> tuple[bool, list[str]]:
     """`dev worktree remove <path>`: delete a worktree whose leftovers are all gitignored (.venv, .scratch, caches),
     so no one needs `git worktree remove --force`; its branch stays. (removed, lines): a refusal names each file or
-    commit that would be lost."""
+    commit that would be lost. Commits a merged PR's head contains count as saved (the check `prune` uses), so a
+    squash-merged branch whose remote branch GitHub deleted is removable; GitHub is asked only when a commit is
+    otherwise unpushed, and an unreadable answer keeps the refusal."""
     listed, why = removal_refusals(path)
+    heads: list[str] = []
+    if any(w.startswith("unpushed commit ") for w in why):
+        try:
+            heads = merged_prs()[1]
+        except (board.BoardError, OSError, ValueError) as exc:
+            why.append(f"(cannot read merged PR heads from GitHub: {exc})")
+        else:
+            listed, why = removal_refusals(path, heads)
     if why:
         return False, [f"kept worktree {listed}:", *(f"  {w}" for w in why)]
     if dry_run:
         return True, [f"would remove worktree {listed}"]
-    if error := delete_worktree(listed):
+    if error := delete_worktree(listed, heads):
         return False, [f"kept worktree {listed}: {error}"]
     return True, [f"removed worktree {listed} (its branch is kept)"]
 
@@ -186,13 +196,13 @@ def drop_branch(branch: str, heads: list[str], dry_run: bool = False, worktree: 
 PRUNE_LIMIT = 1000  # PRs read per prune: plenty for one repository's local branches
 
 
-def prune_branches(dry_run: bool = False) -> list[str]:
-    """`dev worktree prune`: local branches whose PR is merged, or closed (superseded) with no open PR on the branch.
-    Each is deleted when `drop_branch` finds its tip contained in the merged PR heads this clone has (its own, or for
-    a superseded one another's); otherwise kept with the reason. One line per such branch."""
+def merged_prs(complete: bool = False) -> tuple[list[dict], list[str]]:
+    """(this repository's PRs, the newest PRUNE_LIMIT; the head SHAs of its merged ones this clone has). `complete`
+    raises when the limit may have cut the list off (prune must see every open PR; a partial list of heads is still
+    sound evidence that a commit is saved)."""
     fields, limit = "number,state,headRefName,headRefOid,isCrossRepository", str(PRUNE_LIMIT)
     prs = json.loads(board.gh("pr", "list", "-R", board.repo(), "--state", "all", "--limit", limit, "--json", fields))
-    if len(prs) >= PRUNE_LIMIT:  # an older open PR on a local branch could be past the limit: delete nothing
+    if complete and len(prs) >= PRUNE_LIMIT:  # an older open PR on a local branch could be past the limit
         raise board.BoardError(
             f"worktree prune read {PRUNE_LIMIT} PRs (PRUNE_LIMIT), so an older open PR may be missing; nothing deleted"
         )
@@ -201,7 +211,14 @@ def prune_branches(dry_run: bool = False) -> list[str]:
     check = subprocess.run(
         ["git", "cat-file", "--batch-check"], input="\n".join(merged), capture_output=True, text=True, check=False
     )
-    heads = [line.split()[0] for line in check.stdout.splitlines() if not line.endswith(" missing")]
+    return prs, [line.split()[0] for line in check.stdout.splitlines() if not line.endswith(" missing")]
+
+
+def prune_branches(dry_run: bool = False) -> list[str]:
+    """`dev worktree prune`: local branches whose PR is merged, or closed (superseded) with no open PR on the branch.
+    Each is deleted when `drop_branch` finds its tip contained in the merged PR heads this clone has (its own, or for
+    a superseded one another's); otherwise kept with the reason. One line per such branch."""
+    prs, heads = merged_prs(complete=True)
     local = git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/").splitlines()
     lines = []
     for branch in local:

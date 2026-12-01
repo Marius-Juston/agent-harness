@@ -981,6 +981,20 @@ def test_integrate_keeps_a_branch_checked_out_in_a_dirty_worktree(project, capsy
     assert f"kept branch 12-c: checked out in {wt}" in said
 
 
+def test_integrate_removes_the_worktree_of_the_merged_branch_with_only_ignored_leftovers(project, capsys, tmp_path):  # noqa: F811
+    """#876: integrate removes the merged branch's worktree when all it holds is gitignored (.venv), then the branch."""
+    clone = project["clone"]
+    open_pr(project, note(clone, "c"))
+    wt = tmp_path / "wt"
+    sh(clone, "git", "worktree", "add", "-q", str(wt), "12-c")
+    (Path(out(clone, "git", "rev-parse", "--git-common-dir")) / "info" / "exclude").write_text(".venv/\n")
+    (wt / ".venv").mkdir()
+    (wt / ".venv" / "pyvenv.cfg").write_text("home = x\n")
+    assert workflow.integrate(7, harness_ok=True, dry_run=False) == 0
+    said = capsys.readouterr().out
+    assert not wt.exists() and not _local(clone, "12-c") and "deleted branch 12-c" in said
+
+
 @pytest.fixture
 def branches(tmp_path, monkeypatch):
     """A temp repository with local branches and a faked `gh pr list`; returns (repo, prs): tests append PR rows."""

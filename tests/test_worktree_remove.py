@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from devkit import branches, cli
+from devkit import board, branches, cli
 from tests.test_hooks import GUARD
 from tests.test_merge_hygiene import commit, out, sh
 from tests.test_workflow import _local, _pr
@@ -190,3 +190,30 @@ def test_force_runs_only_when_plain_remove_refuses_and_nothing_is_lost(repo, tmp
     assert removed is not appears and forced is not appears and wt.exists() is appears
     if appears:
         assert "untracked file late.md" in lines[0] and (wt / "late.md").exists()
+
+
+def test_a_squash_merged_branch_whose_remote_branch_is_gone_is_saved_by_its_merged_pr_head(repo, tmp_path):
+    """The common case right after integrate: GitHub deleted the PR's branch, so no remote-tracking ref has its commits,
+    but a merged PR's head contains them (the check prune uses). An open or unmerged PR does not count."""
+    r, prs = repo
+    wt = _worktree(r, tmp_path, "12-squashed", push=False)
+    tip = _local(r, "12-squashed")
+    prs.append(_pr(12, "12-squashed", "OPEN", tip))
+    removed, lines = branches.remove_worktree(str(wt))
+    assert not removed and "12-squashed work" in "\n".join(lines)
+    prs[-1] = _pr(12, "12-squashed", "MERGED", tip)
+    removed, lines = branches.remove_worktree(str(wt))
+    assert removed and not wt.exists() and _local(r, "12-squashed") == tip
+
+
+def test_unreadable_merged_pr_heads_keep_the_refusal(repo, tmp_path, monkeypatch):
+    r, _ = repo
+    wt = _worktree(r, tmp_path, "13-offline", push=False)
+
+    def offline(*a, **k):
+        raise board.BoardError("gh: network down")
+
+    monkeypatch.setattr(board, "gh", offline)
+    removed, lines = branches.remove_worktree(str(wt))
+    assert not removed and wt.exists() and "13-offline work" in "\n".join(lines)
+    assert lines[-1] == "  (cannot read merged PR heads from GitHub: gh: network down)"
