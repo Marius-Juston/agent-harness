@@ -1,4 +1,4 @@
-"""Branches: worktree listing and local branch pruning (`dev worktree prune`, and integrate's branch cleanup).
+"""Branches: worktree listing and removal, and local branch pruning (`dev worktree remove|prune`, integrate's cleanup).
 
 A squash merge never makes a branch 'merged' for `git branch -d`; `drop_branch` deletes a local branch only when its
 tip is contained in a merged PR head this clone has, and no worktree holds it.
@@ -8,6 +8,7 @@ import contextlib
 import json
 import re
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 from devkit import board
@@ -36,6 +37,83 @@ SHA = re.compile(r"[0-9a-f]{40}")
 # Where a worktree stopped mid-rebase or mid-bisect keeps the branch it will return to: `worktree list` shows such a
 # worktree as detached, yet `rebase --continue` / `bisect reset` fail once that branch is gone.
 IN_USE = ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START")
+
+
+def losses(wt: Path, heads: Sequence[str] = ()) -> list[str]:
+    """What deleting worktree `wt` would lose, one line each: a tracked change, an untracked file .gitignore does not
+    cover (`git status` without --ignored, so .venv, .scratch and caches never count), and a commit of its HEAD that
+    no remote-tracking branch nor any of `heads` contains. A git error counts as a loss (fail closed)."""
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(wt), *args], capture_output=True, text=True, check=False)
+
+    status = run("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+    if status.returncode:
+        return [f"git status failed: {status.stderr.strip()}"]
+    lost, entries = [], iter(status.stdout.split("\0"))
+    for entry in entries:
+        if entry:
+            lost.append(f"{'untracked' if entry[:2] == '??' else 'changed'} file {entry[3:]}")
+            if entry[0] in "RC":  # -z gives a rename's or copy's source as the next entry
+                next(entries, None)
+    log = run("log", "--format=%h %s", "HEAD", "--not", "--remotes", *(h for h in heads if SHA.fullmatch(h)))
+    if log.returncode:
+        return [*lost, f"git log failed: {log.stderr.strip()}"]
+    return lost + [f"unpushed commit {line}" for line in log.stdout.splitlines()]
+
+
+def removal_refusals(path: str | Path, heads: Sequence[str] = ()) -> tuple[str, list[str]]:
+    """(the worktree at `path` as `git worktree list` names it, why it must not be removed); no reasons means it is
+    safe to delete. Never the main worktree, the caller's cwd or a worktree under it, a locked one, or one mid-rebase
+    or mid-bisect; otherwise refused for each of its `losses`. Symlinks in `path` and in git's paths are resolved."""
+    target, here = Path(path).resolve(), Path.cwd().resolve()
+    blocks = [b for b in git("worktree", "list", "--porcelain").split("\n\n") if b.startswith("worktree ")]
+    for i, block in enumerate(blocks):
+        listed = block.splitlines()[0].removeprefix("worktree ")
+        if Path(listed).resolve() != target:
+            continue
+        if i == 0:
+            return listed, ["it is the main worktree"]
+        if here == target or target in here.parents:
+            return listed, ["it is your current directory: cd out of it first"]
+        if re.search(r"^locked", block, re.M):
+            return listed, ["it is locked (`git worktree unlock` it if its owner is done)"]
+        gitdir = Path(git("-C", listed, "rev-parse", "--absolute-git-dir", check=False) or "/nonexistent")
+        if any((gitdir / name).exists() for name in IN_USE):
+            return listed, ["it is mid-rebase or mid-bisect"]
+        return listed, losses(Path(listed), heads)
+    return str(path), ["not a worktree of this repository (`git worktree list`)"]
+
+
+def delete_worktree(listed: str, heads: Sequence[str] = ()) -> str | None:
+    """Delete a worktree `removal_refusals` cleared; None, or git's error. Plain `git worktree remove` first: it
+    re-checks for changes itself. Only if it still refuses and `losses` again finds nothing (a git that counts ignored
+    files, or a clean submodule) does `--force` run, so it deletes gitignored files alone."""
+    try:
+        git("worktree", "remove", listed)
+        return None
+    except RuntimeError as exc:
+        if lost := losses(Path(listed), heads):
+            return f"{exc}; it now has " + "; ".join(lost)
+    try:
+        git("worktree", "remove", "--force", listed)
+        return None
+    except RuntimeError as exc:
+        return str(exc)
+
+
+def remove_worktree(path: str, dry_run: bool = False) -> tuple[bool, list[str]]:
+    """`dev worktree remove <path>`: delete a worktree whose leftovers are all gitignored (.venv, .scratch, caches),
+    so no one needs `git worktree remove --force`; its branch stays. (removed, lines): a refusal names each file or
+    commit that would be lost."""
+    listed, why = removal_refusals(path)
+    if why:
+        return False, [f"kept worktree {listed}:", *(f"  {w}" for w in why)]
+    if dry_run:
+        return True, [f"would remove worktree {listed}"]
+    if error := delete_worktree(listed):
+        return False, [f"kept worktree {listed}: {error}"]
+    return True, [f"removed worktree {listed} (its branch is kept)"]
 
 
 def checked_out() -> dict[str, str]:
@@ -68,15 +146,16 @@ def open_prs_on(branch: str) -> list[int] | None:
         return None
 
 
-def drop_branch(branch: str, heads: list[str], dry_run: bool = False) -> str:
+def drop_branch(branch: str, heads: list[str], dry_run: bool = False, worktree: bool = False) -> str:
     """Delete the local `branch` when its tip is contained in `heads` (a merged PR's head, or an ancestor of it) and
     no worktree has it checked out; one line saying what happened and why. A squash merge never makes a branch
     'merged' for `git branch -d`, so agents would need `-D` (which guard_bash refuses) without this (#340). The ref is
-    deleted only if it still points at the tip checked (`update-ref -d <ref> <old>`), so a concurrent push keeps it."""
+    deleted only if it still points at the tip checked (`update-ref -d <ref> <old>`), so a concurrent push keeps it.
+    With `worktree`, a worktree holding the branch is first removed when `removal_refusals` allows it (#876)."""
     tip = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)
     if not tip:
         return f"no local branch {branch}"
-    if path := checked_out().get(branch):
+    if (path := checked_out().get(branch)) and not worktree:
         return f"kept branch {branch}: checked out in {path}"
     if not (heads := [h for h in heads if SHA.fullmatch(h)]):
         return f"kept branch {branch}: no merged head in this clone to compare it with"
@@ -86,14 +165,22 @@ def drop_branch(branch: str, heads: list[str], dry_run: bool = False) -> str:
         return f"kept branch {branch}: this clone lacks the merged head, so nothing proves {tip[:10]} is in it"
     if ahead != "0":
         return f"kept branch {branch}: its tip {tip[:10]} has {ahead} commit(s) the merged head does not"
+    gone = ""
+    if path:
+        listed, why = removal_refusals(path, heads)
+        if why:
+            return f"kept branch {branch}: its worktree {listed} is kept, " + "; ".join(why)
+        gone = f"removed worktree {listed} and "
+        if not dry_run and (error := delete_worktree(listed, heads)):
+            return f"kept branch {branch}: {error}"
     if dry_run:
-        return f"would delete branch {branch} (at {tip[:10]})"
+        return f"would {gone.replace('removed', 'remove')}delete branch {branch} (at {tip[:10]})"
     try:
         git("update-ref", "-d", f"refs/heads/{branch}", tip)
     except RuntimeError as exc:
         return f"kept branch {branch}: {exc}"
     git("config", "--remove-section", f"branch.{branch}", check=False)
-    return f"deleted branch {branch} (was {tip[:10]})"
+    return f"{gone}deleted branch {branch} (was {tip[:10]})"
 
 
 PRUNE_LIMIT = 1000  # PRs read per prune: plenty for one repository's local branches
@@ -124,5 +211,5 @@ def prune_branches(dry_run: bool = False) -> list[str]:
         if not own or any(p["state"] == "OPEN" for p in own):
             continue
         which = ", ".join(f"#{p['number']} {p['state'].lower()}" for p in own)
-        lines.append(f"{drop_branch(branch, heads, dry_run)} (PR {which})")
+        lines.append(f"{drop_branch(branch, heads, dry_run, worktree=True)} (PR {which})")
     return lines

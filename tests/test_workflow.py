@@ -1019,8 +1019,8 @@ def _pr(number: int, branch: str, state: str, head: str, fork: bool = False) -> 
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_worktree_prune_deletes_branches_their_merged_or_superseding_pr_contains(branches, dry_run, tmp_path):
     """#340: `dev worktree prune` deletes a squash-merged branch (tip at or behind its PR head) and a closed PR's
-    branch another merged PR's head contains; it keeps one with unpushed commits, one checked out, and one whose merged
-    head this clone lacks, and does not touch main, a branch with an open PR, or one with no PR of this repository (a
+    branch another merged PR's head contains; it keeps one with unpushed commits, one checked out in a worktree with an
+    unsaved file (#876), and one whose merged head this clone lacks, and does not touch main, a branch with an open PR, or one with no PR of this repository (a
     fork's merged PR from a branch of the same name does not count)."""
     repo, prs = branches
     merged = _branch(repo, "1-merged", "x")
@@ -1034,6 +1034,7 @@ def test_worktree_prune_deletes_branches_their_merged_or_superseding_pr_contains
     sh(repo, "git", "checkout", "-q", "main")
     busy = _branch(repo, "5-busy", "w")
     sh(repo, "git", "worktree", "add", "-q", str(tmp_path / "wt"), "5-busy")
+    (tmp_path / "wt" / "draft.md").write_text("unsaved\n")
     open_ = _branch(repo, "6-open", "o")
     lost = _branch(repo, "7-lost", "l")
     nopr = _branch(repo, "8-nopr", "n")
@@ -1056,7 +1057,8 @@ def test_worktree_prune_deletes_branches_their_merged_or_superseding_pr_contains
         assert f"{gone} {name} " in said
         assert bool(_local(repo, name)) is dry_run
     assert f"kept branch 4-ahead: its tip {extra[:10]} has 1 commit(s)" in said and _local(repo, "4-ahead") == extra
-    assert f"kept branch 5-busy: checked out in {tmp_path / 'wt'}" in said and _local(repo, "5-busy") == busy
+    assert f"kept branch 5-busy: its worktree {tmp_path / 'wt'} is kept, untracked file draft.md" in said
+    assert _local(repo, "5-busy") == busy and (tmp_path / "wt" / "draft.md").exists()
     assert f"kept branch 7-lost: its tip {lost[:10]} has 1 commit(s)" in said and _local(repo, "7-lost") == lost
     assert _local(repo, "6-open") == open_ and _local(repo, "8-nopr") == nopr and _local(repo, "main")
     assert "6-open" not in said and "8-nopr" not in said and "main" not in said
