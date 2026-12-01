@@ -12,6 +12,11 @@ _skip_if_exists:
   - CHANGELOG.md   # the project's own release notes
   - .devkit/decisions.toml   # the project's own decision rows; a template header edit must never conflict with them
   - .claude/settings.local.json   # git-ignored, per machine: the default subagent cap, each machine's to change
+# Copier merges as text: where the project and the template both added a key to a JSON file, it stops with a
+# conflict (tests/test_template_settings_update.py), and keeping both sides would repeat the key (#816).
+_message_after_update: >-
+  Resolve any conflict `git status` lists; in a JSON file keep one object holding both sides' entries, never the
+  same key twice. Then `uv sync` and `uv run dev doctor`.
 
 project_name:
   type: str

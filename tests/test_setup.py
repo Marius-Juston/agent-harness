@@ -302,6 +302,29 @@ def test_doctor_warns_without_failing_when_pdftoppm_is_missing_and_names_the_ins
     assert "ok   pdftoppm on PATH" in out and "WARN pdftoppm" not in out
 
 
+def test_doctor_fails_a_settings_or_mcp_file_that_repeats_a_key_or_does_not_parse(stub_project, capsys):
+    """#816: `copier update` wrote a second top-level "hooks" into settings.json; JSON.parse keeps only the last. A
+    conflict left in settings.local.json or .mcp.json is named too, and doctor still runs to its end."""
+    stub_project.install(stub_project.pinned)
+    claude = stub_project.project / ".claude"
+    claude.mkdir()
+    (claude / "settings.json").write_text(
+        '{"hooks": {"PreToolUse": []},\n "model": "x",\n "hooks": {"SessionStart": []}}'
+    )
+    (claude / "settings.local.json").write_text('{"env": {}}\n')
+    (stub_project.project / ".mcp.json").write_text('{\n<<<<<<< before updating\n"mcpServers": {}\n}')
+    assert setup.doctor() == 1
+    out = capsys.readouterr().out
+    assert "FIX  .claude/settings.json: duplicate key hooks" in out and "merge them into one" in out
+    assert "FIX  .mcp.json: invalid JSON: Expecting property name" in out and "resolve the conflict" in out
+    assert "ok   .claude/settings.local.json parses with no key given twice" in out
+    assert out.rstrip().endswith("2 thing(s) to fix")
+    (claude / "settings.json").write_text('{"hooks": {"PreToolUse": [], "SessionStart": []}, "model": "x"}')
+    (stub_project.project / ".mcp.json").write_text('{"mcpServers": {}}')
+    assert setup.doctor() == 0
+    assert "ok   .claude/settings.json parses with no key given twice" in capsys.readouterr().out
+
+
 def test_doctor_fails_on_another_version_string(stub_project, tmp_path, capsys):
     stub_project.install(build(tmp_path, "old", version="0.1.0"))
     assert setup.doctor() == 1 and "installed 0.1.0, pinned v0.1.1" in capsys.readouterr().out

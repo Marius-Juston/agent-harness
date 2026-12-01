@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from devkit import config, lit
+from devkit import config, lit, strictjson
 from devkit.paths import git, root
 
 TOOLS = {
@@ -309,6 +309,39 @@ def key_lines(where: dict[str, str], problem: str) -> list[tuple[bool | None, st
     return out
 
 
+# The project's Claude Code JSON files. A key given twice is dropped without a word (JSON.parse keeps the last), and a
+# `copier update` can write one where both sides added it (#816).
+JSON_FILES = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
+
+
+def json_file_lines(base: Path) -> list[tuple[bool, str, str]]:
+    """Doctor lines (ok, what, fix) for each JSON file present: it parses, and no object in it repeats a key."""
+    out: list[tuple[bool, str, str]] = []
+    for name in JSON_FILES:
+        if not (path := base / name).is_file():
+            continue
+        text = path.read_text()
+        try:
+            strictjson.loads(text)
+        except json.JSONDecodeError as exc:
+            conflict = "<<<<<<<" in text
+            fix = "resolve the conflict `git status` lists (`copier update` left it)" if conflict else "fix the JSON"
+            out.append((False, f"{name}: invalid JSON: {exc}", fix))
+        except ValueError as exc:
+            out.append((False, f"{name}: {exc}", "one object holding both entries"))
+        else:
+            out.append((True, f"{name} parses with no key given twice", ""))
+    return out
+
+
+def _mcp_file_servers() -> dict:
+    """The servers the project's .mcp.json declares; none when it does not parse (doctor names that file above)."""
+    try:
+        return json.loads((root() / ".mcp.json").read_text()).get("mcpServers", {})
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 def doctor() -> int:
     problems = 0
 
@@ -334,10 +367,10 @@ def doctor() -> int:
     for plugin in config.get().plugins:
         here = _install_record(installed, plugin, projects) is not None
         report(here, f"Claude Code plugin {plugin} installed", "uv run dev setup")
+    for line in json_file_lines(root()):
+        report(*line)
     ok, out = _ok(["claude", "mcp", "list"])
-    mcp_file = root() / ".mcp.json"
-    mcp = json.loads(mcp_file.read_text()).get("mcpServers", {}) if mcp_file.exists() else {}
-    for name in mcp:
+    for name in _mcp_file_servers():
         report(
             ok and any(line.startswith(f"{name}:") and "Connected" in line for line in out.splitlines()),
             f"MCP server {name} connected",

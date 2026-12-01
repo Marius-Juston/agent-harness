@@ -1,5 +1,4 @@
 {
-  "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "allow": [
       "Bash(uv run dev --help)",
@@ -58,6 +57,7 @@
       "Bash(git push --force*)"
     ]
   },
+  "autoCompactWindow": 400000,
   "hooks": {
     "SessionStart": [
       {
@@ -68,16 +68,16 @@
       }
     ]
   },
-  "enableAllProjectMcpServers": true,
   "worktree": {
     "baseRef": "head"
   },
-  "bashOutputMaxChars": 20000,
-  "autoCompactWindow": 400000,
   "enabledPlugins": {
     "harness-ops@agent-harness": true,
     "astral@astral-sh": true
   },
+  "subagentPromptCacheTtl": "1h",
+  "enableAllProjectMcpServers": true,
+  "bashOutputMaxChars": 20000,
   "extraKnownMarketplaces": {
     "agent-harness": {
       "source": {
@@ -93,5 +93,5 @@
       }
     }
   },
-  "subagentPromptCacheTtl": "1h"
+  "$schema": "https://json.schemastore.org/claude-code-settings.json"
 }
