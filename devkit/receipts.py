@@ -26,7 +26,7 @@ import urllib.parse
 from collections.abc import Callable, Collection
 from pathlib import Path
 
-from devkit import fulltext, lit
+from devkit import arxivid, fulltext, lit
 from devkit.paths import git, state_dir
 
 FLOOR = 0.8  # share of a section's characters a read must serve; ASSUMED (r2 §1.3), measured over 10 runs (#729)
@@ -54,12 +54,12 @@ class Log:
 
 
 def key(ident: str) -> str:
-    """One spelling per paper: an arXiv id without its version (a DOI 10.48550/arXiv.<id> as that id), a DOI in lower
-    case."""
+    """One spelling per paper: an arXiv id without its version or an old id's subject class (a DOI
+    10.48550/arXiv.<id> as that id), a DOI in lower case."""
     s = urllib.parse.unquote(ident).strip().rstrip(".")
     if m := re.search(r"10\.48550/arxiv\.(\S+)", s, re.I):
         s = m.group(1)
-    return re.sub(r"^((?:\d{4}\.\d{4,5})|(?:[a-z-]+(?:\.[A-Z]{2})?/\d{7}))v\d+$", r"\1", s).lower()
+    return ax[1] if (ax := arxivid.arxiv_parts(s)) else s.lower()
 
 
 def log_file(branch: str) -> Path:
