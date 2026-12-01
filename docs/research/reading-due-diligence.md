@@ -24,7 +24,7 @@ catches what LLM judges miss (in 92 % of one judge's misses on hard, quote-beari
 from the cited page); LLM entailment judges are flaggers, not gates (60-80 % of one verifier's flags are called
 supported by another); per-paper extraction checked by a second reader has the best effect evidence (9.0 % vs 11.0 %
 items in error, N = 9,341, the gain in minor errors), its residual errors are omissions, and what raised recall most
-was naming the specific outcomes to extract (+14.8), not a generic field list; instructions and self-attested checklists alone do not move behaviour (§3). A blind pilot of the
+was naming the specific outcomes to extract (+14.8), not a generic field list; instructions and self-attested checklists whose answers nothing uses do not move behaviour (§3). A blind pilot of the
 current auditor on a note with 9 planted errors caught 7 (78 %, [45, 94]) with 0 of 12 false alarms, but only 5 at
 Blocking severity, and both misses were coverage, a paper never fetched and a claim held after one section (§4.3).
 After #742 made a wrong number, N, population, condition or version Blocking, a rerun on 2 notes caught 17 of 18 plants
@@ -223,7 +223,7 @@ research notes from scientific papers end to end, so transfer to this harness is
 
 ### 3.5 The case against more enforcement
 
-- **Self-attested checklists do not move behaviour.** IICARus randomised 1,689 manuscripts to a requested ARRIVE checklist or standard handling; full compliance was 0 in both arms, and the authors conclude "Editorial checks of compliance and further measures to mandate checklist completion may be required" (SOURCED, [A randomised controlled trial of an Intervention to Improve Compliance with the ARRIVE guidelines (IICARus)](https://doi.org/10.1186/s41073-019-0069-3), Hair et al. 2019, Research Integrity and Peer Review, §Conclusions) `single-source`
+- **Self-attested checklists whose answers nothing uses do not move behaviour** (an LLM checklist answered item by item against its own output does, modestly: §3.6). IICARus randomised 1,689 manuscripts to a requested ARRIVE checklist or standard handling; full compliance was 0 in both arms, and the authors conclude "Editorial checks of compliance and further measures to mandate checklist completion may be required" (SOURCED, [A randomised controlled trial of an Intervention to Improve Compliance with the ARRIVE guidelines (IICARus)](https://doi.org/10.1186/s41073-019-0069-3), Hair et al. 2019, Research Integrity and Peer Review, §Conclusions) `single-source`
   against: "mandated reporting checklist improved compliance Nature journals" → the paper cites a Nature-journals change that did improve reporting when editors checked compliance; not fetched. The case is against self-attestation, not against checks of the source
 - **Accuracy instructions can backfire.** In 4,900 summaries across 10 models (Claude 3.5 and 3.7 Sonnet overgeneralised least), "Since prompts that included direct requests to avoid inaccuracy increased algorithmic overgeneralizations, users may wish to refrain from such phrasing when prompting LLMs for scientific text summaries" (SOURCED, [Generalization bias in large language model summarization of scientific research](https://arxiv.org/abs/2504.00025), Peters and Chin-Yee 2025, Royal Society Open Science, §4) `single-source`
   against: "LLM summaries overgeneralize scientific findings mitigation" → no failed replication in the first 6; models up to early 2025
@@ -231,6 +231,57 @@ research notes from scientific papers end to end, so transfer to this harness is
   against: "post-rationalization citation faithfulness replication" → the original study (Wallat et al. 2024, ICTIR 2025, §5) reports 55-57 % raw; two independent studies agree the effect exists and disagree on size; the controlled figure is taken
 - **A read log is attestation, not correctness.** A provenance survey ranks self-reported citations as the weakest evidence and warns elsewhere (§7.6) that attestation is not correctness: "Declared edges are agent self-reports, such as a generated citation, and are the weakest" (SOURCED, [From Agent Traces to Trust: A Survey of Evidence Tracing and Execution Provenance in LLM Agents](https://arxiv.org/abs/2606.04990), Wang et al. 2026, TMLR, §2.1) `single-source`
   against: "LLM cites passage it did not retrieve unsupported citation context attribution trace" → no study that gates citations on an instrumented read log; nothing contradicts the survey
+
+### 3.6 Checklists for LLMs: TICK/STICK read in full (#740)
+
+TICK/STICK (a NeurIPS 2024 workshop paper, LanGame, per [ML Anthology](https://mlanthology.org/neuripsw/2024/cook2024neuripsw-ticking)) was read in full: arXiv v1
+HTML sections 1, 3, 4, 5.2, Limitations, Appendices B.2, C, G.1, G.6 and H.4, and Tables 1, 4 and 5 from the LaTeX
+source. Furuhashi et al. 2025 was read in §3.2, 4.1, 4.3, 5.1, 5.2, 6.1, 6.5, 7 and Appendix A.3; Rubrics as Rewards in
+§4.4, 5 (Results), 9, Appendix A.5, Tables 1-3 and the Figure 2 caption. Search coverage for #740: `discovery 2026-12-01: OK, partial (s2 down; openalex answered)` on all 3 searches. The
+arithmetic is in [tick_numbers.py](_scratch/reading-due-diligence/scripts/tick_numbers.py) ([output](_scratch/reading-due-diligence/scripts/tick_numbers_2026-12-01.txt)).
+
+- **What a TICK checklist is.** Each instruction gets its own list of 2 to 8 questions, generated by the model from
+  that instruction alone (prompt G.1), and each item is answered YES or NO with chain-of-thought: "For a given instruction, we seek to generate a checklist, i.e. a list of YES/NO questions that each ask about a different requirement of the instruction." (SOURCED, [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608), Cook et al. 2024, NeurIPS 2024 workshop, §3.1.1) `single-source`
+  against: "are checklists really useful for automatic evaluation of generative tasks" → Furuhashi et al. 2025 reuse this prompt as their "Ticking" policy (below); nobody describes the method differently
+- **The judging gain is 5.8 points; answering and aggregating the items accounts for 3.5 of them.** On an internal
+  set of 612 instructions, with GPT-4o as judge and response pairs from three models, exact agreement with the human
+  preference label was 46.4 % for direct 1-5 scoring, 48.7 % with the checklist in the prompt but neither answered
+  item by item nor aggregated into a pass rate (check-then-score), and 52.2 % for TICK: the list in the prompt gave 2.3
+  of the 5.8 points, 40 % as a point estimate (VERIFIED arithmetic on Table 4, [tick_numbers.py](_scratch/reading-due-diligence/scripts/tick_numbers.py)). The authors' reading is "However, the fact that Check-the-Score still lags behind TICK provides evidence that explicitly answering and aggregating checklist answers is necessary to fully utilise checklists." (SOURCED, [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608), Cook et al. 2024, NeurIPS 2024 workshop, §3.2.2) `single-source`
+  against: "checklist LLM judge no significant improvement direct scoring" → the paper reports no interval and no test ("significant" is used without one). Its WPLD definition says "N is the number of instructions", so N is up to 612 pairs; a 5.8-point gap clears 1.96 standard errors with independent arms at 569 pairs per method (VERIFIED, [tick_numbers.py](_scratch/reading-due-diligence/scripts/tick_numbers.py)), and a paired test needs fewer, so TICK's gain is plausibly real but at the edge; the 2.3-point step to check-then-score is within noise, which makes the 40/60 split a point estimate only. Furuhashi et al. 2025 (below) corroborate the pairwise gain for GPT-4o
+- **Self-refinement: gains on instruction following over four rounds, a single round on verifiable tasks, larger on
+  the weaker model.** On InFoBench and WildBench, Command-R+ refined with STICK for four iterations: "STICK significantly improves responses across multiple iterations of self-refinement, and is considerably more effective than Self-Refine." (SOURCED, [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608), Cook et al. 2024, NeurIPS 2024 workshop, §4.1), +6.5 and +7.1 points, with quality starting "to plateau or even regress" by the fourth iteration (same section). On LiveBench, where answers are checked against ground truth, "We find that responses improve with a single iteration of STICK, but start to degrade thereafter." (SOURCED, same paper, §4.1). The abstract's +7.8 is one LiveBench cell, Command-R+ on reasoning; GPT-4o gained 0.0 there and 0.8 overall, both models gained most on instruction following (+6.2 and +2.9) and both lost 0.5 on language (VERIFIED arithmetic on Table 1): "STICK refinements enable Command-R+ to achieve a 3.8% improvement and GPT-4o to gain 0.8%, whereas vanilla Self-Refine leads to substantial degradation" (SOURCED, same paper, §1) `single-source`
+  against: "checklist feedback self-refinement LLM no improvement replication" → no replication of STICK self-refinement among the first 8 results; one run per cell, no seeds reported. The paper's own text says best-of-8 gained "+5.3%" on WildBench (§4.2) where Table 5 gives 71.2 − 64.9 = 6.3, as the abstract does (VERIFIED, [tick_numbers.py](_scratch/reading-due-diligence/scripts/tick_numbers.py)); the table is taken
+- **The authors exclude the setting closest to a researcher's read.** "Checklist evaluations do not present an advantage in all settings, especially given the additional inference cost of generating the checklist. For example, basic knowledge retrieval is best evaluated as simply correct or incorrect." (SOURCED, [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608), Cook et al. 2024, NeurIPS 2024 workshop, §Limitations and Future Work) `single-source`
+  against: "LLM generated checklist evaluation factual correctness" → nothing read tests checklists on extracting values from a source; Appendix H.4's case is the nearest: Command-R+ "hallucinated having visited the webpages", GPT-4o's checklist presumed the pages had been read, and one human annotator answered 9 of 10 items YES. The filled list did not raise the score (2 of 5, and low from every annotator), so the authors conclude humans are robust to a misleading checklist; the lesson for an LLM reader, which has no such holistic check, is that an item presuming its answer exists can be filled (BELIEVED, inferred from one human case)
+- **An independent test: in TICK's own setting it corroborates; elsewhere checklists help only sometimes.** Furuhashi
+  et al. test *selective* checklist use (a checklist applied only when repeated judgements disagree, above a
+  threshold k) with 6 generation policies and 8 judges, by bootstrap. In pairwise comparison (LLMBar, 885 human-labelled
+  response pairs), the setting TICK measures, 20 of 48 model-policy cases differed significantly, and GPT-4o, TICK's
+  judge, did for all 6 of 6 policies; in direct 1-5 scoring (InFoBench, 250 responses, Krippendorff's alpha) none did
+  (§4.1, §5.1, Appendix A.3). The conclusion: "Our experiments show that checklists do not always improve evaluations" (SOURCED, [Are Checklists Really Useful for Automatic Evaluation of Generative Tasks?](https://doi.org/10.18653/v1/2025.emnlp-main.538), Furuhashi et al. 2025, EMNLP, §7). Their "Specify" policy, which adds that "checklist questions should be designed considering possible answers to the input" (§3.2), was GPT-4o's best in both settings (Tables 1 and 2): "Specify is useful because it produces checklists containing more detailed information, which helps clarify the evaluation criteria." (SOURCED, same paper, §5.2) `single-source`
+  against: "instruction-specific checklist versus generic rubric LLM judge" → the next bullet agrees on direction; Furuhashi et al. find no policy best for every judge (§5.2), and 4 of 8 judges (Gemma-2-27B-it, Mistral-Small-24B-it, Ministral-8B-it, Llama-3.1-8B-it) show no significant difference with any policy (A.3)
+- **Instance-specific beats generic, in one reward setting.** In RL fine-tuning on medicine and science, a fixed 4-item generic rubric (Appendix A.5) did worse than rubrics generated per prompt; the Predefined variant "underperforms because generic criteria miss prompt-specific requirements and common failure modes, producing misaligned reward signals." (SOURCED, [Rubrics as Rewards: Reinforcement Learning Beyond Verifiable Domains](https://arxiv.org/abs/2507.17746), Gunjal et al. 2025, arXiv, §5) `single-source`
+  against: "generic rubric outperforms instance-specific rubric" → none found in the first 8; the Predefined scores are only in Figure 2's image, so no effect size is taken from this paper. A second source (RLCF, arXiv 2507.18624) is a follow-up, not yet read
+
+**What this supports for researcher reads (BELIEVED).** Two things transfer. (1) Items derived from the specific
+claim, not a fixed list: TICK's items come from each instruction, Furuhashi et al.'s best policy for GPT-4o was the most
+specific one, and Rubrics as Rewards finds a generic list worse; this agrees with Li et al.'s +14.8 recall for naming
+outcomes over a generic schema (§3.4). (2) Each item answered on its own and the answers used: listing the items without
+answering and aggregating them gave about 40 % of TICK's gain (a point estimate). On repetition the evidence is split:
+self-refinement kept gaining for four rounds on instruction following but only for one on verifiable tasks, the closer
+case, so it argues neither for nor against a second pass. The YES/NO form does not transfer: TICK judges whether a
+response meets a requirement, while a researcher extracts values (an N, a cell, a condition), which is the "basic
+knowledge retrieval" setting the authors exclude, and Chain-of-Verification found yes/no verification questions draw
+agreement whether the fact is right or wrong (§3.3). There is a tension here: Specify, the most specific policy, is
+specific because its YES/NO items embed the expected answer ("Did the response simplify the derivative correctly to
+4x + 5?", §6.5), which is the presumed-answer form CoVe and H.4 warn against. Specify supports specificity, not the
+YES/NO form; for a reader that does not yet know the value, the specific form is an open question ("what N, for which
+group?"). The rule shipped by #727 (`agents/researcher.md`: derive from the claim "the values it depends on, as open
+questions; no fixed field list", quote each answer, and "unquoted values stay out") has both features and avoids the
+presumed-answer form, so TICK gives no reason to change it; no build issue is filed. The evidence is indirect: none of
+these studies measures reading a source (van der Kuil et al. 2026, a follow-up, is the closest), all are 2024-2025
+models, and the gains shrink on the stronger model (GPT-4o +0.8 overall on LiveBench).
 
 ## 4. Mechanisms: which failure each closes, and at what cost (DONE WHEN 3)
 
@@ -475,11 +526,18 @@ auditor. The share of cited papers that are PDF-only is unknown (#730).
   treats every sourced paper claim as load-bearing. Left open until #726's rerun gives a per-claim audit cost at scale.
 - **Unresolved: position bias on current reasoning models** (Lost in the Middle vs arXiv 2610.22807, abstract only).
 - **Post-rationalisation size**: 55-57 % raw vs 2.9-14.8 % controlled; the controlled figure is used (§3.5).
-- **Unresolved: do checklists help LLMs?** §3.5's "self-attested checklists do not move behaviour" rests on a human
-  editorial RCT (IICARus). The auditor pointed to TICK/STICK (arXiv 2410.03608, abstract only here), whose abstract reports that
-  instruction-specific, LLM-generated checklists used for self-refinement raised LiveBench reasoning by 7.8 points:
-  contrary evidence for LLMs, and in line with Li et al.'s gain from naming targets. Open until read (follow-up below),
-  before #727 settles its wording.
+- **Do checklists help LLMs? (resolved by #740, §3.6).** §3.5's "self-attested checklists do not move behaviour"
+  rests on a human editorial RCT (IICARus). TICK/STICK, read in full, is partial contrary evidence for LLMs: in STICK
+  the model answers its own checklist, and its outputs improved (Command-R+ +3.8 overall and +6.2 on instruction
+  following on LiveBench, GPT-4o +2.9 on instruction following but +0.8 overall; best-of-8 +6.3 WB-Score), modestly and
+  mostly on the weaker model. The two differ in what the answers do. In IICARus authors ticked a compliance list that
+  nothing checked against the manuscript and nothing consumed; in TICK/STICK each item is answered against the output
+  in hand and the answers set a score or drive a revision, and listing the items without answering and aggregating
+  them gave only 2.3 of the 5.8 judging points. So §3.5's claim is limited to checklists whose answers nothing uses
+  (BELIEVED). An independent study (Furuhashi et al. 2025) corroborates TICK in its own setting (selective checklist
+  use significant for GPT-4o in 6 of 6 pairwise policies) and finds no significant gain from selective use in direct
+  1-5 scoring. What carries over is claim-specific items, each answered from the source, which #727's open-question
+  rule already requires; the YES/NO form does not carry over to extracting values.
 
 ## 6. Recommendation (ranked)
 
@@ -520,7 +578,10 @@ prompt changes with no new reading cost.
    generic field list (design, N, population, conditions, effect, limitations) has no direct effect evidence and is the
    baseline to beat, not the intervention. Transfer from clinical extraction is ASSUMED, and instructions alone are weak
    (§3.5), so the item is judged by re-running r1's transcript measure over at least 10 new runs against the 24 %
-   [19, 29] baseline and, where #726's pilot runs, by comparing catches against the generic-list wording.
+   [19, 29] baseline and, where #726's pilot runs, by comparing catches against the generic-list wording. TICK/STICK
+   and two checklist studies read for #740 (§3.6) point the same way and add one rule: keep the targets as open
+   questions answered from the source, not YES/NO items that embed the expected answer; the shipped wording already
+   does (BELIEVED, indirect evidence).
 6. **Extraction cards with a blind second reader (#728, P2, blocked by #725 and #726).** Estimated cost $0.02-0.07 a
    card plus $0.015-0.04 a blind read (ASSUMED parameters); the prototype flagged 2 of r1's 4 wrong claims with 0 of 6
    false flags, but its cards were written by a rater who knew the errors, so this is not a rate. Adopt for
@@ -573,6 +634,9 @@ Papers, read in the cited sections (the round files list every section fetched):
 - [Generalization bias in large language model summarization of scientific research](https://arxiv.org/abs/2504.00025)
 - [Attributable Post-Rationalization in RAG Citations: A Controlled Reproduction and an RLVR Comparison](https://arxiv.org/abs/2609.23053)
 - [From Agent Traces to Trust: A Survey of Evidence Tracing and Execution Provenance in LLM Agents](https://arxiv.org/abs/2606.04990)
+- [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608) (v1, #740)
+- [Are Checklists Really Useful for Automatic Evaluation of Generative Tasks?](https://doi.org/10.18653/v1/2025.emnlp-main.538) (#740)
+- [Rubrics as Rewards: Reinforcement Learning Beyond Verifiable Domains](https://arxiv.org/abs/2507.17746) (#740)
 - Fidelity sample: [Echoes of AI: Investigating the Downstream Effects of AI Assistants on Software Maintainability](https://arxiv.org/abs/2507.00788), [Do Code and Comments Co-Evolve? On the Relation between Source Code and Comment Changes](https://doi.org/10.1109/wcre.2007.21), [Is Grep All You Need? How Agent Harnesses Reshape Agentic Search](https://arxiv.org/abs/2605.15184), [The Range Shrinks, the Threat Remains: Re-evaluating LLM Package Hallucinations on the 2026 Frontier-Model Cohort](https://arxiv.org/abs/2605.17062)
 - Abstract only (context, not evidence): [What errors do peer reviewers detect, and does training improve their ability to detect them?](https://doi.org/10.1258/jrsm.2008.080062)
 
@@ -593,4 +657,6 @@ Parser data (r3 §A): OmniDocBench, olmocr, marker and GROBID READMEs and benchm
 - [ ] #730 PDF-only share and parser head-to-head DONE WHEN at least 10 PDF-only papers are scored cell by cell
 - [ ] #731 Table check and a table's own label DONE WHEN a prose quote naming "Table N" falls back to the full text with a note
 - [ ] #736 unnumbered paragraph headings DONE WHEN a quote under one passes its numbered parent's locator
-- [ ] Read TICK/STICK ([TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608)) in full, its self-refinement section and any failure cases, as LLM-side evidence on checklists, before #727 settles its wording DONE WHEN §3.5 and §5 here state its effect size, task and setting with a verbatim quote, and #727's wording cites it or says why not
+- [x] #740 Read TICK/STICK ([TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608)) in full DONE WHEN §3.6 and §5 state its effect size, task and setting with verbatim quotes, and say whether #727's wording must change (it need not: §3.6)
+- [ ] Read van der Kuil et al. 2026 ([Using Human-LLM Disagreement to Improve Checklist-Based Quality Appraisal](https://arxiv.org/abs/2608.20385)), an LLM appraising research papers against a checklist and compared with experts, the setting closest to a researcher's read DONE WHEN §3.6 states its agreement figures and which item types disagree most, with section-located quotes, and says whether the researcher's open-question rule should change
+- [ ] Read RLCF ([Checklists Are Better Than Reward Models For Aligning Language Models](https://arxiv.org/abs/2507.18624), Viswanathan et al. 2025) as a second source for instance-specific over fixed criteria DONE WHEN §3.6's Rubrics as Rewards bullet carries RLCF's effect size with a section-located quote, or records that it does not compare against fixed criteria
