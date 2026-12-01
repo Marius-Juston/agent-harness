@@ -102,7 +102,7 @@ def fetch(c: lit.Client, ident: str) -> tuple[Path | None, str, str]:
     data, url, why = _locate(c, ident)
     if data is None:
         return None, "", why
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(exist_ok=True)  # under the client's dir, which Client creates
     netsafe.atomic_write(url_path, url)
     netsafe.atomic_write(path, data)
     os.utime(path, (c.clock(), c.clock()))  # its age on the client's clock, as dev lit's other caches keep it
