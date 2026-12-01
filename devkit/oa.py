@@ -162,6 +162,31 @@ def read_copy(
     return None, f"{url}: {ft.words()} words of text, not a full paper", links
 
 
+BLOCKED = (401, 451, *REFUSED)  # an answer to this client, not about the paper: another machine may be let in
+_BLOCKED_WHY = re.compile(
+    r"refused by the site \(HTTP (?P<refused>\d+)\).*|HTTP (?P<status>\d+)|(?P<words>\d+) words of text, not a full paper"
+)
+
+
+def blocked(why: str) -> list[str]:
+    """'<host> <what>' for each copy in a full-text 'none' reason (read_copy's, joined by '; ') when every copy tried
+    was refused to this client (BLOCKED) or served under fulltext.MIN_WORDS: what a CI runner's address meets where a
+    person's does not (#867). [] when any copy failed otherwise (404, no copy, an unreadable PDF): that is about the
+    paper, from any machine."""
+    out = []
+    for part in re.split(r"; (?=[a-z][a-z0-9+.-]*://)", why) if why else []:  # a reason may hold '; ' too
+        url, _, reason = part.partition(": ")
+        m = _BLOCKED_WHY.fullmatch(reason)
+        code = int(m.group("refused") or m.group("status") or 0) if m else 0
+        if not m or (not m.group("words") and code not in BLOCKED):
+            return []
+        host = url
+        with contextlib.suppress(ValueError):
+            host = urllib.parse.urlsplit(url).hostname or url
+        out.append(f"{host} {m.group('words')} words" if m.group("words") else f"{host} HTTP {code}")
+    return out
+
+
 def read_figshare(url: str, body: bytes) -> tuple[None, str, list[Copy]]:
     """(None, why, the item's files to fetch next) for a figshare API item; an embargoed one names its date."""
     try:

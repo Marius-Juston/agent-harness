@@ -22,6 +22,7 @@ from pathlib import Path
 
 from devkit import arch, cards, config, frontmatter, strictjson
 from devkit.diffparse import parse
+from devkit.hookshape import hook_shape
 from devkit.paths import git, root
 from devkit.ran import Ran
 
@@ -245,11 +246,19 @@ def check_settings() -> Ran:
         except ValueError as exc:  # json.JSONDecodeError, or a key given twice (#816)
             ran.problems.append(f"{name}: invalid JSON: {exc}")
             continue
-        for module in data.get("modules", []) if name.endswith("hooks/hooks.json") else []:
+        if shape := hook_shape(data, paths_ok=name.endswith("plugin.json")):  # never an AttributeError (#830)
+            ran.problems += [f"{name}: {line}" for line in shape]
+            continue
+        modules = data.get("modules", []) if name.endswith("hooks/hooks.json") else []
+        if not isinstance(modules, list) or not all(isinstance(m, str) for m in modules):
+            ran.problems.append(f"{name}: modules is not an array of file names")
+            continue
+        for module in modules:
             ran.checked += 1
             if not (root() / name).parent.joinpath(module).is_file():
                 ran.problems.append(f"{name}: mod module {module} does not exist")
-        for event, groups in (data.get("hooks") or {}).items():
+        hooks = data.get("hooks") or {}
+        for event, groups in hooks.items() if isinstance(hooks, dict) else []:  # a manifest's hook file paths
             for group in groups:
                 for hook in group.get("hooks", []):
                     cmd = " ".join([hook.get("command", ""), *hook.get("args", [])])

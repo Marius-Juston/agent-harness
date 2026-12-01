@@ -11,11 +11,12 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+import jinja2
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from devkit import lit, paths, quota, setup
+from devkit import checks, lit, paths, quota, setup
 
 SRC = "https://github.com/Marius-Juston/agent-harness"
 PIN = {"harness-ops@agent-harness": "Marius-Juston/agent-harness@v0.1.1", "astral@astral-sh": "astral-sh/x"}
@@ -302,6 +303,9 @@ def test_doctor_warns_without_failing_when_pdftoppm_is_missing_and_names_the_ins
     assert "ok   pdftoppm on PATH" in out and "WARN pdftoppm" not in out
 
 
+DENY = '"permissions": ' + json.dumps({"deny": list(setup.SETTINGS_DENY)})
+
+
 def test_doctor_fails_a_settings_or_mcp_file_that_repeats_a_key_or_does_not_parse(stub_project, capsys):
     """#816: `copier update` wrote a second top-level "hooks" into settings.json; JSON.parse keeps only the last. A
     conflict left in settings.local.json or .mcp.json is named too, and doctor still runs to its end."""
@@ -309,7 +313,7 @@ def test_doctor_fails_a_settings_or_mcp_file_that_repeats_a_key_or_does_not_pars
     claude = stub_project.project / ".claude"
     claude.mkdir()
     (claude / "settings.json").write_text(
-        '{"hooks": {"PreToolUse": []},\n "model": "x",\n "hooks": {"SessionStart": []}}'
+        '{"hooks": {"PreToolUse": []},\n "model": "x",\n "hooks": {"SessionStart": []}, ' + DENY + "}"
     )
     (claude / "settings.local.json").write_text('{"env": {}}\n')
     (stub_project.project / ".mcp.json").write_text('{\n<<<<<<< before updating\n"mcpServers": {}\n}')
@@ -319,7 +323,9 @@ def test_doctor_fails_a_settings_or_mcp_file_that_repeats_a_key_or_does_not_pars
     assert "FIX  .mcp.json: invalid JSON: Expecting property name" in out and "resolve the conflict" in out
     assert "ok   .claude/settings.local.json parses with no key given twice" in out
     assert out.rstrip().endswith("2 thing(s) to fix")
-    (claude / "settings.json").write_text('{"hooks": {"PreToolUse": [], "SessionStart": []}, "model": "x"}')
+    (claude / "settings.json").write_text(
+        '{"hooks": {"PreToolUse": [], "SessionStart": []}, "model": "x", ' + DENY + "}"
+    )
     (claude / "settings.local.json").unlink()  # git-ignored, so usually absent: the files after it are still read
     (stub_project.project / ".mcp.json").write_text('{"mcpServers": {}, "mcpServers": {}}')
     assert setup.doctor() == 1
@@ -339,7 +345,13 @@ def test_doctor_names_what_setup_would_add_to_the_settings_and_setup_adds_it(stu
     source = {"source": "github", "repo": str(stub_project.remote), "ref": "v0.1.0"}
     own = {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}
     (project / setup.SETTINGS).write_text(
-        json.dumps({"hooks": own, "extraKnownMarketplaces": {"agent-harness": {"source": source}}})
+        json.dumps(
+            {
+                "hooks": own,
+                "permissions": {"deny": list(setup.SETTINGS_DENY)},
+                "extraKnownMarketplaces": {"agent-harness": {"source": source}},
+            }
+        )
     )
     assert setup.doctor() == 1
     out = capsys.readouterr().out
@@ -359,36 +371,231 @@ settings_values = st.recursive(
 SETTINGS_PIN = {"harness-ops@agent-harness": "owner/harness@v2"}
 
 
+MALFORMED_HOOKS = [[], "x", 3, {"SessionStart": "bad"}, {"Stop": ["x"]}, {"Stop": [{"hooks": "x"}]}]
+MALFORMED_PERMISSIONS = [[], "x", {"deny": "Bash(rm*)"}, {"deny": {"Bash(rm*)": True}}, {"deny": None}]
+OWN_DENY = ["Bash(rm -rf*)", "Read(./.env)", 3, {"odd": "entry"}, "Read(./.env)"]  # foreign, repeated, not strings
+
+
 @settings(deadline=None)  # one loaded gate run failed it; 3000 examples alone did not
 @given(
-    st.dictionaries(st.sampled_from(["hooks", "env", "model", "enabledPlugins", "x"]), settings_values, max_size=4),
-    st.sampled_from([None, {}, {"PreToolUse": []}, {"SessionStart": [{"hooks": []}]}, {"SessionStart": "bad"}]),
+    st.dictionaries(st.sampled_from(["hooks", "permissions", "env", "model", "x"]), settings_values, max_size=4),
+    st.sampled_from([None, {}, {"PreToolUse": []}, {"SessionStart": [{"hooks": []}]}, *MALFORMED_HOOKS]),
+    st.sampled_from([None, {}, {"allow": ["a"]}, {"deny": []}, {"deny": OWN_DENY, "ask": []}, *MALFORMED_PERMISSIONS]),
     st.sampled_from([None, "v1", "v2"]),
     st.booleans(),
+    st.lists(st.sampled_from(setup.SETTINGS_DENY), unique=True),
 )
-def test_harness_settings_only_adds_the_hook_and_moves_the_pinned_ref(settings, hooks, ref, script):
+def test_harness_settings_only_adds_the_hook_the_deny_rules_and_the_pinned_ref_or_refuses_a_malformed_shape(
+    settings, hooks, permissions, ref, script, skip
+):
+    """#816, #829, #830: setup appends what it adds after the project's own entries; a hooks or permissions shape
+    Claude Code does not read is refused, naming the place, with nothing changed."""
     data = json.loads(json.dumps(settings))
-    if hooks is not None:
-        data["hooks"] = json.loads(json.dumps(hooks))
+    for key, value in (("hooks", hooks), ("permissions", permissions)):
+        if value is not None:
+            data[key] = json.loads(json.dumps(value))
     if ref is not None:
         data["extraKnownMarketplaces"] = {"agent-harness": {"source": {"repo": "owner/harness", "ref": ref}}}
     before = json.loads(json.dumps(data))
-    changes = setup.harness_settings(data, SETTINGS_PIN, script)
-    assert {k: v for k, v in data.items() if k not in ("hooks", "extraKnownMarketplaces")} == {
-        k: v for k, v in before.items() if k not in ("hooks", "extraKnownMarketplaces")
-    }
-    assert set(before) <= set(data) <= set(before) | {"hooks"}
+    if hooks in MALFORMED_HOOKS or permissions in MALFORMED_PERMISSIONS:
+        with pytest.raises(setup.MalformedSettings, match=r"hooks|permissions"):
+            setup.harness_settings(data, SETTINGS_PIN, script, skip)
+        assert data == before
+        return
+    try:
+        changes = setup.harness_settings(data, SETTINGS_PIN, script, skip)
+    except setup.MalformedSettings:  # a drawn `settings` value under "hooks" or "permissions"
+        assert setup.settings_shape(before) and data == before
+        return
+    mine = ("hooks", "permissions", "extraKnownMarketplaces")
+    assert {k: v for k, v in data.items() if k not in mine} == {k: v for k, v in before.items() if k not in mine}
+    assert set(before) <= set(data) <= set(before) | {"hooks", "permissions"}
     old_hooks = before.get("hooks", {})
-    starts = old_hooks.get("SessionStart", []) if isinstance(old_hooks, dict) else None
-    added = script and isinstance(starts, list) and setup.PLUGIN_CHECK not in json.dumps(starts)
+    starts = old_hooks.get("SessionStart", [])
+    added = script and setup.PLUGIN_CHECK not in json.dumps(starts)
     if added:
         assert data["hooks"] == old_hooks | {"SessionStart": [*starts, setup.PLUGIN_CHECK_ENTRY]}
     else:
         assert data.get("hooks") == before.get("hooks")
+    old_perms, perms = before.get("permissions", {}), data.get("permissions", {})  # absent: nothing to add
+    old_deny, deny = old_perms.get("deny", []), perms.get("deny", [])
+    assert {k: v for k, v in perms.items() if k != "deny"} == {k: v for k, v in old_perms.items() if k != "deny"}
+    assert deny[: len(old_deny)] == old_deny  # the project's entries: none removed, none moved
+    appended = deny[len(old_deny) :]
+    assert appended == [rule for rule in setup.SETTINGS_DENY if rule not in old_deny and rule not in skip]
     if ref is not None:
         assert data["extraKnownMarketplaces"]["agent-harness"]["source"]["ref"] == "v2"
-    assert len(changes) == added + (ref == "v1")
-    assert setup.harness_settings(data, SETTINGS_PIN, script) == []
+    assert changes[added : added + len(appended)] == [f"permissions.deny: added {rule}" for rule in appended]
+    assert len(changes) == added + len(appended) + (ref == "v1")
+    assert setup.harness_settings(data, SETTINGS_PIN, script, skip) == []
+
+
+def test_the_deny_rules_setup_adds_are_the_templates_in_its_order():
+    """One definition each, held equal: a rule the template gains reaches existing projects through setup (#829)."""
+    text = (Path(__file__).resolve().parents[1] / "template/.claude/settings.json.jinja").read_text()
+    rendered = jinja2.Template(text).render(harness_ref="v0.0.0")
+    assert json.loads(rendered)["permissions"]["deny"] == list(setup.SETTINGS_DENY)
+
+
+# The template's deny list before v0.1.3 added the research API keys file (`git show v0.1.2:template/...`).
+API_KEYS = "Read(~/.config/api-keys.env)"
+DENY_V0_1_2 = [rule for rule in setup.SETTINGS_DENY if rule != API_KEYS]
+
+
+def test_a_pre_v0_1_3_project_gets_the_missing_deny_rule_after_its_own_and_doctor_flags_it_until_then(
+    stub_project, capsys
+):
+    """#829: settings.json is the project's own (#824), so v0.1.3's Read(~/.config/api-keys.env) never reached a
+    project rendered before it; setup appends it and every other missing rule, printing each, and keeps the project's
+    own rules where they were."""
+    stub_project.install(stub_project.pinned)
+    project = stub_project.project
+    own = [*DENY_V0_1_2[:2], "Bash(curl*)", *DENY_V0_1_2[2:]]  # one of its own, mid-list
+    (project / ".claude").mkdir()
+    (project / setup.SETTINGS).write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"], "deny": own}}))
+    assert setup.doctor() == 1
+    out = capsys.readouterr().out
+    assert f"FIX  {setup.SETTINGS} lacks what this release needs (permissions.deny: added Read(~/" in out
+    assert out.rstrip().endswith("1 thing(s) to fix")
+    assert setup.sync_settings(project, stub_project.plugins) == [
+        "permissions.deny: added Read(~/.config/api-keys.env)"
+    ]
+    assert f"ok   {setup.SETTINGS}: permissions.deny: added Read(~/.config/api-keys.env)" in capsys.readouterr().out
+    data = json.loads((project / setup.SETTINGS).read_text())
+    assert data == {"permissions": {"allow": ["Bash(ls)"], "deny": [*own, "Read(~/.config/api-keys.env)"]}}
+    assert setup.doctor() == 0
+    assert setup.sync_settings(project, stub_project.plugins) == []
+
+
+def test_a_deny_rule_listed_in_settings_deny_skip_stays_deleted_and_an_unlisted_one_is_re_added(stub_project, capsys):
+    """#829: a project that removed a template deny rule on purpose lists it in `[tool.devkit] settings_deny_skip`;
+    setup never re-adds it and doctor is quiet about it. A deleted rule it does not list comes back."""
+    stub_project.install(stub_project.pinned)
+    project, kept_out, deleted = stub_project.project, "Bash(git push origin main*)", "Bash(git push --force*)"
+    own = [rule for rule in setup.SETTINGS_DENY if rule not in (kept_out, deleted)]
+    (project / ".claude").mkdir()
+    (project / setup.SETTINGS).write_text(json.dumps({"permissions": {"deny": own}}))
+    skipping = setup.config.Config(plugins=stub_project.plugins, settings_deny_skip=[kept_out])
+    assert setup.doctor(skipping) == 1
+    out = capsys.readouterr().out
+    assert f"FIX  {setup.SETTINGS} lacks what this release needs (permissions.deny: added {deleted})" in out
+    assert setup.setup(cfg=skipping) == 0  # setup's own settings step, then doctor: all good
+    out = capsys.readouterr().out
+    assert f"ok   {setup.SETTINGS}: permissions.deny: added {deleted}" in out and kept_out not in out
+    assert json.loads((project / setup.SETTINGS).read_text()) == {"permissions": {"deny": [*own, deleted]}}
+    assert setup.sync_settings(project, stub_project.plugins, skipping.settings_deny_skip) == []
+    assert setup.doctor() == 1  # [tool.devkit] without it: the rule is missing, and doctor says so
+    assert f"permissions.deny: added {kept_out})" in capsys.readouterr().out
+    assert "WARN" not in out  # a listed template rule is no typo
+
+
+def test_doctor_warns_on_a_settings_deny_skip_entry_that_is_no_template_rule(stub_project, capsys):
+    """#833 review: a typo or a whitespace variant skips nothing, and setup re-adds the rule the owner meant to keep
+    out; doctor says so without failing (setup's re-adding is the safe side)."""
+    stub_project.install(stub_project.pinned)
+    (stub_project.project / ".claude").mkdir()
+    (stub_project.project / setup.SETTINGS).write_text(json.dumps({"permissions": {"deny": list(setup.SETTINGS_DENY)}}))
+    typo = "Bash(git push origin main*) "
+    cfg = setup.config.Config(plugins=stub_project.plugins, settings_deny_skip=[typo, setup.SETTINGS_DENY[0]])
+    assert setup.doctor(cfg) == 0
+    out = capsys.readouterr().out
+    assert f"WARN [tool.devkit] settings_deny_skip {typo!r} is no template deny rule, so it skips nothing" in out
+    assert out.count("WARN [tool.devkit] settings_deny_skip") == 1
+
+
+def test_doctor_names_a_settings_file_that_does_not_parse_once_and_runs_to_its_end(stub_project, capsys):
+    """#833 review: settings_changes raises on a file that does not parse; doctor leaves that to the parse line."""
+    stub_project.install(stub_project.pinned)
+    (stub_project.project / ".claude").mkdir()
+    (stub_project.project / setup.SETTINGS).write_text('{"permissions": {"deny": [}')
+    assert setup.doctor() == 1
+    out = capsys.readouterr().out
+    assert f"FIX  {setup.SETTINGS}: invalid JSON" in out and out.count(setup.SETTINGS) == 1
+    assert out.rstrip().endswith("1 thing(s) to fix")
+
+
+def _marketplace_ref(ref) -> bytes:
+    source = {"source": "github", "repo": "owner/harness", "ref": ref}
+    return json.dumps(
+        {"permissions": {"deny": []}, "extraKnownMarketplaces": {"agent-harness": {"source": source}}}
+    ).encode()
+
+
+# Files a project could hold that once made setup, doctor or the gate raise instead of naming them (#833 review).
+HOSTILE = {
+    "latin-1": '{"n": "\xe9t\xe9"}'.encode("latin-1"),
+    "nested-3000": ('{"x": ' + "[" * 3000 + "]" * 3000 + "}").encode(),
+    "nested-100000": ("[" * 100_000 + "]" * 100_000).encode(),
+    "nan": b'{"a": NaN}',
+    "bom": b"\xef\xbb\xbf{}",
+    "empty": b"",
+    "ref-object": _marketplace_ref({"x": 1}),
+    "ref-array": _marketplace_ref(["v1"]),
+}
+REF_ONLY = ("ref-object", "ref-array")  # well-formed JSON: wrong only where setup moves the ref
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+@pytest.mark.parametrize("where", [setup.SETTINGS, ".claude/settings.local.json", ".mcp.json"])
+def test_setup_doctor_and_the_gate_name_a_hostile_file_and_never_raise(stub_project, capsys, name, where):
+    """Every path that reads the file: setup's settings step, doctor and the gate's settings check. Each names the
+    file (or, for a ref, the place) and leaves it byte for byte."""
+    stub_project.install(stub_project.pinned)
+    project, plugins = stub_project.project, stub_project.plugins
+    (project / ".claude").mkdir()
+    (project / where).write_bytes(HOSTILE[name])
+    assert setup.sync_settings(project, plugins) == []
+    assert setup.doctor() == (where == setup.SETTINGS or name not in REF_ONLY)
+    out = capsys.readouterr().out
+    assert (project / where).read_bytes() == HOSTILE[name]
+    if name in REF_ONLY:
+        assert ("extraKnownMarketplaces.agent-harness.source.ref is an" in out) == (where == setup.SETTINGS)
+    else:
+        assert f"FIX  {where}" in out
+    with pytest.MonkeyPatch.context() as mp:  # config.get is the stub project's (default surface .claude)
+        mp.setattr(checks, "root", lambda: project)
+        problems = checks.check_settings().problems
+    assert any(p.startswith(where) for p in problems) == (
+        where != ".claude/settings.local.json" and name not in REF_ONLY
+    )
+
+
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        ({"hooks": []}, "hooks is an array, not an object of events"),
+        ({"hooks": {"SessionStart": "startup"}}, "hooks.SessionStart is a string, not an array of matcher groups"),
+        ({"hooks": {"Stop": [{"hooks": "echo"}]}}, "hooks.Stop[0] is not a matcher group"),
+        ({"permissions": ["Read(./.env)"]}, "permissions is an array, not an object"),
+        ({"permissions": {"deny": "Bash(rm -rf*)"}}, "permissions.deny is a string, not an array"),
+        (["not", "an", "object"], "the file is an array, not an object"),
+    ],
+)
+def test_setup_refuses_a_malformed_settings_file_by_name_and_doctor_flags_it(stub_project, capsys, settings, named):
+    """#830: a hooks or deny shape Claude Code does not read made setup say ok, or the gate raise AttributeError.
+    Setup now leaves the file byte for byte and says where; doctor names the same place, without raising."""
+    stub_project.install(stub_project.pinned)
+    project = stub_project.project
+    (project / ".claude/hooks").mkdir(parents=True)
+    (project / setup.PLUGIN_CHECK).write_text("")
+    (project / setup.SETTINGS).write_text(json.dumps(settings))
+    before = (project / setup.SETTINGS).read_bytes()
+    assert setup.sync_settings(project, stub_project.plugins) == []
+    assert capsys.readouterr().out.startswith(f"FAIL {setup.SETTINGS}: {named}")
+    assert (project / setup.SETTINGS).read_bytes() == before
+    assert setup.doctor() == 1
+    out = capsys.readouterr().out
+    assert f"FIX  {setup.SETTINGS}: {named}" in out and "fix it by hand" in out
+    assert out.rstrip().endswith("1 thing(s) to fix")
+
+
+def test_doctor_reads_a_mcp_file_that_is_not_an_object_without_raising(stub_project, capsys):
+    """Fixed in passing (#830's class): `.mcp.json` holding an array raised AttributeError in doctor."""
+    stub_project.install(stub_project.pinned)
+    for text in ("[]", '{"mcpServers": 3}'):
+        (stub_project.project / ".mcp.json").write_text(text)
+        assert setup.doctor() == 0
+    assert "MCP server" not in capsys.readouterr().out
 
 
 def test_doctor_fails_on_another_version_string(stub_project, tmp_path, capsys):
