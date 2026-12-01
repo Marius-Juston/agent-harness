@@ -4,6 +4,7 @@ Cells are copied by hand from the full texts read with `uv run dev lit read` on 
 - AWO, arXiv 2601.22037v2: Appendix D Tables 7 (VisualWebArena) and 9 (AppWorld).
 - AWM, arXiv 2409.07429v1: Tables 1 (WebArena), 3 (Mind2Web cross-task) and 9 (AWM_AS, section 5).
 - SWE-agent, arXiv 2405.15793v3: Table 1 (SWE-bench Lite), Table 3 (ablations), Table 10 (6 runs).
+- ASI, arXiv 2504.06821v2: Table 1 (WebArena, claude-3.5-sonnet).
 The check: which of each paper's "%" are relative changes and which are absolute points?
 
 Run: uv run python docs/research/_scratch/command-sequences/paper_numbers.py
@@ -25,6 +26,8 @@ WEBARENA = {"BrowserGym": (23.5, None), "BrowserGym ax-tree": (15.0, 7.9), "AWM"
 MIND2WEB = {"MindAct (gpt-4)": (36.2, 2.0), "AWM offline (gpt-4)": (45.1, 4.8), "AWM_AS": (46.4, 3.6)}
 # SWE-agent, GPT-4 Turbo, SWE-bench Lite (300 tasks): % resolved.
 SWE = {"Shell-only": 11.00, "SWE-agent": 18.00, "No search": 15.7, "Iterative search": 12.0}
+# ASI Table 1, claude-3.5-sonnet: (success %, steps).
+ASI = {"Vanilla": (32.7, 5.6), "AWM": (36.3, 5.9), "ASI": (40.4, 5.0)}
 SWE_RUNS = [17.33, 18.00, 18.00, 18.67, 17.33, 18.33]
 
 
@@ -59,6 +62,11 @@ def main() -> None:
         )
     print(
         f"  6 runs of the default: mean {statistics.mean(SWE_RUNS):.2f}, sd {statistics.stdev(SWE_RUNS):.2f}, range {min(SWE_RUNS)}-{max(SWE_RUNS)}"
+    )
+    print("ASI WebArena (claude-3.5-sonnet):")
+    asi, awm_c = ASI["ASI"], ASI["AWM"]
+    print(
+        f"  ASI vs AWM: {asi[0] - awm_c[0]:+.1f} points, {rel(asi[0], awm_c[0]):+.1f} % relative; steps {rel(asi[1], awm_c[1]):+.1f} %"
     )
 
 
