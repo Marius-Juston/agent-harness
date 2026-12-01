@@ -106,11 +106,21 @@ def client(tmp_path, net: Net) -> lit.Client:
     )
 
 
-def source() -> eprint.Source:
+# The paper's PDF text layer: it prints the source's Table 1 and 2, Eq. 1 and Algorithm 1 under those numbers, which
+# confirms them (#851: the source's numbering never decides alone)
+PRINTED = [
+    "Table 1: Scores on two test sets.\nTable 2: BLEU and cost. Empty cells were not reported.",
+    "score(q) = 1/n∑_i s_i (1)\nAlgorithm 1 Greedy pruning\nkeep the 10 best candidates",
+]
+
+
+def source(pages: list[str] | None = PRINTED) -> eprint.Source:
     tex, why = eprint.files(paper())
     assert why == ""
     main, doc = eprint.document(tex)
-    return eprint.parse(doc, URL, main, len(tex))
+    src = eprint.parse(doc, URL, main, len(tex))
+    src.printed = fulltext.Printed(f"https://arxiv.org/pdf/{ID}", pages) if pages is not None else None
+    return src
 
 
 # ---- the archive ----
@@ -391,6 +401,26 @@ def test_an_equation_and_an_algorithm_are_checked_in_their_environment():
 
 
 @pytest.mark.parametrize(
+    ("pages", "locator", "why"),
+    [
+        # #723: the source's Table 2 is the paper's Table 3 (a class numbering otherwise): a note, never a problem
+        (["Table 1: Scores on two test sets.\nTable 3: BLEU and cost. Empty cells were not reported."], "Table 2",
+         "prints its caption under Table 3"),
+        (["Table 1: Scores on two test sets."], "Table 2", "prints no Table heading before words of its caption"),
+        (None, "Table 2", "no PDF text was read"),
+        (["score(q) = 1/n∑_i s_i (4)"], "Eq. 1", "prints no one line labelled (1)"),
+    ],
+)  # fmt: skip
+def test_a_number_the_pdf_does_not_print_falls_back_to_the_full_text_with_a_note(pages, locator, why):
+    """#851: the source's numbering never decides alone; the PDF confirms it, or the full text's words decide."""
+    quote = "Deep Att plus PosUnk 39.2 1.0\\cdot 10^{20}" if locator == "Table 2" else "Deep Att plus PosUnk 39.2 1.0"
+    problems, notes, _ = check(quote, locator, lambda _id: (source(pages), ""))
+    assert problems == [] and len(notes) == 1 and "the paper's PDF does not print" in notes[0] and why in notes[0]
+    problems, _, _ = check("Deep Att plus PosUnk | 40.0", locator, lambda _id: (source(pages), ""))
+    assert "quote not found in the full text" in problems[0]  # a number in no text still fails
+
+
+@pytest.mark.parametrize(
     ("src", "why"),
     [
         (lambda _id: (None, "the e-print wraps a PDF (\\includepdf), no LaTeX to read"), "wraps a PDF"),
@@ -472,10 +502,11 @@ def test_any_span_of_cells_quoted_with_its_bars_holds_and_never_across_an_empty_
 def table(*rows: str) -> tuple[eprint.Source, eprint.Env]:
     body = " \\\\\n".join(rows)
     src = eprint.parse(
-        f"\\begin{{document}}\\begin{{table}}\\caption{{T}}\\begin{{tabular}}{{l}}{body} \\\\"
+        f"\\begin{{document}}\\begin{{table}}\\caption{{Two models compared}}\\begin{{tabular}}{{l}}{body} \\\\"
         "\\end{tabular}\\end{table}\\end{document}",
         URL,
     )
+    src.printed = fulltext.Printed(f"https://arxiv.org/pdf/{ID}", ["Table 1: Two models compared"])
     env = src.find("Table 1")
     assert env is not None
     return src, env

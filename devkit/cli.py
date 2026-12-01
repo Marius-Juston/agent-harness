@@ -27,11 +27,14 @@ from devkit import (
     eprint,
     evals,
     fixloop,
+    fulltext,
     gate,
     handoff,
     lit,
+    litfind,
     mutants,
     pdfpage,
+    printed,
     prtext,
     quota,
     release,
@@ -144,10 +147,13 @@ def build() -> Parser:
     s.add_argument(
         "--resume", action="store_true", help="per worktree with commits or edits: issue, PR, review, prompt"
     )
-    s = sub.add_parser("worktree", help="local branches: prune those of merged or superseded PRs")
+    s = sub.add_parser("worktree", help="remove a worktree safely; prune branches of merged or superseded PRs")
     ws = s.add_subparsers(dest="sub", required=True, metavar="<sub>")
-    x = ws.add_parser("prune", help="delete local branches whose merged or closed PR's head contains their tip")
+    x = ws.add_parser("prune", help="delete local branches (and clean worktrees) a merged or closed PR's head contains")
     x.add_argument("--dry-run", action="store_true", help="only list what would be deleted and what is kept, and why")
+    x = ws.add_parser("remove", help="remove a worktree whose only leftovers are gitignored; else name what is unsaved")
+    x.add_argument("path")
+    x.add_argument("--dry-run", action="store_true", help="only say whether it would be removed, and why not")
     s = sub.add_parser("check", help="the gate: drift checks, budgets, lint, tests (one per machine; cached per tree)")
     s.add_argument("--full", action="store_true", help="include slow tests")
     s.add_argument("--no-cache", action="store_true")
@@ -355,8 +361,8 @@ def build() -> Parser:
     )
     x.add_argument("id", help="a DOI or arXiv id")
     x.add_argument(
-        "--section", default="", help="a locator: abstract, 3.2, Results, 'Appendix B'; with --source also "
-        "'Table 2', 'Eq. 1', 'Algorithm 1' or a \\label key"
+        "--section", default="", help="a locator: abstract, 3.2, Results, 'Appendix B', 'Theorem 1' (the number the "
+        "paper's PDF prints); with --source also 'Table 2', 'Eq. 1', 'Algorithm 1' or a \\label key"
     )  # fmt: skip
     x.add_argument(
         "--source", action="store_true", help="the arXiv e-print's LaTeX instead: tables, equations and algorithms "
@@ -365,6 +371,10 @@ def build() -> Parser:
     x.add_argument(
         "--page", type=int, default=0, help="page N of the PDF as a PNG under .scratch/ (its path printed) to Read: "
         "a figure, or a PDF-only paper's math (#700)"
+    )  # fmt: skip
+    x.add_argument(
+        "--find", action="append", default=[], metavar="QUOTE", help="check a quote (repeatable) with cite-check's "
+        "matching against what the read holds: found with its section and context, or not found (exit 1) (#862)"
     )  # fmt: skip
     for name, what in (("refs", "the works it cites (backward)"), ("cited-by", "the works citing it (forward)")):
         x = ls.add_parser(
@@ -640,6 +650,10 @@ def run(a: argparse.Namespace) -> int:
             print(handoff.refresh())
         case "status":
             print(workflow.status(a.json, a.resume))
+        case "worktree" if a.sub == "remove":
+            removed, lines = branches.remove_worktree(a.path, a.dry_run)
+            print("\n".join(lines))
+            return 0 if removed else 1
         case "worktree":
             print("\n".join(branches.prune_branches(a.dry_run)) or "no local branches of merged or closed PRs")
         case "check":
@@ -867,11 +881,21 @@ def run_lit(a: argparse.Namespace) -> int:
         elif a.sub == "read" and a.page:
             if a.source or a.section:
                 raise ValueError("--page renders a whole page: it takes no --section or --source")
+            if a.find:
+                code, text = litfind.page(lit.client(), a.id, a.find, a.page)
+                print(text)
+                return code
             code, text = pdfpage.read(lit.client(), a.id, a.page, root() / pdfpage.OUT_DIR)
             print(text)
             return code
+        elif a.sub == "read" and a.find:
+            code, text = (litfind.source if a.source else litfind.paper)(lit.client(), a.id, a.find, a.section)
+            print(text)
+            return code
         elif a.sub == "read":
-            code, text = (eprint.read if a.source else lit.read)(lit.client(), a.id, a.section)
+            # a theorem, lemma or definition by the number the paper's PDF prints (#851)
+            reader = eprint.read if a.source else printed.read_statement if fulltext.statement(a.section) else lit.read
+            code, text = reader(lit.client(), a.id, a.section)
             print(text)
             return code
         elif a.sub == "snowball":

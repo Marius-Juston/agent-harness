@@ -2,6 +2,7 @@
 [default.extend-words]
 Nd = "Nd"  # the Unicode category "decimal number" (hypothesis st.characters)
 multline = "multline"  # amsmath's multline environment (devkit.eprint)
+thm = "thm"  # 'Thm. 1', a theorem locator (devkit.fulltext), and LaTeXML's Thm ids
 
 # Deliberate misspellings in tests (a config key typed wrong must be rejected).
 [default.extend-identifiers]

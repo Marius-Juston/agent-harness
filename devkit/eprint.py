@@ -11,7 +11,9 @@ MAX_MEMBERS members, MAX_TEX bytes per .tex file, MAX_TEXT bytes in all). Commen
 `\\iffalse` blocks are dropped and `\\input`/`\\include` resolved before anything is read. Numbering follows the
 counters as LaTeX sets them: one per float `\\caption` (a subfloat's does not count), one per numbered line of an
 equation environment, `\\numberwithin` a section; a class that numbers otherwise can be off, so cite-check takes a
-locator the source lacks as a note, never a problem.
+locator the source lacks as a note, never a problem. Nor is that numbering taken on trust (#851): an environment is
+the paper's Table 2 or Eq. 3 only when the paper's PDF prints it so (unprinted; an equation's label in devkit.printed),
+else cite-check falls back alike.
 """
 
 import contextlib
@@ -29,7 +31,7 @@ from collections.abc import Callable
 
 from pylatexenc import latex2text, latexwalker, macrospec
 
-from devkit import fulltext, lit, netsafe
+from devkit import arxivid, fulltext, lit, netsafe
 
 logging.getLogger("pylatexenc").setLevel(logging.ERROR)  # tolerant parsing warns on every odd macro; the text stands
 
@@ -221,10 +223,43 @@ class Env:
     latex: str  # as written, comments dropped
     rows: list[list[str]]  # each row's cells as plain text (the caption is a row of one cell); equations: a line each
     section: int  # index of the section it sits in
+    # an equation's: per number, the index of the row that carries it; [] when its rows are not its own (subequations)
+    at: list[int] = dataclasses.field(default_factory=list)
 
     def name(self) -> str:
         nums = ", ".join(self.numbers) or "unnumbered"
         return f"{self.kind} {nums}" + (f" [{', '.join(self.labels)}]" if self.labels else "")
+
+    def numbered(self, locator: str) -> "Env | None":
+        """An equation narrowed to the one row carrying the number `locator` names ('Eq. 2', or the \\label key of a
+        one-number equation); None when no one row carries it. Any other environment is itself. Which number a
+        \\nonumber row belongs to is not guessed (#889: layouts differ), so it is in no number's rows."""
+        if self.kind != "Eq.":
+            return self
+        k = self._index(locator)
+        return None if k is None else dataclasses.replace(self, numbers=[self.numbers[k]], rows=[self.rows[self.at[k]]],
+                                                          at=[0])  # fmt: skip
+
+    def around(self, locator: str) -> "Env | None":
+        """An equation's row carrying the number `locator` names, with the unnumbered rows next to it on either side,
+        as one row: what a quote of a display that a \\nonumber row continues can fit (#889). None as numbered."""
+        k = self._index(locator) if self.kind == "Eq." else None
+        if k is None:
+            return None
+        lo = hi = self.at[k]
+        while lo > 0 and lo - 1 not in self.at:
+            lo -= 1
+        while hi + 1 < len(self.rows) and hi + 1 not in self.at:
+            hi += 1
+        row = [" ".join(r[0] for r in self.rows[lo : hi + 1] if r)]
+        return dataclasses.replace(self, numbers=[self.numbers[k]], rows=[row], at=[0])
+
+    def _index(self, locator: str) -> int | None:
+        m = ENV_LOCATOR.match(locator.strip())
+        number = m.group(2) if m else self.numbers[0] if len(self.numbers) == 1 else ""
+        if self.numbers.count(number) != 1 or len(self.at) != len(self.numbers):
+            return None
+        return self.numbers.index(number)
 
 
 @dataclasses.dataclass
@@ -235,6 +270,8 @@ class Source:
     envs: list[Env]
     text: fulltext.FullText  # its sections as LaTeX (kind "latex"), so FullText.locate finds '3.2' or 'Results'
     plain: Callable[[str], str]  # LaTeX to text, with the paper's own macros
+    printed: fulltext.Printed | None = None  # the paper's PDF text layer, which confirms a number (#851)
+    no_pdf: str = "no PDF text was read"  # why `printed` is None
 
     def outline(self) -> str:
         count = {k: sum(len(e.numbers) for e in self.envs if e.kind == k) for k in ("Table", "Eq.", "Algorithm")}
@@ -431,7 +468,7 @@ class _Walk:
 
     def equation(self, n, per_line: bool) -> None:
         lines = _split(n.nodelist, lambda x: _is_macro(x, "\\")) if per_line else [n.nodelist]
-        numbers, labels, rows = [], [], []
+        numbers, labels, rows, at = [], [], [], []
         for line in lines:
             text = self.text([x for x in line if not _is_special(x, "&")])
             if not text:
@@ -442,9 +479,10 @@ class _Walk:
                 numbers.append(self.text(tag.nodeargd.argnlist[-1:]).strip("()"))
             elif not any(_is_macro(x, "nonumber") or _is_macro(x, "notag") for x in line):
                 numbers.append(self.equation_number())
+            at += [len(rows) - 1] * (len(numbers) - len(at))
             labels += self.labels(line)
         if numbers:
-            self.envs.append(Env("Eq.", numbers, labels, "", self.latex(n), rows, len(self.heads)))
+            self.envs.append(Env("Eq.", numbers, labels, "", self.latex(n), rows, len(self.heads), at))
 
     def table_rows(self, nodes: list) -> list[list[str]]:
         rows: list[list[str]] = []
@@ -524,8 +562,8 @@ def parse(doc: str, url: str, main: str = "main.tex", nfiles: int = 1) -> Source
 
 
 def arxiv_id(ident: str) -> str:
-    m = lit.ARXIV_ID.match(ident.strip())
-    return m.group(1) if m else lit._arxiv_from_doi(ident.strip())
+    ax = arxivid.arxiv_parts(ident)
+    return ax[0] if ax else arxivid.from_doi(ident.strip())
 
 
 def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:
@@ -559,7 +597,10 @@ def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:
 
 
 def _fetch(c: lit.Client, url: str) -> dict:
-    status, blob = c._fetch_bytes("arxiv", url)
+    try:
+        status, blob = c._fetch_bytes("arxiv", url)
+    except netsafe.Forbidden as exc:  # a redirect onto a host whose terms forbid automated access (#857)
+        return {"none": f"{url}: {exc}"}
     if status != 200:
         return {"none": f"{url}: HTTP {status}"}
     if len(blob) >= lit.TEXT_CAP:
@@ -650,3 +691,34 @@ def missing_numbers(src: Source, env: Env, quote: str) -> list[str]:
 def _escape(s: str) -> str:
     """A quote's `%` read as a per cent sign, not a LaTeX comment."""
     return re.sub(r"(?<!\\)%", r"\\%", s)
+
+
+def unprinted(src: Source, env: Env, locator: str) -> str:
+    """Why the paper's PDF does not confirm that `env` is what `locator` names, '' when it does (#851). A float: its
+    printed heading ('Table 2', 'Fig. 2') before its caption's opening words, which no other caption of its kind
+    shares, and no other caption printed under that number. An equation's printed label line is matched symbol by
+    symbol in devkit.printed.unprinted (#889), which cite-check calls; here it is never confirmed. The source's own
+    numbering is a reading of LaTeX that a class, a .sty or a conditional can change, so it never decides alone."""
+    if src.printed is None:
+        return src.no_pdf
+    if env.kind == "Eq.":
+        return "an equation's label is confirmed only by devkit.printed.unprinted"
+    m = ENV_LOCATOR.match(locator.strip())
+    number = (m.group(2) if m else env.numbers[0] if len(env.numbers) == 1 else "").upper()
+    alike = [e for e in src.envs if e.kind == env.kind and e is not env]
+    printed = _printed_as(src, env, alike)
+    if printed == {number} and not any(number in _printed_as(src, e, [x for x in alike if x is not e] + [env])
+                                       for e in alike):  # fmt: skip
+        return ""
+    if printed == {number}:
+        return f"{src.printed.url} prints another {env.kind.lower()}'s caption under {env.kind} {number} too"
+    if printed:
+        return f"{src.printed.url} prints its caption under {env.kind} {', '.join(sorted(printed))}"
+    return f"{src.printed.url} prints no {env.kind} heading before words of its caption that no other caption holds"
+
+
+def _printed_as(src: Source, env: Env, alike: list[Env]) -> set[str]:
+    """The numbers the PDF prints `env`'s caption under (fulltext.Printed.numbers), its words its own among `alike`."""
+    words = fulltext.opening(env.caption, [e.caption for e in alike], least=2)
+    lead = fulltext.lead(env.caption)
+    return {n for n, _ in src.printed.numbers(env.kind, words, lead)} if src.printed and words else set()

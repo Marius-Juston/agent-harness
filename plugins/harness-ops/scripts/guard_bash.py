@@ -119,14 +119,15 @@ DISCARD = (
 CLEAN = "`git clean -f` deletes untracked files for good. Preview with `git clean -n`, then `rm` the files it lists."
 RM = (
     "recursive rm outside your worktree (or of the worktree or its .git) can delete another worker's files. "
-    "`rm -r` paths inside your worktree, and remove a worktree with `git worktree remove <path>`."
+    "`rm -r` paths inside your worktree, and remove a worktree with `uv run dev worktree remove <path>`."
 )
 STASH = (
     "the stash is shared by every worktree of the repository, so `git stash drop` / `clear` can delete another "
     "worker's changes. Keep work in a WIP commit and leave stash entries to the owner."
 )
 WORKTREE = (
-    "`git worktree remove --force` deletes unsaved work. Commit and push its branch, then `git worktree remove <path>`."
+    "`git worktree remove --force` deletes unsaved work. Run `uv run dev worktree remove <path>`: it removes a worktree "
+    "whose only leftovers are gitignored (.venv, .scratch, caches) and otherwise names each unsaved file or commit."
 )
 BRANCH_D = (
     "`git branch -D` deletes an unmerged branch, maybe another worker's. Use `git branch -d`; for a squash-merged "

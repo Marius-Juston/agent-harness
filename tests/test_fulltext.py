@@ -369,7 +369,8 @@ def test_a_transient_answer_raises_and_is_not_cached(tmp_path):
 
 
 def test_a_doi_reads_europe_pmc_xml_for_a_pmc_copy(tmp_path):
-    record = {"results": [{"id": "https://openalex.org/W1", "doi": "https://doi.org/10.1000/x", "title": "Alarm",
+    record = {"results": [{"id": "https://openalex.org/W1", "doi": "https://doi.org/10.1000/x",
+                           "title": "Alarm Fatigue in Automated Monitoring",
                            "best_oa_location": {"pdf_url": "https://europepmc.org/article/PMC/PMC123"},
                            "abstract_inverted_index": {"Alarms.": [0]}}]}  # fmt: skip
 

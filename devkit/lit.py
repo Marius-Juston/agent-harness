@@ -56,6 +56,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from devkit import backoff, config, fulltext, netsafe, oa
+from devkit.arxivid import ARXIV_ID as ARXIV_ID  # re-exported: scripts match ids as lit.ARXIV_ID
+from devkit.arxivid import arxiv_parts, from_doi
 from devkit.paths import state_dir, user_state_dir
 
 UA = "agent-harness-devkit-lit/0.1 (research tooling; mailto:noreply@example.invalid)"
@@ -315,18 +317,13 @@ def inverted_to_text(index: dict[str, list[int]] | None) -> str:
     return " ".join(w for _, w in words)
 
 
-def _arxiv_from_doi(doi: str) -> str:
-    m = re.match(r"10\.48550/arxiv\.(.+)$", doi, flags=re.I)
-    return m.group(1) if m else ""
-
-
 def parse_openalex(body: str) -> list[Paper]:
     data = json.loads(body)
     out = []
     for w in data.get("results", [data] if "id" in data else []):
         loc = w.get("primary_location") or {}
         doi = _strip_doi(w.get("doi") or (w.get("ids") or {}).get("doi"))
-        ids = {"doi": doi, "arxiv": _arxiv_from_doi(doi), "openalex": (w.get("id") or "").rsplit("/", 1)[-1]}
+        ids = {"doi": doi, "arxiv": from_doi(doi), "openalex": (w.get("id") or "").rsplit("/", 1)[-1]}
         best = w.get("best_oa_location") or {}
         out.append(
             Paper(
@@ -377,7 +374,7 @@ def parse_crossref(body: str) -> list[Paper]:
                 year=parts[0] if parts else None,
                 venue=" ".join(it.get("container-title") or []),
                 cites=it.get("is-referenced-by-count"),
-                ids={"doi": it.get("DOI") or "", "arxiv": _arxiv_from_doi(it.get("DOI") or "")},
+                ids={"doi": it.get("DOI") or "", "arxiv": from_doi(it.get("DOI") or "")},
                 abstract=abstract,
                 source="crossref",
                 authors=[n for a in it.get("author") or [] if (n := a.get("name") or _person(a))],
@@ -502,8 +499,6 @@ OA_GET_SELECT = (
     "authorships,open_access,best_oa_location"
 )
 OA_BATCH = 50  # ids per OpenAlex OR-filter call (its documented cap is 100 values)
-# group 1: the id as given, with its version when pinned (a full text, an e-print: #701); group 2: the paper's bare id
-ARXIV_ID = re.compile(r"^(?:arxiv:)?((\d{4}\.\d{4,5})(?:v\d+)?)$", re.I)
 DOI_ID = re.compile(r"^(?:doi:|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/\S+)$", re.I)
 
 
@@ -512,8 +507,8 @@ def get_urls(ident: str) -> list[tuple[str, str]]:
     ident = ident.strip()
     s2_fields = S2_GET_FIELDS
     oa_sel = OA_GET_SELECT
-    if m := ARXIV_ID.match(ident):
-        aid = m.group(2)
+    if ax := arxiv_parts(ident):
+        aid = ax[1]
         return [
             ("s2", f"https://api.semanticscholar.org/graph/v1/paper/ARXIV:{aid}?{s2_fields}"),
             ("arxiv", f"https://export.arxiv.org/api/query?id_list={aid}"),
@@ -657,8 +652,8 @@ def chase_target(ident: str) -> str:
     ident = ident.strip()
     if re.fullmatch(r"W\d+", ident, flags=re.I):
         return ident.upper()
-    if m := ARXIV_ID.match(ident):
-        return "10.48550/arXiv." + m.group(2)
+    if ax := arxiv_parts(ident):
+        return "10.48550/arXiv." + ax[1]
     if m := DOI_ID.match(ident):
         return m.group(1)
     raise ValueError(f"refs and cited-by need a DOI, arXiv id or OpenAlex W-id, not {ident!r}")
@@ -705,7 +700,7 @@ class Client:
             self.bucket.acquire(source, keyed)
             try:
                 status, resp_headers, body = self.get(send, headers)
-            except SourceError as exc:
+            except (SourceError, netsafe.Forbidden) as exc:  # a forbidden host: definite, never retried (#857)
                 raise SourceError(f"{source}: {exc}") from None
             if status == 200:
                 self.bucket.succeeded(source, keyed)
@@ -930,33 +925,42 @@ class Client:
         `<id>v3`, reads that version's copy and caches it apart: #701), a DOI, or a W-id or S2 id (whose record without
         either is matched by exact title to an OpenAlex work with one, #706): arXiv's HTML, else its PDF; for another DOI
         Europe PMC's PMC copy (JATS XML), the open-access link `get` prints, then the other locators' copies
-        (_candidates); a short landing page's meta tags are followed once (oa.read_copy). The parsed text, and a
-        definite 'none' (no open-access copy, 404, 403), is cached CACHE_DAYS beside the responses, apart for each set
-        of locator keys (a 'none' found without one, or by an older oa.READER, is asked again). Raises SourceError when
-        the answer was transient (retry later)."""
-        key = (m.group(1) if (m := ARXIV_ID.match(ident)) else _arxiv_from_doi(ident)) or ident.lower()
+        (_candidates), each kept only if it prints the record's title or DOI (oa.names_paper; one cached before, once:
+        oa.checked, #908); for a link to a copy (oa.web_link, #857), that copy alone; a landing page's meta tags are
+        followed once (oa.read_copy). The text, or a definite 'none' (no copy, 404, 403), is cached CACHE_DAYS per set of
+        locator keys (a 'none' found without one or by an older oa.READER is asked again). SourceError: retry later."""
+        key = (ax[0] if (ax := arxiv_parts(ident)) else from_doi(ident)) or (
+            ident if oa.web_link(ident) else ident.lower()
+        )
         key += "".join(f"|{name}" for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if self.env.get(name))
         path = self.dir / "fulltext" / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".json")
         with contextlib.suppress(FileNotFoundError, json.JSONDecodeError, KeyError):
             rec = json.loads(path.read_text())
             if self.clock() - rec["t"] < CACHE_DAYS * 86400 and rec.get("reader", oa.READER) == oa.READER:
-                return fulltext.from_record(rec), rec.get("none", "")
+                cached, named = fulltext.from_record(rec), "none" in rec or rec.get("named") == oa.NAMED
+                if cached and not named and (named := oa.checked(ident, cached, self.lookup)):
+                    netsafe.atomic_write(path, json.dumps({**rec, "named": oa.NAMED}))
+                if named is not False:
+                    return cached, rec.get("none", "")
         ft, why = self._read_full_text(ident)
         path.parent.mkdir(parents=True, exist_ok=True)
         rec = (
             {"t": self.clock(), "none": why, "reader": oa.READER}
             if ft is None
-            else {"t": self.clock(), "format": fulltext.FORMAT, **dataclasses.asdict(ft)}
+            else {"t": self.clock(), "format": fulltext.FORMAT, "named": oa.NAMED, **dataclasses.asdict(ft)}
         )
         netsafe.atomic_write(path, json.dumps(rec))
         return ft, why
 
     def _read_full_text(self, ident: str) -> tuple[fulltext.FullText | None, str]:
-        m = ARXIV_ID.match(ident)
-        ax, oa_link, tried = m.group(1) if m else _arxiv_from_doi(ident), "", []
+        m = arxiv_parts(ident)
+        ax, oa_link, tried = m[0] if m else from_doi(ident), "", []
         doi = (d.group(1) if (d := DOI_ID.match(ident.strip())) else "") if not m else ""
         transient: list[str] = []
-        if not ax:
+        link, named = oa.web_link(ident), None  # (title, DOI, authors) every copy found must print (#908)
+        if link:  # the copy itself (a proceedings PDF, an author's page): read as one, no index asked (#857)
+            oa_link = link
+        elif not ax:
             paper, notes = self.lookup(ident)
             if paper is None and any(re.search(TRANSIENT, n) for n in notes):
                 raise SourceError(f"no record for {ident} ({'; '.join(notes)})")
@@ -965,18 +969,19 @@ class Client:
             if not (doi or paper.ids.get("doi") or paper.ids.get("arxiv")) and paper.title:
                 paper = self._by_title(paper, transient)
             ax, oa_link, doi = paper.ids.get("arxiv", ""), paper.oa_url, doi or paper.ids.get("doi", "")
+            named = None if ax else (paper.title, doi, tuple(paper.authors))
         urls = [("arxiv", f"https://arxiv.org/html/{ax}"), ("arxiv", f"https://arxiv.org/pdf/{ax}")] if ax else []
         if not ax and oa_link:
             urls.append(oa.text_source(oa_link))
         seen: set[str] = set()
-        for copy in self._candidates(urls, "" if ax else doi, transient):
+        for copy in self._candidates(urls, "" if ax else doi, transient, named[0] if named else ""):
             links = [copy]
             for _ in range(2):  # the copy, then once the copies its landing page's meta tags name
                 found: list[oa.Copy] = []
                 for src, url, text in links:
                     if url not in seen:
                         seen.add(url)
-                        ft, why, more = oa.read_copy(self._fetch_bytes, src, url, text, self._refused)
+                        ft, why, more = oa.read_copy(self._fetch_bytes, src, url, text, self._refused, named=named)
                         if ft:
                             return ft, ""
                         tried.append(why)
@@ -1007,15 +1012,15 @@ class Client:
         return fill(paper, match) if match else paper
 
     def _candidates(
-        self, urls: list[tuple[str, str]], doi: str, transient: list[str]
+        self, urls: list[tuple[str, str]], doi: str, transient: list[str], title: str = ""
     ) -> Iterator[tuple[str, str, str]]:
         """(bucket, URL, text already in hand or '') to try in turn, each open-access locator asked only once the ones
         before it gave no full text: for a DOI Europe PMC's PMC copy (PubMed's open full texts, JATS XML, so before a
-        PDF link, #706), then `urls`, then Unpaywall's locations (only with a contact email) and CORE's repository
-        copies. A locator that failed transiently is named in `transient`; one that answered 'not found' or another
+        PDF link, #706), then `urls`, then Unpaywall's locations (with a contact email) and CORE's copies (`title`'s
+        first). A locator that failed transiently is named in `transient`; one that answered 'not found' or another
         4xx is skipped quietly."""
         epmc = search_url("europepmc", f'DOI:"{doi}"', 1)
-        locs = oa.locators(doi, self.env, epmc, lambda b: [p.oa_url for p in parse_europepmc(b) if p.oa_url])
+        locs = oa.locators(doi, self.env, epmc, lambda b: [p.oa_url for p in parse_europepmc(b) if p.oa_url], title)
         locators = locs if doi else []
         for src, url, parse in [*locators[:1], *((s, u, None) for s, u in urls), *locators[1:]]:
             if parse is None:
@@ -1033,7 +1038,8 @@ class Client:
             yield from copies
 
     def _fetch_bytes(self, src: str, url: str) -> tuple[int, bytes]:
-        """(status, body) of a definite answer, through the shared bucket; a transient one twice raises SourceError."""
+        """(status, body) of a definite answer, through the shared bucket; a transient one twice raises SourceError,
+        a forbidden host netsafe.Forbidden (#857)."""
         status = 0
         for attempt in range(2):
             self.bucket.acquire(src)
@@ -1096,7 +1102,7 @@ def read(c: Client, ident: str, section: str = "") -> tuple[int, str]:
     """`dev lit read`: (exit code, text): the paper's outline, or the one section `section` locates."""
     ft, why = c.full_text(ident)
     if ft is None:
-        unasked = [name for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if not c.env.get(name)]
+        unasked = [name for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if not c.env.get(name) and not oa.web_link(ident)]
         hint = f"\n{', '.join(unasked)} missing, so fewer open-access copies were asked: {WHO_SETS}" if unasked else ""
         return 1, f"no full text for {ident}: {why}{hint}"
     if not section:

@@ -1086,8 +1086,8 @@ def _integrate(
         print(f"RESULT: merged PR #{pr_number}, but the board update failed ({exc}): move its issue by hand")
         return done(0, "merged", moved=[], board_error=str(exc), **update)
     for w in branches.worktrees():
-        if w["branch"] == info["headRefName"] and w["dirty"] == 0:
-            git("worktree", "remove", w["path"], check=False)
+        if w["branch"] == info["headRefName"] and not branches.removal_refusals(w["path"], [tip])[1]:
+            branches.delete_worktree(w["path"], [tip])  # its gitignored leftovers (.venv, .scratch) go too (#876)
     if name := info.get("headRefName"):
         if (others := branches.open_prs_on(name)) is None:
             print(f"kept branch {name}: cannot read its open PRs from GitHub")
