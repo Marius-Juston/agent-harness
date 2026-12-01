@@ -18,9 +18,10 @@ Retry-After, through devkit.backoff) and again next run. A 401/403 (paywall, bot
 about the page, so it is reported as unverified, never as ok.
 
 Then each SOURCED claim resting on a paper must quote it verbatim with a locator, and the quote must be in that
-section of the paper's full text (check_quotes, #512), the pinned version's when an arXiv link pins one (#701); a
-note line per file counts its abstract-only claims, and its `read-from-plot` ones (a value read off a rendered page's
-figure: the value has no text to check, a quote beside it is checked, #700). A quote located at a table, equation or
+section of the paper's full text (check_quotes, #512), the pinned version's when an arXiv link pins one (#701), and
+so must each other quote of the sentence its citation closes or of the citation (#781); a note line per file counts
+its abstract-only claims, and its `read-from-plot` ones (a value read off a rendered page's figure: the value has no
+text to check, a quote beside it is checked, #700). A quote located at a table, equation or
 algorithm is held to that environment's cells in the arXiv e-print's LaTeX, column by column, when the paper has one (devkit.eprint, #699).
 Each such claim also records one search for contrary findings or failed replications on an `against:` line (#592). A
 SOURCED quote on a docs or web page is checked against the page's raw HTML, not a model's extract of it (check_pages,
@@ -508,6 +509,10 @@ class Claim:
     words: str = ""  # with a card: the claim's own words, whose numbers check B holds to the fields
     field: str = ""  # a card field's quote (check_cards): its id, named in place of a line
     of: str | None = None  # a card field's kind of claim, whatever its wording (None: its wording decides)
+    more: tuple[str, ...] = ()  # its other quotes (#781), each checked as `quote` is
+
+    def quotes(self) -> tuple[str, ...]:
+        return (self.quote, *self.more) if self.quote else ()
 
     def lines(self) -> set[int]:
         return set(range(self.line, max(self.line, self.last) + 1)) | ({self.against_line} - {0})
@@ -563,8 +568,9 @@ def _groups(masked: str) -> list[tuple[int, int]]:
 
 def _segment(masked: str, group: tuple[int, int], at: int, starts: list[int] | None = None) -> tuple[int, int]:
     """The ';'-separated part of a parenthesised group that holds position `at`: one source's label and locator. With
-    `starts` (where the block's links start), a part with no label runs on through the parts after it that hold no
-    link, up to the first with a label: '([T](url), Table 2; SOURCED)' puts the label after a ';' (#725)."""
+    `starts` (where the block's links start), a part runs on through the parts after it that hold no link: one with no
+    label up to the first with a label, '([T](url), Table 2; SOURCED)' puts the label after a ';' (#725); one with a
+    label up to the next label, '(SOURCED, [T](url), §3, "q1"; "q2")' holds a second quote after a ';' (#781)."""
     depth, cuts = 0, [group[0]]
     for i in range(group[0] + 1, group[1] - 1):
         depth += {"(": 1, ")": -1}.get(masked[i], 0)
@@ -573,9 +579,9 @@ def _segment(masked: str, group: tuple[int, int], at: int, starts: list[int] | N
     cuts.append(group[1] - 1)
     parts = list(itertools.pairwise(cuts))
     k = next(i for i, (a, b) in enumerate(parts) if a < at < b)  # `at` is inside the group and no ';'
-    end = parts[k][1]
-    for a, b in parts[k + 1 :] if starts is not None and not LABEL.search(masked, *parts[k]) else []:
-        if any(a < x < b for x in starts):
+    end, labelled = parts[k][1], LABEL.search(masked, *parts[k])
+    for a, b in parts[k + 1 :] if starts is not None else []:
+        if any(a < x < b for x in starts) or (labelled and LABEL.search(masked, a, b)):
             break
         end = b
         if LABEL.search(masked, a, b):
@@ -713,6 +719,12 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
         inside = [q for q in QUOTE.findall(seg) if _quote_sized(q)]
         outside = [q for q in QUOTE.findall(x.before) if _quote_sized(q)]
         quote = inside[0] if inside else outside[-1] if outside else ""
+        # every quote of the sentence the citation closes and inside it is checked (#781); an earlier sentence's is
+        # another source's, or none's, and one before or in an aside is the aside's: '"q" (§2.3)', '(x.md:33, "q")'
+        own = x.before[_sentence_start(_mask(x.before), 0, len(x.before)) :]
+        own = own[max([0, *(g[1] for g in _groups(_mask(own)))]) :]
+        rest = [q for q in QUOTE.findall(own) if _quote_sized(q)] + inside
+        more = tuple(q for q in dict.fromkeys(rest) if q != quote)
         loc = fulltext.LOCATOR.findall(QUOTED.sub(" ", seg))
         tags = frozenset(t for t in TAGS if t in seg)
         # the claim's own lines, or the line right after them when it is a line of its own (another row's cell
@@ -723,7 +735,8 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
         where = ", ".join(loc) if PLOT in tags else loc[0] if loc else ""  # a figure and its page, both kept
         card = None if pages else CARD.search(x.part + x.tail)
         ids = tuple(i.strip() for i in card.group(1).split(",") if i.strip()) if card else ()
-        claim = Claim(path, line, url, ident, where, quote, f"{quote} {x.words}", tags, last, said, at)
+        context = f"{' '.join(inside or [quote])} {x.words}"
+        claim = Claim(path, line, url, ident, where, quote, context, tags, last, said, at, more=more)
         found.append(dataclasses.replace(claim, card=card.group(2), fields=ids, words=x.words) if card else claim)
     return found
 
@@ -805,7 +818,9 @@ def check_quotes(
     seen: dict[str, tuple[fulltext.FullText | None, str, str]] = {}
     latex: dict[str, tuple[eprint.Source | None, str]] = {}
     for c in found:
-        n = counts.setdefault(str(c.path), {"claims": 0, "quoted": 0, "abstract-only": 0, "in full text": 0})
+        n = counts.setdefault(
+            str(c.path), {"claims": 0, "quoted": 0, "quotes": 0, "abstract-only": 0, "in full text": 0}
+        )
         n["claims"] += 1
         plot = PLOT in c.tags
         bad = _plot_problems(c) if plot else []
@@ -823,18 +838,24 @@ def check_quotes(
         if not plot and ((ft is None and not transient) or c.abstract()):
             n["abstract-only"] += 1
         n["quoted"] += bool(c.quote) and not plot  # a plot claim's quote (a caption) is checked, its value not quoted
-        src = None
-        if sources is not None and eprint.kind(c.locator) in CELLS and ft and not fulltext.too_short(c.quote):
-            if c.ident not in latex:  # asked only for a claim the source can decide
-                try:
-                    latex[c.ident] = sources(c.ident)
-                except (lit.SourceError, OSError) as exc:
-                    latex[c.ident] = (None, f"the e-print was not reachable now ({exc})")
-            src = latex[c.ident]
-        judged, read = _judge(c, ft, why, transient, notes if lenient else None, notes, src)
+        n["quotes"] += len(c.quotes())
+        read = False
+        for q in c.quotes() or ("",):  # each quote (#781); what they share (no locator, no full text) is said once
+            one = dataclasses.replace(c, quote=q, more=())
+            src = None
+            if sources is not None and eprint.kind(c.locator) in CELLS and ft and not fulltext.too_short(q):
+                if c.ident not in latex:  # asked only for a claim the source can decide
+                    try:
+                        latex[c.ident] = sources(c.ident)
+                    except (lit.SourceError, OSError) as exc:
+                        latex[c.ident] = (None, f"the e-print was not reachable now ({exc})")
+                src = latex[c.ident]
+            judged, looked = _judge(one, ft, why, transient, notes if lenient else None, notes, src)
+            bad += [x for x in judged if x not in bad]
+            read |= looked
         n["in full text"] += read
-        _route(bad + judged, c, strict, problems, notes)
-    return problems, notes, counts
+        _route(bad, c, strict, problems, notes)
+    return problems, list(dict.fromkeys(notes)), counts
 
 
 def _plot_problems(c: Claim) -> list[str]:
@@ -937,7 +958,7 @@ def _placed(c: Claim, ft: fulltext.FullText, notes: list[str]) -> list[str]:
     if not fulltext.contains(ft.whole(), c.quote):
         return [f"{c.where()}: quote not found in the full text ({ft.url}): {c.quote[:80]!r}"]
     if located:
-        msg = f"{c.where()}: the quote is not in {located[0]!r} ({loc}) but elsewhere in {ft.url}"
+        msg = f"{c.where()}: the quote is not in {located[0]!r} ({loc}) but elsewhere in {ft.url}: {c.quote[:80]!r}"
         if ft.kind not in fulltext.APPROXIMATE:
             return [msg]
         notes.append(msg + " (PDF section bounds are approximate)")
@@ -1061,8 +1082,8 @@ def check_pages(
     seen: dict[str, tuple[fulltext.FullText | None, str, str]] = {}
     groups: dict[tuple[Path, int, str], list[Claim]] = {}
     for c in found:
-        if c.quote:  # quotes are optional for a page; one that is given is checked
-            groups.setdefault((c.path, c.line, c.quote), []).append(c)
+        for q in c.quotes():  # quotes are optional for a page; each one given is checked (#781)
+            groups.setdefault((c.path, c.line, q), []).append(dataclasses.replace(c, quote=q, more=()))
     for cited in groups.values():
         said: list[tuple[str, bool]] = []  # (message, is a problem)
         if short := fulltext.too_short(cited[0].quote):  # given, so checked: never skipped in silence

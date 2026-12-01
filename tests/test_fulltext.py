@@ -210,7 +210,7 @@ def _raiser(exc):
 def test_a_quote_in_its_cited_section_passes_and_counts_as_read_in_full():
     problems, notes, counts = run(claim("ranged from 3 % to 18 % depending only on", "§3.2"), html())
     assert problems == [] and notes == []
-    assert counts["note.md"] == {"claims": 1, "quoted": 1, "abstract-only": 0, "in full text": 1}
+    assert counts["note.md"] == {"claims": 1, "quoted": 1, "quotes": 1, "abstract-only": 0, "in full text": 1}
 
 
 def test_a_quote_absent_from_the_paper_fails():
@@ -305,7 +305,7 @@ def test_cite_check_reports_quote_problems_and_counts_per_note(tmp_path, monkeyp
     _, problems, notes = citecheck.check_notes([note], texts=lambda ident: (html(), ""))
     assert any("2601.00004" in p and "no verbatim quote" in p for p in problems)
     assert any("1518" in p and "too short" in p for p in problems)  # "disuse …": a one-word fragment
-    assert "n.md: 3 claims, 2 quoted, 1 abstract-only, 1 in full text (SOURCED paper claims)" in notes
+    assert "n.md: 3 claims, 2 quoted, 2 quotes, 1 abstract-only, 1 in full text (SOURCED paper claims)" in notes
 
 
 # ---- fetching and caching ----
