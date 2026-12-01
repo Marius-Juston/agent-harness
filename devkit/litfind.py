@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from devkit import citecheck, eprint, fulltext, lit, pdfpage
+from devkit import citecheck, eprint, fulltext, lit, pdfpage, printed
 
 CONTEXT = 200  # characters printed around a found quote, half on each side
 ONLY = "cite-check checks {url} and will not find this quote; quote the HTML/PDF wording"
@@ -113,15 +113,16 @@ def _full_text(c: lit.Client, ident: str) -> tuple[fulltext.FullText | None, str
 
 
 def _latex(c: lit.Client, ident: str) -> tuple[eprint.Source | None, str]:
+    """The LaTeX source with the PDF's text layer, which confirms a statement's number (printed.source)."""
     try:
-        return eprint.source(c, ident)
+        return printed.source(c, ident)
     except lit.SourceError as exc:
         return None, f"the e-print was not reachable now ({exc})"
 
 
 def paper(c: lit.Client, ident: str, quotes: list[str], section: str = "") -> tuple[int, str]:
     """`dev lit read <id> [--section S] --find Q`: each quote judged at the section it sits in (or at S). A theorem,
-    lemma or definition is found by the paper's own numbering, its LaTeX source's, as cite-check finds it (#851)."""
+    lemma or definition is found by the number the paper's PDF prints, as cite-check finds it (#851)."""
     ft, why = _full_text(c, ident)
     if ft is None:
         return 1, why
@@ -129,7 +130,8 @@ def paper(c: lit.Client, ident: str, quotes: list[str], section: str = "") -> tu
     said, asked = "", bool(fulltext.statement(section))
     if asked:
         src, why = _latex(c, ident)
-        head, said = eprint.placed(src, why, ft, section)
+        pdf, no_pdf = (src.printed, src.no_pdf) if src else (None, why)
+        head, said = printed.placed(pdf, no_pdf, ft, section, ident)
         found = ft.locate(head) if head else None
         if found is None:
             return 1, f"{said}\n{section!r} is not in the outline:\n{ft.outline()}".lstrip()
@@ -153,7 +155,7 @@ def source(c: lit.Client, ident: str, quotes: list[str], section: str = "") -> t
     if ft is None:
         return 1, why
     try:
-        src, why = eprint.source(c, ident)
+        src, why = printed.source(c, ident)  # with the PDF, which confirms an environment's number (#851)
     except lit.SourceError as exc:
         return 1, f"no LaTeX source for {ident} now ({exc}): try again later"
     if src is None:

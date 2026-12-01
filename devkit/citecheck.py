@@ -54,7 +54,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 
-from devkit import backoff, cards, config, diffparse, eprint, fulltext, lit, netsafe, oa, receipts
+from devkit import backoff, cards, config, diffparse, eprint, fulltext, lit, netsafe, oa, printed, receipts
 from devkit.paths import root, state_dir
 
 CACHE_DAYS = 14
@@ -427,7 +427,7 @@ def check_notes(
 
     if (found or on_pages) and texts is None:
         client = lit.client()
-        texts, sources = client.full_text, sources or functools.partial(eprint.source, client)
+        texts, sources = client.full_text, sources or functools.partial(printed.source, client)
         pages = pages or functools.partial(page_text, client)
         log = log or (None if os.environ.get("CI") else receipts.load({receipts.key(c.ident) for c in found}))
     if on_pages and pages is not None:
@@ -953,6 +953,9 @@ def _in_cells(c: Claim, src: "eprint.Source | None", why: str, notes: list[str])
         lacks = f"the LaTeX source ({src.url}) numbers no {c.locator!r}; {listed}" if src else why
         notes.append(f"{fallback} (fallback: {lacks})")
         return None
+    if unsure := eprint.unprinted(src, env, c.locator):  # the source's number, unconfirmed by the paper's PDF (#851)
+        notes.append(f"{fallback} (fallback: the paper's PDF does not print {env.name()} so: {unsure})")
+        return None
     if missing := eprint.missing_numbers(src, env, c.quote):  # whatever the cells' order says
         return [f"{c.where()}: {', '.join(missing)} not in the cells of {env.name()} in the LaTeX source ({src.url})"]
     if eprint.holds(src, env, c.quote):
@@ -967,18 +970,16 @@ def _in_cells(c: Claim, src: "eprint.Source | None", why: str, notes: list[str])
 
 
 def _statement(c: Claim, ft: fulltext.FullText, src: "tuple[eprint.Source | None, str]", notes: list[str]) -> list[str]:
-    """A quote at a theorem, lemma or definition, found by the paper's own numbering (its LaTeX source's) when the
-    source has one, its full text's otherwise (#851): a note says when the two number it differently."""
-    head, said = eprint.placed(*src, ft, c.locator)
+    """A quote at a theorem, lemma or definition, found by the number the paper's PDF prints (#851), else by its
+    full text's numbering with a note (printed.placed)."""
+    pdf, why = (src[0].printed, src[0].no_pdf) if src[0] else (None, src[1])
+    head, said = printed.placed(pdf, why, ft, c.locator, c.ident)
     notes += [f"{c.where()}: {said}"] if said else []
     if head is not None:
         return _placed(dataclasses.replace(c, locator=head), ft, notes)
     notes.append(f"{c.where()}: {c.locator!r} is no heading of {ft.url}; checked against the whole text")
-    return (
-        []
-        if fulltext.contains(ft.whole(), c.quote)
-        else [f"{c.where()}: quote not found in the full text ({ft.url}): {c.quote[:80]!r}"]
-    )
+    held = fulltext.contains(ft.whole(), c.quote)
+    return [] if held else [f"{c.where()}: quote not found in the full text ({ft.url}): {c.quote[:80]!r}"]
 
 
 def _placed(c: Claim, ft: fulltext.FullText, notes: list[str]) -> list[str]:

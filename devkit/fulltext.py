@@ -421,6 +421,13 @@ def from_pdf(data: bytes, url: str, seconds: float = PDF_SECONDS, memory: int = 
     cite-check reports a quote outside the located section of a PDF as a note, not a problem. None when the PDF is
     over PDF_MAX_BYTES, broken, or not parsed within `seconds` and `memory` bytes (pypdf runs in a subprocess under
     an address-space limit, killed at the time limit)."""
+    pages = pdf_pages(data, seconds, memory)
+    return None if pages is None else from_text("\n".join(pages), url, "pdf")
+
+
+def pdf_pages(data: bytes, seconds: float = PDF_SECONDS, memory: int = PDF_MEMORY) -> list[str] | None:
+    """The text layer of each of a PDF's first MAX_PAGES pages, read in the sandboxed subprocess from_pdf uses; None
+    when the PDF is over PDF_MAX_BYTES, broken, or not read within `seconds` and `memory` bytes."""
     if len(data) > PDF_MAX_BYTES:
         return None
     cmd = [sys.executable, "-I", "-m", "devkit.fulltext", str(MAX_PAGES), str(memory)]
@@ -428,9 +435,87 @@ def from_pdf(data: bytes, url: str, seconds: float = PDF_SECONDS, memory: int = 
         out = subprocess.run(cmd, input=data, capture_output=True, timeout=seconds, check=False)
     except subprocess.TimeoutExpired:
         return None
-    if out.returncode != 0:
-        return None
-    return from_text("\n".join(json.loads(out.stdout)), url, "pdf")
+    return json.loads(out.stdout) if out.returncode == 0 else None
+
+
+# ---- a number as the paper prints it (#851) ----
+# arXiv's HTML can number a theorem, table or equation as the paper does not, and a LaTeX source can typeset in ways
+# a reader of it does not model (\iffull, a class's counters, a .sty). The PDF's text layer is what the paper prints:
+# a number is the paper's only when the PDF shows its heading ('Theorem 1', 'Table 2') followed, within WINDOW
+# normalised characters and with no other heading between, by that item's opening words.
+
+WINDOW = 400  # normalised characters from a printed heading to its item's opening words
+LINE = "\ue002"  # marks where a line of the text layer starts: a printed heading starts one, a reference seldom
+# each kind's heading as normalise() reads it, abbreviations too ('Fig. 3')
+PRINTED_KINDS = {"theorem": "theorem", "lemma": "lemma", "proposition": "proposition", "corollary": "corollary",
+                 "definition": "definition", "conjecture": "conjecture", "assumption": "assumption", "remark": "remark",
+                 "example": "example", "claim": "claim", "table": r"table|tab\.", "figure": r"figure|fig\.",
+                 "algorithm": "algorithm"}  # fmt: skip
+# after normalise(): 'theorem4.1.' gives '4.1', 'a.2' too; a reference ('Theorem 1, ...', '(see Theorem 1)') is none
+PRINTED_NUMBER = r"((?:[a-z]\.)?\d+(?:\.\d+)*)(?![\d,);])"
+ANY_HEAD = re.compile(rf"{LINE}(?:{'|'.join(PRINTED_KINDS.values())}){PRINTED_NUMBER}")
+PLAIN_WORD = re.compile(r"[A-Za-z][A-Za-z'-]*[,.;:]?")  # prose; math (alttext, LaTeX, PDF glyphs) reads otherwise
+
+
+OPENING_SPAN = 25  # words of a statement or caption its opening run is taken from: well inside WINDOW
+
+
+def opening(text: str, others: list[str], least: int = 3, most: int = 6) -> str:
+    """Words that open `text` (a statement or a caption) and no text of `others` (its peers) holds: of the runs of
+    plain words among its first OPENING_SPAN words, longest first, the first stretch of up to `most` words that is
+    in no peer. Plain words read alike in the PDF, the HTML and the LaTeX, where math does not. '' when no stretch
+    of `least` words is its own."""
+    runs: list[list[str]] = [[]]
+    for word in text.split()[:OPENING_SPAN]:
+        if PLAIN_WORD.fullmatch(word):
+            runs[-1].append(word)
+        elif runs[-1]:
+            runs.append([])
+    peers = [normalise(x) for x in others]
+    for run in sorted((r for r in runs if len(r) >= least), key=len, reverse=True):
+        for at in range(max(1, len(run) - most + 1)):
+            words = " ".join(run[at : at + most])
+            if not any(normalise(words) in p for p in peers):
+                return words
+    return ""
+
+
+@dataclass
+class Printed:
+    """A PDF's text layer, page by page: where the paper's own numbers can be read."""
+
+    url: str
+    pages: list[str]
+
+    def numbers(self, kind: str, words: str) -> list[tuple[str, int]]:
+        """(number, page) of each place the PDF prints a `kind` heading ('Theorem') whose item opens with `words`
+        within WINDOW characters, with no other heading between; [] when `words` is ''."""
+        word = PRINTED_KINDS.get(kind.casefold(), re.escape(kind.casefold()))
+        want, head = normalise(words), re.compile(rf"{LINE}(?:{word}){PRINTED_NUMBER}")
+        found: list[tuple[str, int]] = []
+        for page, text in enumerate(self.pages, 1):
+            flat = normalise("".join(LINE + line + "\n" for line in text.splitlines()))
+            keep = [i for i, ch in enumerate(flat) if ch != LINE]  # the words are found across line starts
+            prose = "".join(flat[i] for i in keep)
+            at = prose.find(want) if want else -1
+            while at >= 0:
+                start = keep[at]
+                heads = [m for m in ANY_HEAD.finditer(flat, max(0, start - WINDOW), start) if m.end() <= start]
+                if heads and head.fullmatch(heads[-1][0]) and start - heads[-1].end() <= WINDOW:
+                    found.append((heads[-1][1].upper(), page))
+                at = prose.find(want, at + 1)
+        return list(dict.fromkeys(found))
+
+    def labelled(self, number: str, words: list[str]) -> int:
+        """The page whose one line ends with an equation label '(number)' and holds every word of `words` (an
+        equation's names), 0 when none does or `words` is empty."""
+        label = f"({number})".casefold()
+        for page, text in enumerate(self.pages, 1):
+            for line in text.splitlines():
+                flat = normalise(line)
+                if words and flat.endswith(label) and all(normalise(w) in flat for w in words):
+                    return page
+        return 0
 
 
 def from_text(text: str, url: str, kind: str = "text") -> FullText:

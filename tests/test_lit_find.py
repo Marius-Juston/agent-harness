@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 
 from devkit import cli, frontmatter, fulltext, litfind
 from tests.test_fulltext import Net, client, pdf_bytes
-from tests.test_lit_eprint import MAIN, RESULTS, tar_gz
+from tests.test_lit_eprint import MAIN, PRINTED, RESULTS, tar_gz
 from tests.test_lit_pages import AX
 from tests.test_lit_reach import client as pdf_client
 from tests.test_plugin import PLUGIN
@@ -101,6 +101,8 @@ We set λ_reg=0.5 for every reported experiment here.</p>
 def source_client(tmp_path, html: str = SRC_HTML):
     blob = tar_gz({"main.tex": TEX.encode(), "results.tex": RESULTS.encode()})
     answers = {f"https://arxiv.org/e-print/{ID}": (200, blob), f"https://arxiv.org/html/{ID}": (200, html.encode())}
+    # its PDF prints the source's Table 2, which confirms the number cite-check holds the cells of (#851)
+    answers[f"https://arxiv.org/pdf/{ID}"] = (200, pdf_bytes("\n".join(PRINTED).splitlines()))
     return client(tmp_path, Net(answers))
 
 
