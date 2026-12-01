@@ -6,17 +6,17 @@ import json
 
 import pytest
 
-from devkit import fulltext, lit, oa
+from devkit import fulltext, lit, netsafe, oa
 from tests.test_fulltext import pdf_bytes
-from tests.test_lit import EPMC, OA, Clock
+from tests.test_lit import EPMC, OA, Clock, public
 
 SECTION = "the operators ignored most alarms once the false alarm rate was high in every plant"
 PAPER_LINES = ["1 Introduction", *[SECTION] * 70, "2 Results", "Operators ignored 41 of 60 alarms."]
 
 
-def client(tmp_path, answers: dict, env: dict | None = None):
-    """A Client answering from `answers` (URL prefix -> (status, str or bytes body), first matching prefix wins);
-    returns (client, every URL asked, in order)."""
+def client(tmp_path, answers: dict, env: dict | None = None, resolve=public):
+    """A Client answering from `answers` (URL prefix -> (status, str or bytes body), first matching prefix wins), its
+    hosts resolved by `resolve`; returns (client, every URL asked, in order)."""
     calls: list[str] = []
 
     def answer_bytes(url: str, headers: dict) -> tuple[int, dict, bytes]:
@@ -29,7 +29,9 @@ def client(tmp_path, answers: dict, env: dict | None = None):
         return status, hdrs, body.decode()
 
     clock = Clock()
-    c = lit.Client(tmp_path, get=answer, get_bytes=answer_bytes, clock=clock, sleep=clock.sleep, env=env or {})
+    c = lit.Client(
+        tmp_path, get=answer, get_bytes=answer_bytes, clock=clock, sleep=clock.sleep, env=env or {}, resolve=resolve
+    )
     return c, calls
 
 
@@ -154,6 +156,57 @@ def test_a_refused_scheme_from_a_meta_tag_is_named_never_fetched(tmp_path):
     ft, why = c.full_text("10.1000/s")
     assert ft is None and "ftp://repo.example.org/3.pdf: refused URL scheme 'ftp'" in why
     assert not [u for u in calls if u.startswith("ftp:")]
+
+
+@pytest.mark.parametrize("target", ["http://127.0.0.1/3.pdf", "http://[::1]/3.pdf", "http://169.254.169.254/latest",
+                                    "http://localhost:8080/3.pdf", "https://intranet.example.org/3.pdf",
+                                    "http://%31%32%37.0.0.1/3.pdf", "http://[64:ff9b::a9fe:a9fe]/latest"])  # fmt: skip
+def test_a_meta_tag_naming_a_private_host_is_named_never_fetched(tmp_path, target):
+    """A landing page's citation_pdf_url is page content: one naming loopback, the LAN or a cloud metadata service
+    (a literal address, localhost, or a name that resolves to one) is refused before any request (#746)."""
+    page = "https://repo.example.org/item/7"
+    answers = {OA: (200, record("10.1000/p", oa_url=page)), target: (200, b"%PDF-1.4"),
+               page: (200, f'<meta name="citation_pdf_url" content="{target}"><p>Abstract only.</p>')}  # fmt: skip
+
+    def resolve(host: str) -> list[str]:
+        return ["10.0.0.5"] if host == "intranet.example.org" else public(host)
+
+    c, calls = client(tmp_path, answers, resolve=resolve)
+    ft, why = c.full_text("10.1000/p")
+    assert ft is None and f"{target}: refused host (private address)" in why
+    assert page in calls and target not in calls
+
+
+def test_a_copy_whose_host_resolves_to_nothing_is_transient_not_a_cached_none(tmp_path):
+    """netsafe refuses a name that resolves to nothing (fail closed), and the fetch does so as status 0. full_text
+    counts that as transient, as it did a DNS failure before #746, so a host down in DNS today is asked again later."""
+    page, gone = "https://repo.example.org/item/8", "https://gone.example.org/8.pdf"
+    answers = {OA: (200, record("10.1000/g", oa_url=page)), gone: (0, netsafe.NO_ADDRESS),
+               page: (200, f'<meta name="citation_pdf_url" content="{gone}"><p>Abstract only.</p>')}  # fmt: skip
+    c, _ = client(tmp_path, answers, resolve=lambda host: [] if host == "gone.example.org" else public(host))
+    with pytest.raises(lit.SourceError, match=f"{gone}: unreachable after 2 tries"):
+        c.full_text("10.1000/g")
+    assert not list((tmp_path / "fulltext").glob("*.json"))
+
+
+@pytest.mark.parametrize("oa_url", ["http:/repo.example.org/7.pdf", "http:127.0.0.1/7.pdf", "https://[/7.pdf"])
+def test_a_record_link_with_no_readable_host_is_named_unreadable_not_a_crash(tmp_path, oa_url):
+    """An OpenAlex oa_url with no // (Request.host is None) or a broken bracket once raised AttributeError or
+    ValueError out of full_text (#746 round 2): it is named, never fetched, and the reading goes on."""
+    c, calls = client(tmp_path, {OA: (200, record("10.1000/u", oa_url=oa_url))})
+    ft, why = c.full_text("10.1000/u")
+    assert ft is None and f"{oa_url}: refused host (unreadable)" in why and oa_url not in calls
+
+
+def test_a_meta_tag_with_a_broken_authority_is_named_unreadable_not_a_crash(tmp_path):
+    """meta_links resolves a tag against its page with urljoin, which raised ValueError on https://[/x.pdf and so
+    crashed full_text on page content (#746 round 2): the link is kept as written and refused by name."""
+    page, broken = "https://repo.example.org/item/9", "https://[/9.pdf"
+    answers = {OA: (200, record("10.1000/m", oa_url=page)),
+               page: (200, f'<meta name="citation_pdf_url" content="{broken}"><p>Abstract only.</p>')}  # fmt: skip
+    c, calls = client(tmp_path, answers)
+    ft, why = c.full_text("10.1000/m")
+    assert ft is None and f"{broken}: refused host (unreadable)" in why and broken not in calls
 
 
 def test_a_broken_pdf_behind_a_landing_page_is_named_unreadable(tmp_path):

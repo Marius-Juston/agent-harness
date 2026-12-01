@@ -18,7 +18,9 @@ def html() -> fulltext.FullText:
 
 def check(tmp_path, monkeypatch, text: str, changed=None) -> tuple[list[str], list[str]]:
     monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
-    monkeypatch.setattr(citecheck, "arxiv_titles", lambda ids: dict.fromkeys(ids, "Evaluating Citation Faithfulness"))
+    monkeypatch.setattr(
+        citecheck, "arxiv_entries", lambda ids: dict.fromkeys(ids, ("Evaluating Citation Faithfulness", 1))
+    )
     note = tmp_path / "n.md"
     note.write_text(text)
     _, problems, notes = citecheck.check_notes(
