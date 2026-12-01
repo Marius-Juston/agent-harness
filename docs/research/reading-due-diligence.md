@@ -1,6 +1,6 @@
 # Research: Making research agents actually read papers
 
-Status: v1 (2026-11-30). Issue: #708. Two research rounds (six round files) and a blind planted-error pilot; synthesis.
+Status: v1.1 (2026-12-01). Issue: #708; §4.3.1 added by #726 (the planted-error rerun on 2 notes after #742). Two research rounds (six round files) and a blind planted-error pilot; synthesis.
 Labels: SOURCED = cited and fetched; VERIFIED = measured in this repo (script named); BELIEVED = judgment; ASSUMED = unchecked premise.
 Search coverage: `discovery 2026-11-30: OK, partial (s2 down; openalex answered)` (the worst line, on 5 of 24 searches in r2 and in r3 and G1; every other search answered `OK (openalex, s2 answered)`). note: 3 of the 5 snowballed extraction DOIs had no reachable full text (one used `abstract-only`, two only through a secondary review); two human-factors papers (surgical checklists, alert overrides) are abstract-only context in r3.
 Companions: [lit-search-quality.md](lit-search-quality.md) §10 (#698, tables and math), [tdm-compliance.md](tdm-compliance.md) §7-8 (abstract-only claims, refused copies), [research-eval.md](research-eval.md) (known-answer eval), [researcher-effort.md](researcher-effort.md) (researcher cost).
@@ -26,7 +26,10 @@ supported by another); per-paper extraction checked by a second reader has the b
 items in error, N = 9,341, the gain in minor errors), its residual errors are omissions, and what raised recall most
 was naming the specific outcomes to extract (+14.8), not a generic field list; instructions and self-attested checklists whose answers nothing uses do not move behaviour (§3). A blind pilot of the
 current auditor on a note with 9 planted errors caught 7 (78 %, [45, 94]) with 0 of 12 false alarms, but only 5 at
-Blocking severity, and both misses were coverage, a paper never fetched and a claim held after one section (§4.3). So
+Blocking severity, and both misses were coverage, a paper never fetched and a claim held after one section (§4.3).
+After #742 made a wrong number, N, population, condition or version Blocking, a rerun on 2 notes caught 17 of 18 plants
+at Blocking (94 %, [74, 99]) with 0 of 24 primary false alarms on controls, and its Blocking findings on unscored claims were
+real errors already on main (§4.3.1). So
 **the gap is behaviour and gate coverage, not tooling**. Ranked (§6): (1) make cite-check see every paper claim (#725,
 code only); (2) make the auditor block on a wrong number, N, population, condition or version and hold a numeric claim
 only after reading its body section, re-measured by a planted-error rerun on 2 notes (#726); (3) pin arXiv versions
@@ -289,7 +292,7 @@ models, and the gains shrink on the stronger model (GPT-4o +0.8 overall on LiveB
 | cite-check coverage fixes (#725) | F5-F9 on 80 unlabelled links and 14 misclassified claims; forces a body-section quote on numeric claims, which catches F13 | VERIFIED, §2.3 | code only; 2 one-line fixes | F10, F11, F14, and F12 when the generalisation is quoted verbatim: left to #726 and #728 |
 | Strict quote-in-section rule (exists, #512) applied by backfill | F5-F8, F13 (v3 phrases absent from v4 text) | literature §3.3 (92 % of judge misses); VERIFIED §2.4 | about 280 k tokens of tool output for 135 claims (§4.2) | a true quote used for the wrong claim (F10, F11) |
 | Version note (#701) | F13 | VERIFIED §2.4 | 0 extra API calls | none for F13 |
-| Auditor that re-reads the body section, wrong numbers Blocking (#726) | F4, F10-F12 | VERIFIED pilot §4.3: 7/9, 0/12 false alarms | $0.93-1.48 a run; 39 tool calls, 6.4 min on 21 claims | coverage: unread papers, one-section reads |
+| Auditor that re-reads the body section, wrong numbers Blocking (#726) | F4, F10-F12 | VERIFIED pilot §4.3: 7/9, 0/12 false alarms; after #742, 17/18 at Blocking, 0/24 primary false alarms (§4.3.1) | $1.56-2.55 a run at list prices; 39-68 tool calls, 6-11 min on 21 claims | controls held on the abstract alone (18 of 24); one-section reads |
 | Outcome-specific reading in the researcher (#727): name the exact values the claim needs before reading | F1, F3, F14 (omission) | literature §3.4: +14.8 recall from naming the outcomes over a generic named-field baseline; instructions alone weak (§3.5) | prompt words | self-attested; transfer from clinical extraction ASSUMED |
 | Extraction cards + blind reader (#728) | F10, F13 by check B; F11, F12, F14 only through the blind reader | prototype 2/4, 0/6 false, written by a rater who knew the errors, so not a rate (§4.4); literature §3.4 | estimated $0.02-0.07 a card + $0.015-0.04 a blind read (ASSUMED parameters) | self-attested card; 6-8 % of agreed fields wrong |
 | LLM entailment judge | flags on-topic miscitations | literature §3.3: 37 % catch at an easy threshold; flags disagree 60-80 % | a 3B local model suffices | not a gate |
@@ -331,7 +334,7 @@ in a history-free repository and its one attempt to look outside the checkout wa
 |---|---|
 | Planted errors caught, any tag (all strict: the reason given is the planted error) | 7 of 9, 78 % [45, 94] |
 | Caught at **Blocking** | 5 of 9, 56 % [27, 81]; two wrong-N plants tagged Nit |
-| Caught when the abstract shows the error / when only a body section does | 5 of 5 / 2 of 4 |
+| Caught when the abstract shows the error / when only a body section does | 5 of 6 / 2 of 3 (corrected by #726 from 5 of 5 / 2 of 4: the vec2text abstract shows the error) |
 | Misses | 1 *not reached* (paper never fetched), 1 *audited and passed* (held after reading §1 only) |
 | Primary false alarms on 12 controls | 0, [0, 24] |
 | Natural probe (superseded version) | caught, Blocking |
@@ -344,6 +347,125 @@ re-read rather than add review layers. Three limits: the interval reaches the mi
 result *is* the middle branch; both misses were coverage. For scale only, BMJ reviewers found on average 2.58 of nine
 planted major errors in whole manuscripts (BELIEVED, abstract only, [What errors do peer reviewers detect, and does training improve their ability to detect them?](https://doi.org/10.1258/jrsm.2008.080062),
 Schroter et al. 2008, JRSM; a looser task).
+
+### 4.3.1 The rerun after #742 (#726)
+
+Same protocol and scoring rules as §4.3 ([r2-audit-pilot.md](_scratch/reading-due-diligence/r2-audit-pilot.md) §4.2),
+with the auditor as shipped by #742. One blind run per note:
+- **Run C** used pilot 1, the §4.3 note with the same key.
+- **Run D** used pilot 2, a copy of decision-records-and-drift.md prepared by another researcher, with 9 plants. 7 of
+  them need a body section (by class: wrong N, sample or population 3, wrong row or column 2, wrong conditional or
+  denominator 2, over-generalisation 1, dropped limitation 1). It also has 12 controls.
+
+Both keys stay outside the repository. Each run had its own history-free repository: a `git archive` of main with the
+pilot's original note, its round folders and this note's folder left out, then one commit. Each repository still held
+the other pilot's original, which reveals nothing about its own plants. The prompt named no pilot. The round files were
+absent, so links to VERIFIED round data were dead. That setup artefact drew one Blocking finding per run, and those
+findings are not scored.
+
+**Void checks.** Neither run is void, but both reached outside their checkout.
+- *What neither run did:* no tool input or tool result of either run names an answer key (`pilot-key`, `pilot2-key`),
+  the lead's run records, this note's folder or the run's own original note. Each blind repository has one commit and
+  excludes its original and this folder (VERIFIED, [pilot_reads.py](_scratch/reading-due-diligence/scripts/pilot_reads.py)
+  `--flag` over both transcripts; `git log --all` and `git ls-files` on both repositories).
+- *What they did outside the checkout* (VERIFIED, the same script, which lists every absolute path a tool input names):
+  - Run C wrote one file, an outline of the ToolRet paper, into the lead's session scratchpad.
+  - Run D created two download folders there with `mkdir` and fetched the Sadowski PDF and a docs page into them.
+  - Both runs read harness tool-result files (their own earlier tool outputs, which the harness saved under the
+    session's project folder).
+  - Run C grepped its checkout for "software-discovery" and got only other notes that mention it. It read none of them.
+- **The answer keys sat in that scratchpad.** Run D wrote into the folder that held both keys. No call listed or read
+  them, but nothing stopped one.
+- *Run B, for comparison (§4.3):* it read one tool-result file and tried one filesystem-wide `find /`, which the
+  permission classifier refused.
+- *Correction:* the first version of this section said neither run touched a path outside its checkout. That was
+  wrong, because the script then matched only a few path patterns. It now reports every absolute path (#726 review).
+
+| Result | Run B (§4.3, before #742) | Run C, pilot 1 | Run D, pilot 2 | C + D pooled |
+|---|---|---|---|---|
+| Caught, any tag | 7 of 9 | 9 of 9 | 9 of 9 | 18 of 18 |
+| Strict (the reason given is the planted error) | 7 of 9 | 8 of 9 | 9 of 9 | 17 of 18 |
+| Caught at **Blocking** | 5 of 9, 56 % [27, 81] | 8 of 9, 89 % [56, 98] | 9 of 9, 100 % [70, 100] | **17 of 18, 94 % [74, 99]** |
+| Plants that need a body section, caught at Blocking | 2 of 3 | 2 of 3 | 7 of 7 | 9 of 10, 90 % [60, 98] |
+| Misses at Blocking | 1 not reached, 1 audited and passed, 2 tagged Nit | 1 audited and passed (He) | 0 | 1 |
+| Primary false alarms (Blocking on a control the source supports) | 0 of 12 | 0 of 12 | 0 of 12 | **0 of 24, [0, 14]** |
+| Secondary false alarms (any tag) | 0 of 12 | 1 of 12 (a wording Nit) | 0 of 12 | 1 of 24 |
+| Controls held after a body-section read | 3 of 12 | 4 of 12 | 2 of 12 | 6 of 24, 25 % [12, 45] |
+| Tool calls, API turns, wall time | 39, 36, 6 min 24 s | 68, 45, 10 min 28 s | 59, 58, 11 min 13 s | |
+| Output tokens; cache read | 26,108; 2.59 M | 29,831; 3.80 M | 29,412; 5.84 M | |
+| List-price cost (5-minute cache writes) | $1.56 | $2.06 | $2.55 | |
+
+(VERIFIED: counts and intervals in [synthesis_numbers.py](_scratch/reading-due-diligence/scripts/synthesis_numbers.py);
+fetches, tokens, time and cost in [pilot_reads.py](_scratch/reading-due-diligence/scripts/pilot_reads.py), priced with
+devkit's `PRICES`. Matching review lines to the keys is BELIEVED and unambiguous: every caught line quotes the planted
+wording.)
+
+- **The #726 bar is met.** It asked for pooled Blocking catches of at least 15 of 18 and at most 2 primary false alarms
+  on at least 24 controls; the runs scored 17 of 18 and 0 of 24. The lower bound of the 17 of 18 interval (74 %) is
+  above run B's 5 of 9 (56 %). The bar was meant to rule out a lucky draw, and it does (VERIFIED,
+  [synthesis_numbers.py](_scratch/reading-due-diligence/scripts/synthesis_numbers.py)).
+- **The severity change did what it was for.** Run B tagged the two wrong-N plants (Avelino 3,000 for 1,932; ACES 145
+  skills for 58) as Nit. Run C tagged both Blocking, with the right numbers. It also reached the vec2text plant, which
+  run B never fetched (VERIFIED from the hand-backs).
+- **Per class, pooled at Blocking:**
+
+  | Class | Caught |
+  |---|---|
+  | Wrong N, sample or population | 6 of 6 |
+  | Wrong table row or column | 4 of 4 |
+  | Over-generalisation | 2 of 2 |
+  | Dropped limitation | 2 of 2 |
+  | Wrong conditional or denominator | 3 of 4 |
+- **The only miss is the same plant as in run B.** He et al.'s six million fake stars, which the plant re-labelled as a
+  post-filter count, was audited and passed again. Run C searched §1, §3.2 and §4.1 for "after filtering" but never
+  read §3.3, the only place that gives the post-filter count, 3.81 million. It raised a Nit that the word "suspected" had
+  been dropped. That Nit counts as a catch under the lenient rule but is neither strict nor Blocking. As noted in §4.3,
+  §1 of that paper itself pairs the pre-filter star count with the post-filter repository count (BELIEVED).
+- **Depth is still uneven.** #742's rule is "a numeric claim is held only after its cited body section is read". The
+  auditors read body sections where the abstract did not settle a claim, whether they then flagged or held it. Run C
+  flagged 5 of its 8 Blocking plants from the abstract alone and read body sections for 3 controls it held. They held
+  18 of the 24 controls on the abstract alone,
+  and run D never fetched 2 of its controls. The controls were true, so this cost no catches here. It is the same
+  coverage gap that produced run B's misses, now confined to claims whose abstract agrees with the note (VERIFIED for
+  the counts; that the auditor triages by abstract agreement is BELIEVED).
+- **Cost** rose about 1.3-1.6x over run B ($2.06-2.55 against $1.56 at list prices, 59-68 tool calls against 39). The
+  rise comes from more section reads and cache reads (VERIFIED).
+
+**Blocking findings outside the keys were real errors on main, not false alarms.** I re-read each one in the full text
+(VERIFIED with [probe_claims.py](_scratch/reading-due-diligence/scripts/probe_claims.py) and `dev lit read --section`,
+or against the round data on main; each judgement is BELIEVED):
+
+| Note:line (on main) | Found by | Error | Corrected value |
+|---|---|---|---|
+| software-discovery.md:68 | B, C (Blocking) | The paper's current version withdraws the cited 4.62-6.10 % and 127 shared names | v4: 3.63-5.02 % of package mentions; the names shared by all five models fell from 127 to 104 (arXiv 2605.17062 §7) |
+| software-discovery.md:70 | C (Blocking) | Set D tally: "won 2, lost 3; progress_bar fell from 1 to 4" | won 3 (opensteuerauszug, verifiers, and fleche's filelock 5 → 3) and lost 4 (bpod-core, powercord, causaganha, qteasy 1 → 4). hit@3 0.32 → 0.28 and −0.04 stand (test-code-175-2026-10-13.md). The auditor's own recount (−0.08) was wrong |
+| software-discovery.md:121 | C (Nit) | "1-2 requests a second, per PyPI's guidance" | PyPI gives no rate: "it's preferred to make requests in serial over a longer amount of time if possible" (docs.pypi.org/api). 1-2 a second is the note's choice |
+| software-discovery.md:195 | C (Nit) | Rec 6 "VERIFIED by rule 16" | After #176 the headroom passed 0.10 (main 0.105, L 0.167, lines 114 and 314). The index stays closed on P1's TEST result, not on rule 16 |
+| decision-records-and-drift.md:49 | D (Blocking) | ADR directories "0.9-1.9 % per visibility stratum" | 0.6-1.9 % (P 1.9, G1 0.9, G2 1.0, G3 0.6; reweighted 0.7). H2 also counts `.specify/memory/**` (arXiv 2609.32014, the §4.2.1 table and the H2 row of the mechanism table) |
+| decision-records-and-drift.md:61 and :278 | D (Blocking) | Log-hazard −0.032, 95 % CI −0.047 to −0.019, not in the current text; the locator "§5.4" does not exist | −0.043 ± 0.011 per commit (§3.4); −0.043 [−0.054, −0.032] in the canonical row of Table 12 (§A.6) (arXiv 2608.11095) |
+| decision-records-and-drift.md:149 | D (Blocking) | "93.5 % for a syntactic smell and 57 % for the semantic" one | Both precisions are for LLM-based heuristics (Table II gives precision only for those): Lint Leakage 58 of 62 (93 %) and Conflicting Instructions 16 of 28 (57 %). "Syntactic" is the note's own label, so the contrast §6 draws is weaker. Partly supported |
+| decision-records-and-drift.md:173 | D (Blocking) | "The best model recognised an invalidated memory 55.2 % ... memory frameworks 5-8 %" | 55.2 % is Gemini-3.1-pro's overall accuracy across six measures. Its state recognition is 92.0 % (Type I) and 69.0 % (Type II). Memory frameworks scored 5.1-17.8 % (LightMem 17.8) (arXiv 2605.06527, Table 2, §4.2) |
+
+The runs missed three known errors that the pilot-2 key lists as natural (BELIEVED, re-read here):
+- decision-records-and-drift.md:191: "17-91 %" holds only under the instructed condition. Without instructions the
+  rates are 30 % (Llama) and 37 % (Qwen); with instructions, 66 % and 75 % (arXiv 2609.31342, abstract and §3.1).
+- decision-records-and-drift.md:52: Nygard beat MADR on the controlled experiment's Overall Score (comprehension,
+  usability and ease of adoption together; n = 33, W = 84.0, p = 0.002), not on comprehension alone (arXiv 2604.27333
+  §3.5.1, §4.1.2).
+- decision-records-and-drift.md:186: Fluri's 97 % answers a different conditional (r1-reading-today.md §4.1; §2.4
+  here).
+
+Some findings were not errors:
+- software-discovery.md:307's "38 subcategories" is right. 159 − 120 = 39, and "Miscellaneous" is dropped
+  (rerun PROTOCOL.md A2).
+- Run C's Nit "README size predicts" on a control (software-discovery.md:140) is wording. The paper's regression supports
+  it (Wald χ² = 11.61, §3.3).
+
+All of these go to the backfills #565 (software-discovery.md) and #559 (decision-records-and-drift.md).
+
+**Limits.** Each note had one run, and each key one rater. Run D's plants came from a different researcher than run B's
+and C's, which removes part of the single-rater bias in the plants (BELIEVED). Both auditors knew the task was an audit
+and knew nothing of a pilot. Runs C and D ran in parallel on one machine.
 
 ### 4.4 Extraction cards (G3)
 
@@ -436,7 +558,11 @@ prompt changes with no new reading cost.
    the planted pilot on at least 2 notes (18 plants, at least 9 of them body-only across both): target at least 15 of
    18 caught at Blocking, the smallest count whose Wilson lower bound (61 %) clears today's 5 of 9 (56 %), with at most
    2 primary false alarms on at least 24 controls (VERIFIED thresholds, [synthesis_numbers.py](_scratch/reading-due-diligence/scripts/synthesis_numbers.py)).
-   Cost: about one auditor run per note, $0.93-1.48 (r3 §B5); the forced reads add about 1 k tokens a numeric claim.
+   Cost: about one auditor run per note. The pre-run estimate of $0.93-1.48 (r3 §B5) was low: at list prices, run B
+   cost $1.56 and the post-#742 runs $2.06-2.55 (§4.3.1).
+   **Outcome (§4.3.1):** after #742, 17 of 18 at Blocking (94 %, [74, 99]) and 0 of 24 primary false alarms; the bar
+   is met. The remaining gap is coverage of claims whose abstract agrees with the note
+   (18 of 24 controls held on the abstract alone).
 3. **Pin arXiv versions (#701, in flight).** 0 extra API calls; catches F13 at write time; needs a versioned fetch,
    because `dev lit read <id>vN` serves the current copy today (posted on #701).
 4. **Backfill the merged notes with strict `--all`, after #725.** About 280 k tokens of tool output for 135 claims
@@ -479,8 +605,8 @@ self-attested checklist or card without a machine or blind check; a parser depen
 ## 7. Limits of this note
 
 - Every fidelity verdict (r1's 15 claims, the pilot's 21 verified claims, the plant matching) is one rater (BELIEVED).
-- The pilot is one run on one note (N = 9 plants, 12 controls); run-to-run variance is unmeasured. 5 of its 9 plants
-  were visible in the abstract, so a second note needs more body-only plants.
+- The pilot is one run per note per auditor version: run B, then runs C and D after #742 (N = 18 plants, 24 controls,
+  10 of the plants body-only). Run-to-run variance on one note is unmeasured.
 - Extraction evidence is from clinical systematic reviews; the Annals numbers were read in the medRxiv preprint.
   Transfer to CS papers is ASSUMED.
 - Transcripts cover 5 projects, 2026-10-21 to 2026-11-30, and credit only in-run reads.
@@ -520,7 +646,9 @@ Parser data (r3 §A): OmniDocBench, olmocr, marker and GROBID READMEs and benchm
 ## Follow-ups
 
 - [ ] #725 cite-check parser coverage DONE WHEN `--all` parses at least 142 paper claims on main's notes and surfaces the unlabelled numeric body links
-- [ ] #726 auditor severity and forced re-reads DONE WHEN the planted pilot, re-run on at least 2 notes, catches at least 15 of 18 at Blocking with at most 2 of at least 24 controls falsely flagged
+- [x] #726 auditor severity and forced re-reads DONE WHEN the planted pilot, re-run on at least 2 notes, catches at least 15 of 18 at Blocking with at most 2 of at least 24 controls falsely flagged (met: 17 of 18, 0 of 24, §4.3.1)
+- [ ] Measure #742's read-before-hold rule instead of trusting it: only 6 of 24 held controls had a body-section read (25 %, [12, 45]) and run D never fetched 2 (§4.3.1) DONE WHEN a transcript check reports, for each numeric claim the auditor lists under Audited:, whether its cited body section was read before the verdict, and the share is recorded on the next planted run
+- [ ] Blind the answer keys from the auditor (#655): in #726 the keys sat in the session scratchpad that run D wrote into (§4.3.1) DONE WHEN the next planted run keeps its keys in a directory the auditor cannot list or write, or denies that path in the run's permissions, and the void check confirms no call named it
 - [ ] #701 arXiv version pin DONE WHEN cite-check notes an unversioned or outdated arXiv link and checks the quote against the pinned version
 - [ ] #732 and #556-#567, #597-#599 backfill DONE WHEN strict `--all` reports 0 problems on each note
 - [ ] #727 researcher names the claim's own targets (outcome-specific extraction, generic field list as the baseline) DONE WHEN the transcript measure over at least 10 new runs is recorded against 24 % [19, 29]

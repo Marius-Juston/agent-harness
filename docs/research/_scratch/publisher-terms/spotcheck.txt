@@ -1,0 +1,18 @@
+p600_elsevier_faq_tc.txt: 8/8 quotes found (8777 words)
+p600_els_asa.txt: 10/10 quotes found (7979 words)
+p600_sn_tdm.txt: 7/7 quotes found (1831 words)
+p600_sn_api.txt: 13/13 quotes found (1221 words)
+p600_ieee_api.txt: 15/15 quotes found (3763 words)
+p600_tf_tdm.txt: 8/8 quotes found (265 words)
+p600_crossref.txt: 6/6 quotes found (1686 words)
+acm_open.txt: 20/20 quotes found (5589 words)
+stm_summary.txt: 5/5 quotes found (358 words)
+stm_clause.txt: 9/9 quotes found (1441 words)
+p600_core_terms.txt: 5/5 quotes found (1132 words)
+p600_figshare_terms.txt: 6/6 quotes found (5983 words)
+p600_tf_ai.txt: 2/2 quotes found (1106 words)
+TOTAL: 114/114 quotes found on 13 pages
+acm_open.txt: 0 match(es) of /artificial|intelligen|machine learning|language model|\bLLM\b|\bAI\b(?! Enabled)/ []
+stm_clause.txt: 0 match(es) of /artificial|intelligen|machine learning|language model|\bLLM\b|\bAI\b(?! Enabled)/ []
+stm_summary.txt: 0 match(es) of /artificial|intelligen|machine learning|language model|\bLLM\b|\bAI\b(?! Enabled)/ []
+p600_tf_tdm.txt: 0 match(es) of /artificial|intelligen|machine learning|language model|\bLLM\b|\bAI\b(?! Enabled)/ []
