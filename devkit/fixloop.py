@@ -4,12 +4,14 @@ record `dev integrate --why` prints, and the disposition the lead records per re
 caller; devkit.workflow re-exports these names (devkit/train.py reads them through it).
 """
 
+import bisect
 import hashlib
+import itertools
 import json
 import os
 import re
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -95,45 +97,55 @@ def _capped(line: str) -> str:
 
 def _cut(text: str) -> str:
     """`text` without its ANSI escapes, each SECRET match of any of its readings cut (one REDACTED per run)."""
-    cut = bytearray(len(text))  # 1 at each character of `text` some reading puts inside a SECRET match
+    drops = [(*m.span(), False) for m in ANSI_ESCAPE.finditer(text)]
     for reading, at in _readings(text):
         for m in SECRET.finditer(reading):  # the escapes between a token's first and last character go with it
-            a, b = at[m.start(m.lastindex or 0)], at[m.end() - 1] + 1
-            cut[a:b] = b"\1" * (b - a)
-    out, was_cut = [], False
-    for i, inside in enumerate(_escaped(text)):
-        if inside:
+            drops.append((at(m.start(m.lastindex or 0)), at(m.end() - 1) + 1, True))
+    out, pos, was_cut = [], 0, False
+    for a, b, is_cut in sorted(drops):
+        if b <= pos:  # inside an earlier drop
             continue
-        if not cut[i]:
-            out.append(text[i])
-        elif not was_cut:  # one REDACTED per run of cut characters, the escapes inside it gone
+        if a > pos:
+            out.append(text[pos:a])
+            was_cut = False
+        if is_cut and not was_cut:
             out.append(REDACTED)
-        was_cut = bool(cut[i])
-    return "".join(out)
+            was_cut = True
+        pos = b
+    return "".join([*out, text[pos:]])
 
 
-def _escaped(text: str) -> bytearray:
-    """1 at each character of `text` inside an ANSI_ESCAPE."""
-    inside = bytearray(len(text))
-    for m in ANSI_ESCAPE.finditer(text):
-        inside[m.start() : m.end()] = b"\1" * (m.end() - m.start())
-    return inside
-
-
-def _readings(text: str) -> list[tuple[str, Sequence[int]]]:
-    """Three readings of `text`, each with the index in `text` of each of its characters, as SECRET and SESSION_SCRUB
+def _readings(text: str) -> list[tuple[str, Callable[[int], int]]]:
+    """Three readings of `text`, each with a map from an index into it to one into `text`, as SECRET and SESSION_SCRUB
     see them: each escape gone (a token one splits reads whole), each escape one ESC (a colour code ends a token that
     `0 errors` follows, as a terminal shows it), and each ESC byte alone gone (a stray `ESC[` before `AKIA...` would
     otherwise take its `A` as the escape's last byte). Text with no ESC has one reading, itself."""
     if "\x1b" not in text:
-        return [(text, range(len(text)))]
-    starts = {m.start() for m in ANSI_ESCAPE.finditer(text)}
-    inside = _escaped(text)
-    joined = [i for i in range(len(text)) if not inside[i]]
-    split = [i for i in range(len(text)) if not inside[i] or i in starts]
-    bare = [i for i, c in enumerate(text) if c != "\x1b"]
-    marked = "".join("\x1b" if inside[i] else text[i] for i in split)
-    return [("".join(text[i] for i in at), at) for at in (joined, bare)] + [(marked, split)]
+        return [(text, lambda i: i)]
+    joined, split, pos = [], [], 0  # (index in `text`, piece) each
+    for m in ANSI_ESCAPE.finditer(text):
+        joined.append((pos, text[pos : m.start()]))
+        split += [(pos, text[pos : m.start()]), (m.start(), "\x1b")]
+        pos = m.end()
+    joined.append((pos, text[pos:]))
+    split.append((pos, text[pos:]))
+    bare, pos = [], 0
+    for piece in text.split("\x1b"):
+        bare.append((pos, piece))
+        pos += len(piece) + 1
+    return [_reading(pieces) for pieces in (joined, bare, split)]
+
+
+def _reading(pieces: list[tuple[int, str]]) -> tuple[str, Callable[[int], int]]:
+    """The text of `pieces` (each at an index into the original text) and a map from an index into it to that one."""
+    pieces = [p for p in pieces if p[1]]
+    starts = list(itertools.accumulate((len(p) for _, p in pieces), initial=0))[:-1]
+
+    def at(i: int) -> int:
+        k = bisect.bisect_right(starts, i) - 1
+        return pieces[k][0] + i - starts[k]
+
+    return "".join(p for _, p in pieces), at
 
 
 def failed_check_lines(info: dict) -> list[str]:

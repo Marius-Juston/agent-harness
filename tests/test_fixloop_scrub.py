@@ -265,9 +265,10 @@ ADVERSARIAL = {
 @pytest.mark.parametrize("form", sorted(ADVERSARIAL))
 def test_a_1mb_line_repeating_a_rules_start_is_read_in_linear_time(form, esc):
     line = esc + "a" + ADVERSARIAL[form] * (1_000_000 // len(ADVERSARIAL[form]))
+    readings = len(fixloop._readings(line))  # 1 for plain text, 3 with an escape: SECRET reads each
     start = time.perf_counter()
     fixloop._cut(line)  # below scrubbed()'s LINE_CAP, which would hide a quadratic rule
-    assert time.perf_counter() - start < (1.0 if not esc else 2.0)  # 0.17 s and 0.57 s here at worst
+    assert time.perf_counter() - start < 1.0 * readings  # 0.14 s plain and 0.41 s with an escape here at worst
     start = time.perf_counter()
     assert len(fixloop.scrubbed(line)) <= fixloop.LINE_CAP + 40
     assert time.perf_counter() - start < 0.1
