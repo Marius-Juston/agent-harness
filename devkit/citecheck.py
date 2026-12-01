@@ -17,7 +17,8 @@ Retry-After, through devkit.backoff) and again next run. A 401/403 (paywall, bot
 about the page, so it is reported as unverified, never as ok.
 
 Then each SOURCED claim resting on a paper must quote it verbatim with a locator, and the quote must be in that
-section of the paper's full text (check_quotes, #512); a note line per file counts its abstract-only claims. A quote
+section of the paper's full text (check_quotes, #512); a note line per file counts its abstract-only claims, and its
+`read-from-plot` ones (a value read off a rendered page's figure, never quote-checked, #700). A quote
 located at a table, equation or algorithm is held to that environment's cells in the arXiv e-print's LaTeX, column by
 column, when the paper has one (devkit.eprint, #699). Each such claim also records one search for contrary findings
 or failed replications on an `against:` line (#592). A SOURCED quote on a docs or web page is checked against the
@@ -366,7 +367,13 @@ def check_notes(
 # A SOURCED claim resting on a paper (an arXiv or DOI link) drives a recommendation, so it carries a verbatim quote and
 # a locator: `"<quote>" (SOURCED, [Title](url), Author Year, §3.2)`. The quote is checked in the cited section of the
 # paper's full text (lit.Client.full_text). The abstract cannot back a numeric, method or limitation claim when the
-# full text is reachable; with none reachable, the claim says so with the `abstract-only` tag.
+# full text is reachable; with none reachable, the claim says so with the `abstract-only` tag. A value read off a figure
+# (or a PDF-only paper's rendered page, `dev lit read --page`, #700) is in no text: it takes the `read-from-plot` tag,
+# its figure and its page, and is counted per note, never quote-checked; the auditor's re-read of the page is its proof.
+PLOT = "read-from-plot"
+TAGS = ("abstract-only", "single-source", PLOT)
+PLOT_FIGURE = re.compile(r"\b(?:Figure|Fig\.)[ \t]*[A-Z]?\d", re.I)
+PLOT_PAGE = re.compile(r"\bpp?\.[ \t]*\d", re.I)
 
 # #592: one targeted search for contrary findings or failed replications per claim, its query quoted or in code, then
 # its result. It sits on its own line (a list item or a quote too) within the claim's paragraph or list item, or right
@@ -499,7 +506,7 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
     `pages`, those that rest on a docs or web page instead (#703): a link inside a parenthesised citation with its own
     SOURCED label and no paper beside it (a repository linked next to a paper is not where the paper's quote was read)."""
     found: list[Claim] = []
-    text = re.sub(r"`(abstract-only|single-source)`", r"\1", FENCE.sub(_blank, text))  # tags are code; keep them
+    text = re.sub(f"`({'|'.join(TAGS)})`", r"\1", FENCE.sub(_blank, text))  # tags are code; keep them
     against: dict[int, tuple[str, bool]] = {}  # line -> (text, whether it is a table cell)
 
     def record(m: re.Match) -> str:
@@ -537,13 +544,14 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
             outside = [q for q in QUOTE.findall(before) if _quote_sized(q)]
             quote = inside[0] if inside else outside[-1] if outside else ""
             loc = fulltext.LOCATOR.findall(QUOTED.sub(" ", seg))
-            tags = frozenset(t for t in ("abstract-only", "single-source") if t in seg)
+            tags = frozenset(t for t in TAGS if t in seg)
             # the claim's own lines, or the line right after them when it is a line of its own (another row's cell
             # belongs to that row)
             at = next((n for n in range(line, last + 2) if n in against and (n <= last or not against[n][1])), 0)
             said = against[at][0] if at else None
             context = f"{quote} {before}"
-            found.append(Claim(path, line, url, ident, loc[0] if loc else "", quote, context, tags, last, said, at))
+            where = ", ".join(loc) if PLOT in tags else loc[0] if loc else ""  # a figure and its page, both kept
+            found.append(Claim(path, line, url, ident, where, quote, context, tags, last, said, at))
     return found
 
 
@@ -581,6 +589,19 @@ def check_quotes(
     for c in found:
         n = counts.setdefault(str(c.path), {"claims": 0, "quoted": 0, "abstract-only": 0, "in full text": 0})
         n["claims"] += 1
+        if PLOT in c.tags:  # read off a rendered page: no text to hold a quote to, and none fetched
+            n[PLOT] = n.get(PLOT, 0) + 1
+            n["quoted"] += bool(c.quote)
+            if not (PLOT_FIGURE.search(c.locator) and PLOT_PAGE.search(c.locator)):
+                bad = (
+                    f"{c.where()}: a `{PLOT}` claim names its figure and its page (Fig. 3, p. 7): "
+                    f"`uv run dev lit read {c.ident} --page N` renders the page to read it from"
+                )
+                if strict(c):
+                    problems.append(bad)
+                else:
+                    notes.append(f"{bad} {UNTOUCHED}")
+            continue
         if c.ident not in seen:
             try:
                 seen[c.ident] = (*texts(c.ident), "")

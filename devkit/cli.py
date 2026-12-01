@@ -30,6 +30,7 @@ from devkit import (
     handoff,
     lit,
     mutants,
+    pdfpage,
     prtext,
     quota,
     release,
@@ -359,6 +360,10 @@ def build() -> Parser:
     x.add_argument(
         "--source", action="store_true", help="the arXiv e-print's LaTeX instead: tables, equations and algorithms "
         "as written (#699)"
+    )  # fmt: skip
+    x.add_argument(
+        "--page", type=int, default=0, help="page N of the PDF as a PNG under .scratch/ (its path printed) to Read: "
+        "a figure, or a PDF-only paper's math (#700)"
     )  # fmt: skip
     for name, what in (("refs", "the works it cites (backward)"), ("cited-by", "the works citing it (forward)")):
         x = ls.add_parser(
@@ -844,6 +849,12 @@ def run_lit(a: argparse.Namespace) -> int:
             if lit.degraded(health) or not any(h.ok for h in health):
                 return 1
             return 0 if papers or not notes else 1
+        elif a.sub == "read" and a.page:
+            if a.source or a.section:
+                raise ValueError("--page renders a whole page: it takes no --section or --source")
+            code, text = pdfpage.read(lit.client(), a.id, a.page, root() / pdfpage.OUT_DIR)
+            print(text)
+            return code
         elif a.sub == "read":
             code, text = (eprint.read if a.source else lit.read)(lit.client(), a.id, a.section)
             print(text)
