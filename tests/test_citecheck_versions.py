@@ -5,6 +5,7 @@ against the pinned version's text; `dev lit read <id>vN` reads that version, not
 import hashlib
 import json
 import time
+import urllib.parse
 from pathlib import Path
 
 from devkit import citecheck, eprint, fulltext, lit
@@ -29,9 +30,22 @@ def atom(*entries: tuple[str, str]) -> str:
     return f'<feed xmlns="http://www.w3.org/2005/Atom">{body}</feed>'
 
 
+def arxiv_api(monkeypatch, latest: int) -> list[str]:
+    """The arXiv API at the network edge: every id asked for exists at v`latest`. Returns the ids each call asked."""
+    asked: list[str] = []
+
+    def get(url, timeout=20):
+        ids = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["id_list"][0].split(",")
+        asked.extend(ids)
+        return 200, {}, atom(*((f"{i}v{latest}", TITLE) for i in ids))
+
+    monkeypatch.setattr(citecheck, "_get", get)
+    return asked
+
+
 def check(tmp_path, monkeypatch, text, latest=4, changed=None, texts=None):
     monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
-    monkeypatch.setattr(citecheck, "arxiv_entries", lambda ids: {i: (TITLE, latest) for i in ids})
+    arxiv_api(monkeypatch, latest)
     path = tmp_path / "n.md"
     path.write_text(text)
     asked: list[str] = []
@@ -68,8 +82,7 @@ def test_a_cached_record_without_a_version_is_asked_again(tmp_path, monkeypatch)
     """A record cached before #701 holds only the title: the version note needs the entry once more."""
     monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
     citecheck.save_cache(tmp_path / "cite-cache.json", {"arxiv:2607.00001": {"t": time.time(), "title": TITLE}})
-    asked = []
-    monkeypatch.setattr(citecheck, "arxiv_entries", lambda ids: asked.extend(ids) or {i: (TITLE, 2) for i in ids})
+    asked = arxiv_api(monkeypatch, 2)
     path = tmp_path / "n.md"
     path.write_text(note("https://arxiv.org/abs/2607.00001v1"))
     _, _, notes = citecheck.check_notes([path], texts=lambda ident: (html(), ""))
