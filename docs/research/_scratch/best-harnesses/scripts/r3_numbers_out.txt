@@ -1,0 +1,18 @@
+harness 17/18 Wilson: (74, 99)  0/24: (0, 14)
+PaperQA2 precision*(1-abstain): 66.5 vs reported 66.0
+WikiCrow precision recomputed: 86.0 reported 86.1
+Wikipedia precision recomputed: 71.2 reported 71.2
+ContraCrow 2.34*0.70 = 1.64 (reported 1.64)
+AI-Q snippets recall: +5.2, SE 5.66, z 0.92
+AI-Q snippets precision: +6.5, SE 3.61, z 1.80
+AI-Q guidance recall: +5.1, SE 5.04, z 1.01
+AI-Q guidance precision: +3.4, SE 3.78, z 0.90
+OpenScholar OS-8B -training: Corr -1.9, Cite -5.6
+OpenScholar OS-8B -reranking: Corr -1.7, Cite -19.7
+OpenScholar OS-8B -feedback: Corr -0.2, Cite +2.3
+OpenScholar OS-8B -attribution: Corr -2.0, Cite -3.9
+OpenScholar OS-GPT4o -reranking: Corr -5.3, Cite -16.6
+OpenScholar OS-GPT4o -feedback: Corr -2.6, Cite -8.5
+OpenScholar OS-GPT4o -attribution: Corr -2.1, Cite -8.9
+BibAgent gains: min ('gemini-2.5-pro', 2.1) max ('ministral-3-14b', 25.9) n 23
+BibAgent gains > 19.8: {'qwen3-vl-8b': 25.4, 'ministral-3-14b': 25.9, 'magistral-medium': 20.6}

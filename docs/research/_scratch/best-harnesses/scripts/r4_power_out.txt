@@ -1,0 +1,23 @@
+SWE-agent Lite linting ablation, 18.0% vs 15.0% of 300 (54 vs 45), unpaired:
+  diff 3.0 pp, 95% CI [-3.0, 9.0]
+SWE-agent Lite editor ablation, 18.0% vs 10.3% of 300 (54 vs 31):
+  diff 7.7 pp, 95% CI [2.1, 13.3]
+
+Tasks per arm, unpaired, 80% power, alpha .05, baseline 50%:
+  d=5 pp: 1565
+  d=10 pp: 388
+  d=15 pp: 170
+  d=30 pp: 39
+Paired tasks (McNemar), 80% power, alpha .05, by discordant share:
+  d= 5 pp: disc 0.10 -> 312, disc 0.20 -> 626, disc 0.30 -> 940
+  d=10 pp: disc 0.20 -> 155, disc 0.30 -> 234
+  d=15 pp: disc 0.20 -> 68, disc 0.30 -> 103
+
+SWE-agent run-to-run flips: P(solved in exactly one of 2 runs) ~= 2*(pass@2 - pass@1) = 11.9% of instances
+Kapoor: LATS(GPT-4) / Warming(GPT-4) cost = 54.9x; Reflexion/Warming = 1.59x; LDB(GPT-4)/Warming = 2.60x
+Huang: MAD round 2 (9 responses) 83.0 vs SC@9 88.2 -> -5.2 pp on 1,319 GSM8K
+  Sonnet+CA: $0.19 per build-checked repair
+  Fable alone: $2.02 per build-checked repair
+  Haiku alone: $0.69 per build-checked repair
+  Haiku+CA: $0.61 per build-checked repair
+Kim: SAS 67.7 vs Centralized 21.5 vs Hybrid 13.6 successes/1K tok -> 3.15x, 4.98x

@@ -1,0 +1,14 @@
+files 298  span 2026-10-20T22:10:17.187Z .. 2026-12-01T07:00:24.649Z
+Bash tool_use 26879  PreToolUse:Bash refusals 196  rate 0.0073
+80 `git worktree remove --force` deletes unsaved
+17 `git branch -D` deletes an unmerged
+13 this agent is read-only: it reads,
+11 decoded or rewritten text run as
+10 timed out; blocking because onFailure is
+7 `pkill -f` matches the shell running
+7 this discards uncommitted changes across the
+6 the owner's credentials (gh's config directory
+6 Python is managed with uv only:
+5 `git reset --hard` / `--merge` throw
+5 the stash is shared by every
+5 Never read the research API keys
