@@ -212,12 +212,11 @@ def _field(raw, kind: str, bad: list[str]) -> Field | None:
             if not text[key].strip():
                 bad.append(f"{name}: {rule} ({key})")
         said = f"{text['value']} {text['interval']} {text['given']}"
-        leak = [
-            *sorted({abs(x) for x in numbers(text["outcome"])} & {abs(x) for x in numbers(said)}),
-            *sorted(_words(text["outcome"]) & _words(text["given"])),
-        ]
+        repeated = {abs(x) for x in numbers(text["outcome"])} & {abs(x) for x in numbers(said)}
+        leak = [_show(repeated)] if repeated else []
+        leak += sorted(_words(text["outcome"]) & _words(text["given"]))
         if leak:
-            shown = ", ".join(f"{x:g}" if isinstance(x, float) else x for x in leak)
+            shown = ", ".join(leak)
             bad.append(f"{name}: the outcome repeats the value or the conditions ({shown}): the blind reader sees it")
     at, quotes = _strings(raw.get("at"), f"{name}: at", bad), _strings(raw.get("quote"), f"{name}: quote", bad)
     if at and quotes and len(at) not in (1, len(quotes)):
