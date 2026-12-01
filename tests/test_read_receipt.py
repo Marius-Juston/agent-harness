@@ -1,6 +1,7 @@
 """#729: the read_receipt hook logs each paper read (paper, channel, heading, characters, SHA-256, text) to the
-branch's receipts log in the git common dir, prints nothing and stays under 50 ms a call. Only a lone `dev lit read`,
-a paper URL's WebFetch or an arxiv MCP read is logged, never another command's output, and the log is bounded."""
+branch's receipts log in the git common dir, prints nothing and costs a few interpreter starts a call (#907). Only a
+lone `dev lit read`, a paper URL's WebFetch or an arxiv MCP read is logged, never another command's output, and the
+log is bounded."""
 
 import concurrent.futures
 import hashlib
@@ -307,21 +308,26 @@ def test_outside_a_repository_nothing_is_written_and_nothing_fails(tmp_path):
     assert out.returncode == 0 and out.stdout == "" and not any(tmp_path.rglob("*.jsonl"))
 
 
-BUDGET_S = 0.050  # CPU time a call may take (#729)
-# Wall time a call may take: not a budget but a guard against a call that waits (a sleep, a lock, a hung git), which
-# CPU time cannot see (#866). The median wall per call measured at most 0.134 s at load 75-100 on 32 cores (64 busy
-# loops and other gates, #848), where the median CPU time stayed under 0.040 s; a run-queue wait grows with the load,
-# so this is loose: a wait of a second fails it, one of 0.1 s does not.
-WALL_S = 0.5
+# The hook's cost is a multiple of a calibration measured in the same test, not a fixed time (#907): `python3 -c pass`,
+# the bare start of the interpreter the hook runs on, called in turn with the hook so that both meet the same load.
+# Load raises both: a busy hyperthread sibling the CPU time, a run queue the wall time. A fixed 50 ms CPU budget and a
+# 0.5 s wall guard failed at load 66-90 on 32 cores (median CPU 50.7 ms), where the hook's quiet cost is ~18 ms.
+CALIBRATION = ["python3", "-c", "pass"]
+# The hook's CPU time over the calibration's (the median of 31 pairs). Measured at load 57-84 on 32 cores: the hook
+# 2.7-3.1, the #870 regressions (36 ms more CPU on every call, 40 ms more on 4 calls in 5) 4.2-5.2. Their extra CPU is
+# fixed while load inflates the rest, so they come nearest the bound under load; quiet they are ~3x the hook.
+CPU_TIMES = 3.6
+# The hook's wall time over the calibration's: not a budget but a guard against a call that waits (a sleep, a lock, a
+# hung git), which CPU time cannot see (#866). Measured 2.5-3.1 at the same loads; a 1 s wait is ~50, so this is
+# loose, yet tighter than the old 0.5 s until the calibration's own wall exceeds 62 ms.
+WALL_TIMES = 8.0
 
 
-def _call(data: str, script: Path = SCRIPT) -> tuple[float, float]:
-    """(CPU seconds, wall seconds) of one hook call. The CPU time (user and system, with the git it runs) is the
-    kernel's account of the reaped process (os.wait4): a run queue's wait on a loaded machine is not in it."""
+def _call(data: str, argv: list[str]) -> tuple[float, float]:
+    """(CPU seconds, wall seconds) of one call of `argv` fed `data`. The CPU time (user and system, with the git the
+    hook runs) is the kernel's account of the reaped process (os.wait4): a run queue's wait is not in it."""
     started = time.perf_counter()
-    proc = subprocess.Popen(
-        ["python3", str(script)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     assert proc.stdin is not None
     proc.stdin.write(data.encode())
     proc.stdin.close()
@@ -332,25 +338,29 @@ def _call(data: str, script: Path = SCRIPT) -> tuple[float, float]:
     return usage.ru_utime + usage.ru_stime, wall
 
 
-def _timed(payload: dict, cwd: Path, n: int = 15, script: Path = SCRIPT) -> tuple[float, float]:
-    """(median CPU seconds, median wall seconds) of `n` calls (#848). The median, not the fastest: a cost that most
-    calls pay (a slow path, a cache miss) must count, as the median of wall time made it count before."""
+def _timed(payload: dict, cwd: Path, n: int = 31, script: Path = SCRIPT) -> tuple[float, float]:
+    """(CPU, wall) of the hook in CALIBRATION units: the median over `n` pairs, a calibration call then a hook call, of
+    the hook's time over the calibration's (#907). A pair meets one moment's load, so the ratio cancels it better than
+    two medians do. The median, not the fastest: a cost that most calls pay (a slow path, a cache miss) must count
+    (#848)."""
     data = json.dumps(payload | {"cwd": str(cwd)})
-    cpu, wall = zip(*(_call(data, script) for _ in range(n)), strict=True)
-    return statistics.median(cpu), statistics.median(wall)
+    pairs = [(_call("", CALIBRATION), _call(data, ["python3", str(script)])) for _ in range(n)]
+    cpu = statistics.median(hook[0] / base[0] for base, hook in pairs)
+    wall = statistics.median(hook[1] / base[1] for base, hook in pairs)
+    return cpu, wall
 
 
-def test_the_hook_adds_at_most_50_ms_a_call(tmp_path):
-    """Run as the hook runs (the host's python3, a fresh process): the median CPU time of 15 calls, a paper read
-    (parse, git, hash, append) and a plain command (parse, nothing to log); their median wall time stays under the
-    loose WALL_S, so a call that waits is caught too."""
+def test_the_hook_costs_at_most_a_few_interpreter_starts(tmp_path):
+    """Run as the hook runs (the host's python3, a fresh process): a paper read (parse, git, hash, append) and a plain
+    command (parse, nothing to log) cost under CPU_TIMES the calibration's CPU time, and wait under WALL_TIMES its wall
+    time, so a call that waits is caught too."""
     cwd = repo(tmp_path)
     cpu, wall = _timed(bash("dev lit read 2607.00001 --section 3.2", SECTION * 50), cwd)
-    assert cpu < BUDGET_S
-    assert wall < WALL_S
+    assert cpu < CPU_TIMES
+    assert wall < WALL_TIMES
     cpu, wall = _timed(bash("ls -la"), cwd)
-    assert cpu < BUDGET_S
-    assert wall < WALL_S
+    assert cpu < CPU_TIMES
+    assert wall < WALL_TIMES
 
 
 def _variant(tmp_path: Path, prelude: str) -> Path:
@@ -365,7 +375,7 @@ def _variant(tmp_path: Path, prelude: str) -> Path:
 
 def test_a_hook_slow_on_most_calls_fails_the_budget(tmp_path):
     """#870 round 1: a hook that spends 40 ms more CPU on 4 calls in 5 (counted in a file, so the same calls every
-    run) costs over 50 ms on most calls; the fastest of 15 let it pass, the median does not."""
+    run) costs over the budget on most calls; the fastest of 15 let it pass, the median does not."""
     count = tmp_path / "calls"
     count.write_text("0")
     script = _variant(
@@ -379,15 +389,22 @@ def test_a_hook_slow_on_most_calls_fails_the_budget(tmp_path):
         f"    pass",
     )
     cpu, _ = _timed(bash("ls -la"), repo(tmp_path), script=script)
-    assert cpu >= BUDGET_S
+    assert cpu >= CPU_TIMES
+
+
+def test_a_hook_three_times_as_costly_fails_the_budget(tmp_path):
+    """#870 round 2: a hook that spends 36 ms more CPU on every call (3x its quiet ~18 ms) fails."""
+    script = _variant(tmp_path, "end = time.process_time() + 0.036\nwhile time.process_time() < end:\n    pass")
+    cpu, _ = _timed(bash("ls -la"), repo(tmp_path), script=script)
+    assert cpu >= CPU_TIMES
 
 
 def test_a_hook_that_waits_a_second_fails_the_wall_guard(tmp_path):
     """#870 round 1: a call that sleeps uses no CPU, so only the wall-time guard sees it."""
     script = _variant(tmp_path, "time.sleep(1.0)")
-    cpu, wall = _timed(bash("ls -la"), repo(tmp_path), n=3, script=script)
-    assert cpu < BUDGET_S
-    assert wall >= WALL_S
+    cpu, wall = _timed(bash("ls -la"), repo(tmp_path), n=5, script=script)
+    assert cpu < CPU_TIMES
+    assert wall >= WALL_TIMES
 
 
 @given(st.text(max_size=300))
