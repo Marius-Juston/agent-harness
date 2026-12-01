@@ -317,3 +317,9 @@ def test_a_float_is_its_own_numbered_rows(kind):
     src = _source(f"\\begin{{{kind}}}\\caption{{Greedy pruning of the candidates}}\\end{{{kind}}}", [])
     (env,) = src.envs
     assert env.numbered(f"{env.kind} 1") is env
+
+
+def test_without_the_pdf_no_equation_is_confirmed():
+    src = _source(_eq("y \\leq 2k + 7"), [])
+    src.printed, src.no_pdf = None, "no PDF (a 403)"
+    assert printed.unprinted(src, src.envs[0], "Eq. 1") == "no PDF (a 403)"
