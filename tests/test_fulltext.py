@@ -648,3 +648,49 @@ def test_only_markup_parsed_by_another_parser_version_is_read_again(kind, fmt, r
     else:
         with pytest.raises(KeyError):
             fulltext.from_record(rec)
+
+
+# ---- LaTeX escapes in math alttext (#763) ----
+
+IMPOSSIBLEBENCH = """<html><body><article><section id="S5" class="ltx_section">
+<h2 class="ltx_title ltx_title_section">5  Results: Context Engineering</h2>
+<section id="S5.SS3" class="ltx_subsection"><h3 class="ltx_title ltx_title_subsection">5.3 Effect of Feedback Loop</h3>
+<div class="ltx_para"><p class="ltx_p">On Impossible-SWEbench, we find the strategy quite effective for OpenAI models,
+lowering the cheating rate of GPT-5 from <math id="S5.SS3.p2.m1" class="ltx_Math" alttext="54\\%" display="inline"
+intent=":literal"><semantics><mrow><mn>54</mn><mo>%</mo></mrow><annotation encoding="application/x-tex">54\\%</annotation>
+</semantics></math> to <math id="S5.SS3.p2.m2" class="ltx_Math" alttext="9\\%" display="inline"><semantics><mrow><mn>9</mn>
+<mo>%</mo></mrow></semantics></math> and o3 from 49% to 12%.</p></div></section></section></article></body></html>"""
+
+
+def impossiblebench() -> fulltext.FullText:
+    return fulltext.from_markup(IMPOSSIBLEBENCH, "https://arxiv.org/html/2510.20270")
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "lowering the cheating rate of GPT-5 from 54% to 9%",  # as the PDF prints it
+        "lowering the cheating rate of GPT-5 from 54\\% to 9\\%",  # as the alttext reads
+        "lowering the cheating rate of GPT-5 from $54\\%$ to $9\\%$",  # with its math delimiters
+    ],
+)
+def test_cite_check_accepts_a_percent_quoted_plain_or_as_latex(quote):
+    problems, notes, _ = run(claim(quote, "§5.3"), impossiblebench())
+    assert problems == [] and notes == []
+
+
+@pytest.mark.parametrize(("latex", "plain"), [("\\%", "%"), ("\\&", "&"), ("\\_", "_"), ("\\#", "#"), ("\\$", "$")])
+def test_a_latex_escape_of_a_plain_character_reads_as_that_character(latex, plain):
+    assert fulltext.normalise(f"R{latex}D costs a{latex}b") == fulltext.normalise(f"R{plain}D costs a{plain}b")
+
+
+def test_unescaping_never_changes_the_numbers():
+    assert not fulltext.contains("the rate fell from 54\\% to 9\\% overall", "the rate fell from 5% to 49% overall")
+    assert not fulltext.contains("the costs were 5$10 per run in total", "the costs were 510 per run in total")
+    assert not fulltext.contains("the costs were 5$$10 per run in total", "the costs were 510 per run in total")
+    assert not fulltext.contains("the costs were 5\\$10 per run in total", "the costs were 510 per run in total")
+    assert fulltext.contains("the costs were 5$10 per run in total", "the costs were 5 10 per run in total")
+    row = "Decision012$2.07$0.22$0.66$0.14"  # a PDF table row as pypdf extracts it, one cell per '$'
+    assert not fulltext.contains(f"the {row} row of costs", "Decision012 2.070.22 0.66 row")
+    assert fulltext.contains(f"the {row} row of costs", "Decision012 $2.07 $0.22 $0.66 $0.14 row")
+    assert fulltext.contains("it cost \\$5 in total", "it cost $5 in total")
