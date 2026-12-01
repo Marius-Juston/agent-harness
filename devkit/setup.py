@@ -5,19 +5,19 @@ plugins` (agents, skills, hooks). What a clone still needs is a git repository, 
 generated references and the plugin installs; setup does those and doctor reports what is missing.
 """
 
-import contextlib
 import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 
 import yaml
 
-from devkit import config, lit, strictjson
+from devkit import config, jsontext, lit, strictjson
+from devkit.hookshape import hook_shape, kind
 from devkit.paths import git, root
 
 TOOLS = {
@@ -278,7 +278,7 @@ def _mcp_servers() -> dict:
     def servers_in(path: Path) -> tuple[dict, dict]:
         try:
             data = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):  # not there, not JSON, not UTF-8, nested too deep
             return {}, {}
         if not isinstance(data, dict):
             return {}, {}
@@ -321,9 +321,9 @@ def json_file_lines(base: Path) -> list[tuple[bool, str, str]]:
     for name in JSON_FILES:
         if not (path := base / name).is_file():
             continue
-        text = path.read_text()
+        text = path.read_bytes().decode(errors="replace")  # a file that is not UTF-8 is named, below
         try:
-            strictjson.loads(text)
+            strictjson.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             conflict = "<<<<<<<" in text
             fix = "resolve the conflict `git status` lists (`copier update` left it)" if conflict else "fix the JSON"
@@ -345,16 +345,61 @@ PLUGIN_CHECK_ENTRY = {
 }
 
 
-def harness_settings(data: dict, plugins: Mapping[str, str], hook_script: bool) -> list[str]:
+# The template's permissions.deny, in its order (a test holds them equal). A rule a release adds (v0.1.3's api-keys
+# file) reaches a project only through setup, which appends what the project lacks and never drops its own (#829).
+SETTINGS_DENY = (
+    "Read(./.env)",
+    "Read(./.env.*)",
+    "Read(~/.config/api-keys.env)",
+    "Bash(pip install*)",
+    "Bash(git push origin main*)",
+    "Bash(git push --force*)",
+)
+
+
+class MalformedSettings(ValueError):
+    """The settings parse but are not the shape Claude Code reads where setup adds: setup leaves them as they are and
+    doctor names each place (#830)."""
+
+
+def settings_shape(data: object) -> list[str]:
+    """Each place the parsed settings are not the shape setup adds to: "hooks" (hookshape), permissions.deny, and a
+    marketplace source's ref (setup moves a pinned one; Claude Code reads a string)."""
+    problems = hook_shape(data)
+    perms = data.get("permissions", {}) if isinstance(data, dict) else {}
+    if not isinstance(perms, dict):
+        problems.append(f"permissions is {kind(perms)}, not an object")
+    elif not isinstance(deny := perms.get("deny", []), list):
+        problems.append(f"permissions.deny is {kind(deny)}, not an array")
+    markets = data.get("extraKnownMarketplaces") if isinstance(data, dict) else None
+    for name, entry in markets.items() if isinstance(markets, dict) else []:
+        source = entry.get("source") if isinstance(entry, dict) else None
+        if isinstance(source, dict) and not isinstance(ref := source.get("ref", ""), str):
+            problems.append(f"extraKnownMarketplaces.{name}.source.ref is {kind(ref)}, not a string")
+    return problems
+
+
+def harness_settings(
+    data: dict, plugins: Mapping[str, str], hook_script: bool, skip: Collection[str] = ()
+) -> list[str]:
     """Add to a project's parsed settings what this harness release needs and they lack, and say each change: the
-    plugin_check SessionStart hook (when its script exists), merged into the "hooks" object there is; and the ref of a
-    marketplace entry naming a pinned plugin's repository, moved to the pin. Never adds or changes any other key."""
+    plugin_check SessionStart hook (when its script exists), merged into the "hooks" object there is; each
+    SETTINGS_DENY rule missing but those in `skip` (`[tool.devkit] settings_deny_skip`), after the project's own; and the ref of a marketplace entry naming a pinned plugin's
+    repository, moved to the pin. Never adds or changes any other key, nor removes or reorders an entry. Raises
+    MalformedSettings, changing nothing, when `settings_shape` names a problem."""
+    if problems := settings_shape(data):
+        raise MalformedSettings("; ".join(problems))
     changes = []
     hooks = data.get("hooks", {})
-    starts = hooks.get("SessionStart", []) if isinstance(hooks, dict) else None  # malformed: left to the gate
-    if hook_script and isinstance(starts, list) and PLUGIN_CHECK not in json.dumps(starts):
+    starts = hooks.get("SessionStart", [])
+    if hook_script and PLUGIN_CHECK not in json.dumps(starts):
         data["hooks"] = hooks | {"SessionStart": [*starts, json.loads(json.dumps(PLUGIN_CHECK_ENTRY))]}
         changes.append(f"hooks.SessionStart: added the {PLUGIN_CHECK} entry")
+    perms = data.get("permissions", {})
+    deny = perms.get("deny", [])
+    if missing := [rule for rule in SETTINGS_DENY if rule not in deny and rule not in skip]:
+        data["permissions"] = perms | {"deny": [*deny, *missing]}
+        changes += [f"permissions.deny: added {rule}" for rule in missing]
     markets = data.get("extraKnownMarketplaces")
     for plugin, pin in plugins.items():
         repo, _, ref = pin.partition("@")
@@ -367,44 +412,52 @@ def harness_settings(data: dict, plugins: Mapping[str, str], hook_script: bool) 
     return changes
 
 
-def settings_changes(base: Path, plugins: Mapping[str, str]) -> tuple[dict, list[str]]:
+def settings_changes(base: Path, plugins: Mapping[str, str], skip: Collection[str] = ()) -> tuple[dict, list[str]]:
     """`base`'s settings with `harness_settings` applied, and its changes. Raises ValueError when the file does not
-    parse or repeats a key; no file is no change."""
+    parse or repeats a key, MalformedSettings when its shape is not one setup adds to; no file is no change."""
     path = base / SETTINGS
-    data = strictjson.loads(path.read_text()) if path.is_file() else None
-    if not isinstance(data, dict):
+    if not path.is_file():
         return {}, []
-    return data, harness_settings(data, plugins, (base / PLUGIN_CHECK).is_file())
+    data = strictjson.loads(path.read_text())
+    return data, harness_settings(data, plugins, (base / PLUGIN_CHECK).is_file(), skip)
 
 
-def sync_settings(base: Path, plugins: Mapping[str, str]) -> list[str]:
-    """Write `settings_changes` back to `base`'s settings file when there are any (two-space JSON, as Claude Code
-    writes it) and print each. A file that does not parse or repeats a key is left as it is."""
+def sync_settings(base: Path, plugins: Mapping[str, str], skip: Collection[str] = ()) -> list[str]:
+    """Write `settings_changes` into `base`'s settings file when there are any, and print each. Only the new entries
+    are inserted (jsontext): the rest of the file keeps its text, layout and escapes. A file that does not parse,
+    repeats a key or is malformed is left as it is."""
     if not (base / SETTINGS).is_file():
         return []
+    path = base / SETTINGS
     try:
-        data, changes = settings_changes(base, plugins)
-    except ValueError as exc:
+        data, changes = settings_changes(base, plugins, skip)
+        text = jsontext.edited(path.read_bytes().decode(), data) if changes else ""  # bytes: "\r\n" kept as it was
+    except ValueError as exc:  # does not parse or decode, a repeated key, a malformed shape, or a failed edit
         print(f"FAIL {SETTINGS}: {exc}: nothing added")
         return []
     if not changes:
         print(f"ok   {SETTINGS} holds what this release needs")
         return []
-    (base / SETTINGS).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_bytes(text.encode())
     for change in changes:
         print(f"ok   {SETTINGS}: {change}")
     return changes
 
 
 def _mcp_file_servers() -> dict:
-    """The servers the project's .mcp.json declares; none when it does not parse (doctor names that file above)."""
+    """The servers the project's .mcp.json declares; none when it does not parse (doctor names that file above) or is
+    not an object of servers."""
     try:
-        return json.loads((root() / ".mcp.json").read_text()).get("mcpServers", {})
-    except (OSError, json.JSONDecodeError):
+        data = json.loads((root() / ".mcp.json").read_text())
+    except (OSError, ValueError, RecursionError):  # not there, not JSON, not UTF-8, nested too deep
         return {}
+    servers = data.get("mcpServers", {}) if isinstance(data, dict) else {}
+    return servers if isinstance(servers, dict) else {}
 
 
-def doctor() -> int:
+def doctor(cfg: config.Config | None = None) -> int:
+    """Report what this machine and clone still need, one ok/FIX/WARN line each; `cfg` stands in for `[tool.devkit]`."""
+    cfg = cfg or config.get()
     problems = 0
 
     def report(ok: bool, what: str, fix: str = "") -> None:
@@ -426,14 +479,20 @@ def doctor() -> int:
     report(bool(git("remote", "get-url", "origin", check=False)), "origin remote", "see README: clone from GitHub")
     report(git("config", "--get", "rerere.enabled", check=False) == "true", "git rerere enabled", "uv run dev setup")
     installed, projects = _installed(), _projects()  # every install on the machine; only this project's loads (#3)
-    for plugin in config.get().plugins:
+    for plugin in cfg.plugins:
         here = _install_record(installed, plugin, projects) is not None
         report(here, f"Claude Code plugin {plugin} installed", "uv run dev setup")
     for line in json_file_lines(root()):
         report(*line)
-    with contextlib.suppress(ValueError):  # a file that does not parse is named above
-        if missing := settings_changes(root(), config.get().plugins)[1]:
+    try:
+        if missing := settings_changes(root(), cfg.plugins, cfg.settings_deny_skip)[1]:
             report(False, f"{SETTINGS} lacks what this release needs ({'; '.join(missing)})", "uv run dev setup")
+    except MalformedSettings as exc:
+        report(False, f"{SETTINGS}: {exc}", "fix it by hand: setup adds nothing to a malformed file")
+    except ValueError:  # a file that does not parse is named above
+        pass
+    for rule in [r for r in cfg.settings_deny_skip if r not in SETTINGS_DENY]:
+        print(f"WARN [tool.devkit] settings_deny_skip {rule!r} is no template deny rule, so it skips nothing")
     ok, out = _ok(["claude", "mcp", "list"])
     for name in _mcp_file_servers():
         report(
@@ -441,7 +500,7 @@ def doctor() -> int:
             f"MCP server {name} connected",
             "approve project MCP servers in Claude Code (/mcp) or check the command",
         )
-    for line in mcp_prereqs(_mcp_servers(), config.get().mcp_prereqs, shutil.which):
+    for line in mcp_prereqs(_mcp_servers(), cfg.mcp_prereqs, shutil.which):
         report(*line)
     report((root() / ".venv").exists(), "uv environment", "uv sync")
     if leaks := host_leaks(os.environ):
@@ -459,12 +518,12 @@ def doctor() -> int:
     from devkit.quota import POLLER, quota_reading
 
     report(quota_reading()[0] is not None, "quota reading under 30 min old (spawn guard enforces the cap)", POLLER)
-    skew = build_skew(config.get().plugins, installed, projects, pinned_plugin_root())
+    skew = build_skew(cfg.plugins, installed, projects, pinned_plugin_root())
     detail = f" ({'; '.join(skew)})" if skew else ""
     report(not skew, f"installed plugin is the pinned release's build{detail}", "uv run dev setup")
     answers_file = root() / ".copier-answers.yml"
     answers = (yaml.safe_load(answers_file.read_text()) or {}) if answers_file.exists() else {}
-    for warning in staleness(answers, config.get().plugins, remote_tags):
+    for warning in staleness(answers, cfg.plugins, remote_tags):
         print(f"WARN {warning}")
     print(f"\n{problems} thing(s) to fix" if problems else "\nall good")
     return 1 if problems else 0
@@ -643,7 +702,7 @@ def git_steps() -> list[tuple[str, list[str]]]:
 PREK_HOOK = ("pre-commit hooks (prek, from the venv)", ["uv", "run", "--quiet", "prek", "install", "-f"])
 
 
-def setup(repin_all: bool = False) -> int:
+def setup(repin_all: bool = False, cfg: config.Config | None = None) -> int:
     inside = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
     if inside.returncode != 0:
         subprocess.run(["git", "init", "-q", "-b", "main"], check=True)
@@ -657,7 +716,8 @@ def setup(repin_all: bool = False) -> int:
         PREK_HOOK,
     ]
     run_steps(steps)
-    sync_settings(root(), config.get().plugins)
+    cfg = cfg or config.get()
+    sync_settings(root(), cfg.plugins, cfg.settings_deny_skip)
     run_steps(plugin_steps(), cwd=_main_checkout())
     if still := repin_skewed(everywhere=repin_all):
         print("FAIL the plugin is still not the pinned build after a re-pin: " + "; ".join(still))
@@ -668,4 +728,4 @@ Still to do by hand:
 - run `claude` here once interactively and accept the trust dialog (headless agents need it)
 - once per clone and boot: start the quota poller: `{POLLER}`
 - once per repository: create it on GitHub (`gh repo create`), then `uv run dev board init`""")
-    return doctor()
+    return doctor(cfg)
