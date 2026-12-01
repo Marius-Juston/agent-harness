@@ -161,7 +161,7 @@ def _in_cells(c: "Claim", src: "eprint.Source | None", why: str, notes: list[str
         lacks = f"the LaTeX source ({src.url}) numbers no {c.locator!r}; {listed}" if src else why
         notes.append(f"{fallback} (fallback: {lacks})")
         return None
-    if unsure := eprint.unprinted(src, env, c.locator):  # the source's number, unconfirmed by the paper's PDF (#851)
+    if unsure := printed.unprinted(src, env, c.locator):  # the source's number, unconfirmed by the paper's PDF (#851)
         notes.append(f"{fallback} (fallback: the paper's PDF does not print {env.name()} so: {unsure})")
         return None
     if missing := eprint.missing_numbers(src, env, c.quote):  # whatever the cells' order says

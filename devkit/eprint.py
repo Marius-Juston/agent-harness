@@ -12,7 +12,8 @@ MAX_MEMBERS members, MAX_TEX bytes per .tex file, MAX_TEXT bytes in all). Commen
 counters as LaTeX sets them: one per float `\\caption` (a subfloat's does not count), one per numbered line of an
 equation environment, `\\numberwithin` a section; a class that numbers otherwise can be off, so cite-check takes a
 locator the source lacks as a note, never a problem. Nor is that numbering taken on trust (#851): an environment is
-the paper's Table 2 or Eq. 3 only when the paper's PDF prints it so (unprinted), else cite-check falls back alike.
+the paper's Table 2 or Eq. 3 only when the paper's PDF prints it so (unprinted; an equation's label in devkit.printed),
+else cite-check falls back alike.
 """
 
 import contextlib
@@ -661,20 +662,16 @@ def _escape(s: str) -> str:
 def unprinted(src: Source, env: Env, locator: str) -> str:
     """Why the paper's PDF does not confirm that `env` is what `locator` names, '' when it does (#851). A float: its
     printed heading ('Table 2', 'Fig. 2') before its caption's opening words, which no other caption of its kind
-    shares, and no other caption printed under that number; an equation: its label '(3)' ending the one printed line
-    that holds its whole text and no other equation's. The source's own numbering is a reading of LaTeX that a
-    class, a .sty or a conditional can change, so it never decides alone."""
+    shares, and no other caption printed under that number. An equation's printed label line is matched symbol by
+    symbol in devkit.printed.unprinted (#889), which cite-check calls; here it is never confirmed. The source's own
+    numbering is a reading of LaTeX that a class, a .sty or a conditional can change, so it never decides alone."""
     if src.printed is None:
         return src.no_pdf
+    if env.kind == "Eq.":
+        return "an equation's label is confirmed only by devkit.printed.unprinted"
     m = ENV_LOCATOR.match(locator.strip())
     number = (m.group(2) if m else env.numbers[0] if len(env.numbers) == 1 else "").upper()
     alike = [e for e in src.envs if e.kind == env.kind and e is not env]
-    if env.kind == "Eq.":
-        rows = [r[0] for r in env.rows if r]
-        others = [r[0] for e in alike for r in e.rows if r]
-        if number and any(src.printed.labelled(number, r, others + [x for x in rows if x != r]) for r in rows):
-            return ""
-        return f"{src.printed.url} prints no one line labelled ({number}) that holds this equation whole"
     printed = _printed_as(src, env, alike)
     if printed == {number} and not any(number in _printed_as(src, e, [x for x in alike if x is not e] + [env])
                                        for e in alike):  # fmt: skip

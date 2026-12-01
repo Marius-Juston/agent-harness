@@ -9,14 +9,16 @@ with a note to read the number off the rendered page (`dev lit read <id> --page 
 
 `dev lit read <id> --section 'Theorem 1'` (read_statement), `--find` (devkit.litfind) and cite-check (devkit.citecheck,
 through `source`) find a statement by the paper's number this way, and cite-check holds a quote at a table, equation
-or algorithm to the LaTeX cells only when the PDF confirms the source's number (eprint.unprinted).
+or algorithm to the LaTeX cells only when the PDF confirms the source's number (unprinted).
 """
 
 import contextlib
+import functools
 import hashlib
 import itertools
 import json
 import re
+import unicodedata
 
 from devkit import eprint, fulltext, lit, netsafe, pdfpage
 
@@ -49,6 +51,96 @@ def source(c: lit.Client, ident: str) -> tuple[eprint.Source | None, str]:
     if src is not None:
         src.printed, src.no_pdf = pages(c, ident)
     return src, why
+
+
+def unprinted(src: eprint.Source, env: eprint.Env, locator: str) -> str:
+    """Why the paper's PDF does not confirm that `env` is what `locator` names, '' when it does (unprinted).
+    An equation: its label '(3)' ending one printed line, the only such line on its page, that prints the source's
+    rendering of one of its rows symbol by symbol and in order (typeset), and no other equation's (#889)."""
+    if env.kind != "Eq." or src.printed is None:
+        return eprint.unprinted(src, env, locator)
+    m = eprint.ENV_LOCATOR.match(locator.strip())
+    number = m.group(2) if m else env.numbers[0] if len(env.numbers) == 1 else ""
+    rows = [r[0] for r in env.rows if r]
+    others = [r[0] for e in src.envs if e.kind == "Eq." and e is not env for r in e.rows if r]
+    if number and labelled(src.printed, number, rows, others):
+        return ""
+    return (f"{src.printed.url} prints no one line labelled ({number}) that holds this equation's symbols in order "
+            "and no other equation's")  # fmt: skip
+
+
+def labelled(printed: fulltext.Printed, number: str, rows: list[str], others: list[str]) -> int:
+    """The page of the one printed line ending with the label '(number)' that prints exactly one of `rows` (an
+    equation's, as the source renders them) and none of `others` (every other equation's rows), when no other line
+    on that page ends with that label; else 0. Two equations alike in every symbol, the never-typeset `\\iffull` one
+    among them, thus confirm neither."""
+    label = f"({number})".casefold()
+    lines = [
+        (page, line[: -len(label)])
+        for page, text in enumerate(printed.pages, 1)
+        for line in (x.rstrip() for x in text.splitlines())
+        if line.casefold().endswith(label) and line[: -len(label)][-1:] in ("", " ", "\t")  # not 'f(1)'
+    ]
+    hits = [(page, body) for page, body in lines if any(typeset(r, body) for r in rows)]
+    if len(hits) != 1:
+        return 0
+    page, body = hits[0]
+    alone = sum(p == page for p, _ in lines) == 1
+    return page if alone and sum(typeset(r, body) for r in rows + others) == 1 else 0
+
+
+SCRIPT_MAX = 12  # characters of a superscript the PDF may print before the subscript beside it ('V ∞ −∞' for V_-∞^∞)
+TYPESET_MAX = 250  # characters of a printed line past which an equation is not compared (the matcher recurses)
+# a symbol as a PDF's text layer spells it -> as the LaTeX source renders it (\mapsto, \longrightarrow, \cong, \neq,
+# \mathbb{1}, \star, \ast, \cdots)
+GLYPHS = {"↦→": "↦", "−→": "⟶", "∼=": "≅", "̸=": "≠", "⁄=": "≠", "⊮": "1", "★": "⋆", "∗": "*", "⋯": "···"}
+# then what typeset ignores: braces, a fraction's slash, bars, spacing accents ('ˆc' for ĉ); one dash and dot each
+FLAT = str.maketrans({"′": "'", "−": "-", "–": "-", "⋅": "·"} | dict.fromkeys("{}$\\/|‖⏐ˆ˜¯˙¨´`˘ˇ", None))
+NEGATION = "̷̸⃒"  # combining slashes that negate a relation: kept (≠, ∉ decompose into them)
+
+
+def typeset(row: str, body: str) -> bool:
+    """`body` (a printed line, its label cut off) prints `row` (an equation's line as the LaTeX source renders it,
+    'V_-∞^∞(f')') symbol by symbol in the same order, but for what the two text forms cannot both hold: spaces,
+    braces, bars ('‖x‖' renders as 'x', '|x|' as '⏐x⏐'), the slash of a fraction (printed as a stacked '2 c') and
+    trailing punctuation; and with a superscript printed before the subscript it shares a base with ('V ∞ −∞',
+    'f ′ i'), as a text layer reads them. `_` and `^` in `row` mark scripts; a `_` may also be printed as itself
+    ('step_num'). A line under fulltext.LABELLED_MIN characters is too short to tell one equation from another."""
+    s, t = _flat(row).replace("'", "^'"), _flat(body)
+    bare = (s.replace("^", "").replace("_", ""), t.replace("_", ""))
+    if not fulltext.LABELLED_MIN <= len(t) <= TYPESET_MAX or sorted(bare[0]) != sorted(bare[1]):
+        return False
+
+    @functools.cache
+    def ends(i: int, j: int, end: int) -> frozenset[int]:
+        """Where in `t` a match of s[i:end] that starts at t[j] can end."""
+        if i == end:
+            return frozenset({j})
+        if s[i] == "^":
+            return ends(i + 1, j, end)
+        if s[i] != "_":
+            return ends(i + 1, j + 1, end) if t[j : j + 1] == s[i] else frozenset()
+        got = set(ends(i + 1, j, end)) | (ends(i + 1, j + 1, end) if t[j : j + 1] == "_" else set())
+        sup = s.find("^", i + 1, end)  # the superscript after this subscript, printed before it
+        if 0 < sup - i <= SCRIPT_MAX + 1:
+            for stop in range(sup + 2, min(end, sup + 1 + SCRIPT_MAX) + 1):
+                for j1 in ends(sup + 1, j, stop):
+                    for j2 in ends(i + 1, j1, sup):
+                        got |= ends(stop, j2, end)
+        return frozenset(got)
+
+    return len(t) in ends(0, 0, len(s))
+
+
+def _flat(text: str) -> str:
+    """`text` compatibility-normalised, its symbols spelt alike (GLYPHS), and what typeset ignores dropped (FLAT):
+    combining accents and spaces too, but not a negation's slash ('≠' is not '=')."""
+    for pdf, tex in GLYPHS.items():
+        text = text.replace(pdf, tex)
+    text = unicodedata.normalize("NFKD", text).translate(FLAT)
+    keep = "".join(c for c in text if not c.isspace() and unicodedata.category(c) != "Cf" and (
+        unicodedata.category(c) != "Mn" or c in NEGATION))  # fmt: skip
+    return unicodedata.normalize("NFC", keep).rstrip(".,;:")
 
 
 def placed(printed: fulltext.Printed | None, why: str, ft: fulltext.FullText, locator: str, ident: str = "<id>"

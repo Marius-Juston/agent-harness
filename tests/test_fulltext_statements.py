@@ -551,7 +551,8 @@ def test_an_equation_of_several_numbers_named_by_its_label_is_not_confirmed():
     src = eprint.parse(tex, EPRINT)
     src.printed = fulltext.Printed(PDF_URL, ["a + b = c (1)\nd + e = f (2)"])
     (env,) = src.envs
-    assert eprint.unprinted(src, env, "Eq. 1") == "" and "labelled ()" in eprint.unprinted(src, env, "eq:pair")
+    assert printed.unprinted(src, env, "Eq. 1") == "" and "labelled ()" in printed.unprinted(src, env, "eq:pair")
+    assert eprint.unprinted(src, env, "Eq. 1") != ""  # an equation's label is matched in devkit.printed alone (#889)
 
 
 def test_a_number_two_captions_print_under_is_not_confirmed():
