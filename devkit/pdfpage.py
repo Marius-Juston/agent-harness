@@ -37,7 +37,7 @@ VERSION = re.compile(r"v\d+$")
 Run = Callable[..., subprocess.CompletedProcess]
 
 
-def _limit() -> None:  # in the child, before pdftoppm reads anything
+def _limit() -> None:  # in the forked process, before pdftoppm reads anything
     import resource  # POSIX only, like the rest of devkit's process handling
 
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
