@@ -36,6 +36,7 @@ PMC_PAGE = re.compile(
 )
 
 REFUSED = (403, 202)  # the site refuses a script: a person may read it, no other client may try (#712)
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 FIGSHARE_API = "https://api.figshare.com/v2/articles/"
 FIGSHARE_FILE = re.compile(
     r"^https://(?:ndownloader\.figshare\.com|(?:[\w-]+\.)*figshare\.com/ndownloader)/files/\d+(?:[?#]|$)"
@@ -107,7 +108,8 @@ def parse_figshare(body: str) -> tuple[str, list[str]]:
     that is only a link elsewhere is skipped: figshare does not hold it."""
     data = json.loads(body)
     if data.get("is_embargoed"):
-        return str(data.get("embargo_date") or "an unstated date"), []
+        date = data.get("embargo_date")  # untrusted: echoed into the cache and the output only as a bare date
+        return date if isinstance(date, str) and DATE.fullmatch(date) else "an unstated date", []
     files = [f for f in data.get("files") or [] if isinstance(f, dict) and not f.get("is_link_only")]
     files.sort(key=lambda f: f.get("mimetype") != "application/pdf")
     return "", [u for f in files if isinstance(u := f.get("download_url"), str) and FIGSHARE_FILE.match(u)]

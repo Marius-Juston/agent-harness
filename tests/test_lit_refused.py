@@ -3,6 +3,7 @@ a person to read in their own browser, and never asked again by any route; a fig
 API, which names an embargo. No network: every answer is scripted here."""
 
 import json
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,10 @@ EMBARGOED = {"id": 30137704, "is_embargoed": True, "embargo_date": "2027-01-16",
 FILE = "https://ndownloader.figshare.com/files/72073348"
 OPEN = {"id": 20624859, "is_embargoed": False, "embargo_date": None, "download_disabled": False,
         "files": [{"id": 1, "name": "data.zip", "is_link_only": True, "download_url": "https://elsewhere.example.org/d"},
+                  {"id": 3, "name": "mirror.pdf", "is_link_only": False, "mimetype": "application/pdf",
+                   "download_url": "https://elsewhere.example.org/mirror.pdf"},
+                  {"id": 4, "name": "link.pdf", "is_link_only": True, "mimetype": "application/pdf",
+                   "download_url": "https://ndownloader.figshare.com/files/9"},
                   {"id": 2, "name": "data.csv", "is_link_only": False, "mimetype": "text/csv",
                    "download_url": "https://ndownloader.figshare.com/files/72073347"},
                   {"id": 72073348, "name": "aam.pdf", "is_link_only": False, "mimetype": "application/pdf",
@@ -46,7 +51,7 @@ def test_a_403_or_202_is_named_refused_for_a_person_and_never_asked_again(tmp_pa
     assert ft is None
     assert f"{page}: refused by the site (HTTP {code}); a person may read it in their own browser" in why
     assert calls.count(page) == 1  # no retry, not even the one a transient answer gets
-    assert [u for u in calls if u.startswith("https://journal.example.org")] == [page]
+    assert [u for u in calls if urllib.parse.urlsplit(u).hostname == "journal.example.org"] == [page]
     assert c.full_text("10.1000/r") == (None, why) and calls.count(page) == 1  # cached as a definite answer
 
 
@@ -124,8 +129,14 @@ def test_a_figshare_record_that_does_not_parse_is_named(tmp_path):
     assert ft is None and f"{API}: unreadable figshare record" in why
 
 
-def test_an_embargo_without_a_date_still_says_embargoed():
-    assert oa.parse_figshare(json.dumps({"is_embargoed": True})) == ("an unstated date", [])
+def test_only_files_figshare_holds_and_serves_itself_are_kept_pdf_first():
+    """An off-host URL that is not link-only, and a figshare URL that is link-only, are each dropped on their own."""
+    assert oa.parse_figshare(json.dumps(OPEN)) == ("", [FILE, "https://ndownloader.figshare.com/files/72073347"])
+
+
+@pytest.mark.parametrize("date", [None, "", "soon", "2027-01-16; see https://x.example.org", "x" * 5000, 20270116])
+def test_an_embargo_without_a_well_formed_date_still_says_embargoed_and_echoes_nothing_else(date):
+    assert oa.parse_figshare(json.dumps({"is_embargoed": True, "embargo_date": date})) == ("an unstated date", [])
 
 
 # ---- the agents' rule ----
@@ -136,9 +147,23 @@ def test_the_researcher_and_the_research_skill_never_open_a_refused_copy_by_anot
     """#712: a researcher opened an SSRN page in the Playwright browser after SSRN refused dev lit. The rule names the
     words dev lit prints, every client, and the owner as the one who reads it."""
     text = " ".join((Path(__file__).parents[1] / "plugins/harness-ops" / rel).read_text().split())
-    at = text.index("`dev lit read` call")
-    rule = text[at - 30 : at + 200]
+    at = text.index('"refused by the site"')
+    rule = text[max(at - 80, 0) : at + 200]
     assert '"refused by the site"' in rule and "never" in rule.lower()
     assert all(w in rule for w in ("Playwright MCP", "WebFetch", "any client", "URL", "owner"))
     _, why, _ = oa.read_copy(lambda src, url: (403, b""), "fulltext", "https://x.example.org/p", "", lambda url: None)
     assert "refused by the site" in why
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Wikipedia only to orient",
+        "Report a `note:` (skipped source) that matters",
+        "Never invent** a source, author, venue, year or number",
+    ],
+)
+def test_a_word_budget_trim_keeps_the_researchers_source_rules(rule):
+    """#712 review: a trim to fit researcher.md's word budget deleted these three rules, stated nowhere else."""
+    text = " ".join((Path(__file__).parents[1] / "plugins/harness-ops/agents/researcher.md").read_text().split())
+    assert rule in text
