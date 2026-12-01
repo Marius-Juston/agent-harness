@@ -487,29 +487,33 @@ class Printed:
     url: str
     pages: list[str]
 
-    def places(self, kind: str, words: str) -> list[tuple[str, int, int]]:
-        """(number, page, where on the page) of each place the PDF prints a `kind` heading ('Theorem') whose item
-        opens with `words` within WINDOW characters, with no other heading between; [] when `words` is ''. A heading
-        starts a line and ends its number with '.', ':', '(' or the line ('Theorem 1 we let' is a reference)."""
+    def places(self, kind: str, words: str, lead: str) -> list[tuple[str, int, int]]:
+        """(number, page, where on the page) of each place the PDF prints a `kind` heading ('Theorem') right before
+        its item: the heading starts a line, ends its number with '.', ':', '(' or the line ('Theorem 1 we let' is a
+        reference), and the item starts at once with `lead` (its first plain words), after only that punctuation and
+        a parenthesised title ('Theorem 1 (Bound).'); then its own `words` follow within WINDOW characters with no
+        heading, nor a split or hidden one ('Theorem' / '2.'), between. A reference ending a sentence ('Theorem 1. We
+        now turn ...') opens with other words. [] when `words` or `lead` is ''."""
         word = PRINTED_KINDS.get(kind.casefold(), re.escape(kind.casefold()))
-        want, head = normalise(words), re.compile(rf"{LINE}(?:{word}){PRINTED_NUMBER}")
+        want, first, head = normalise(words), normalise(lead), re.compile(rf"{LINE}(?:{word}){PRINTED_NUMBER}")
         found: list[tuple[str, int, int]] = []
         for page, text in enumerate(self.pages, 1):
             flat = normalise("".join(LINE + line + "\n" for line in text.splitlines()))
             keep = [i for i, ch in enumerate(flat) if ch != LINE]  # the words are found across line starts
             prose = "".join(flat[i] for i in keep)
-            at = prose.find(want) if want else -1
+            at = prose.find(want) if want and first else -1
             while at >= 0:
                 start = keep[at]
                 heads = [m for m in ANY_HEAD.finditer(flat, max(0, start - WINDOW), start) if _heading(flat, m, start)]
-                if heads and head.fullmatch(heads[-1][0]) and start - heads[-1].end() <= WINDOW:
-                    found.append((heads[-1][1].upper(), page, heads[-1].start()))
+                h = heads[-1] if heads else None
+                if h and head.fullmatch(h[0]) and start - h.end() <= WINDOW and _opens(flat, h.end(), start, first):
+                    found.append((h[1].upper(), page, h.start()))
                 at = prose.find(want, at + 1)
         return list(dict.fromkeys(found))
 
-    def numbers(self, kind: str, words: str) -> list[tuple[str, int]]:
+    def numbers(self, kind: str, words: str, lead: str) -> list[tuple[str, int]]:
         """(number, page) of each place `places` finds."""
-        return list(dict.fromkeys((n, page) for n, page, _ in self.places(kind, words)))
+        return list(dict.fromkeys((n, page) for n, page, _ in self.places(kind, words, lead)))
 
     def labelled(self, number: str, content: str, others: list[str]) -> int:
         """The page of the one line that ends with the equation label '(number)' and holds `content` (an equation's
@@ -536,6 +540,31 @@ def _heading(flat: str, m: re.Match, before: int) -> bool:
     return m.end() <= before and (
         after in (".", ":", "(", LINE, "") or (m[0][1:].startswith("algorithm") and after.isalpha())
     )
+
+
+# what may sit between a heading's number and its item: its punctuation and a title, '(Johnson & Zhang (2013))' too
+TITLE = re.compile(r"[.:]?(?:\((?:[^()]|\([^()]*\))*\)[.:]?)?")
+# a heading's word with a number starting a line, or split from it by a line break: a hidden or split heading leaves
+# one; mid-line ('Suppose that Assumption 1 holds') it is the item's own reference
+HEAD_WORD = re.compile(rf"{LINE}(?:{'|'.join(PRINTED_KINDS.values())}){LINE}?(?:[a-z]\.)?\d")
+
+
+def _opens(flat: str, end: int, start: int, first: str) -> bool:
+    """The item opens right after a heading's number (which ends at `end`) with `first`, after only TITLE and line
+    breaks, and no heading word sits between it and its words at `start`."""
+    rest = flat[end : end + WINDOW + len(first)].replace(LINE, "")
+    title = TITLE.match(rest)
+    return rest[title.end() if title else 0 :].startswith(first) and not HEAD_WORD.search(flat, end, start)
+
+
+def lead(text: str, most: int = 2) -> str:
+    """The plain words `text` (a statement or a caption) starts with, up to `most`: '' when it opens with math."""
+    words = []
+    for word in text.split()[:most]:
+        if not PLAIN_WORD.fullmatch(word):
+            break
+        words.append(word)
+    return " ".join(words)
 
 
 def from_text(text: str, url: str, kind: str = "text") -> FullText:

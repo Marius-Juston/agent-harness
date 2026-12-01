@@ -91,7 +91,7 @@ def paper(printed: fulltext.Printed, kind: str, heads: list[tuple[str, str]]) ->
     texts = [t for _, t in heads]
     hits: dict[int, tuple[str, int, int]] = {}
     for i, (_, t) in enumerate(heads):
-        got = printed.places(kind, fulltext.opening(t, texts[:i] + texts[i + 1 :], most=8))
+        got = printed.places(kind, fulltext.opening(t, texts[:i] + texts[i + 1 :], most=8), fulltext.lead(t))
         if got and len({n for n, _, _ in got}) == 1:
             hits[i] = got[0]
     taken = [n for n, _, _ in hits.values()]

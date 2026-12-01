@@ -686,4 +686,5 @@ def unprinted(src: Source, env: Env, locator: str) -> str:
 def _printed_as(src: Source, env: Env, alike: list[Env]) -> set[str]:
     """The numbers the PDF prints `env`'s caption under (fulltext.Printed.numbers), its words its own among `alike`."""
     words = fulltext.opening(env.caption, [e.caption for e in alike], least=2)
-    return {n for n, _ in src.printed.numbers(env.kind, words)} if src.printed and words else set()
+    lead = fulltext.lead(env.caption)
+    return {n for n, _ in src.printed.numbers(env.kind, words, lead)} if src.printed and words else set()

@@ -142,39 +142,57 @@ def test_opening_words_are_a_run_of_prose_no_peer_holds():
 
 def test_the_pdf_prints_each_huster_statement_under_its_own_number():
     pr = huster_pdf()
-    assert pr.numbers("Theorem", "be a scalar-valued function") == [("1", 7)]
-    assert pr.numbers("Lemma", "is eventually constant. For the ReLU") == [("2", 7)]  # across a line break
-    assert pr.numbers("Definition", "be called eventually constant if") == [("5", 6)]  # 'Deﬁnition', a ligature
-    assert pr.numbers("Proposition", "There exists a") == [("1", 2)]  # page 3's line-start mention is no heading
-    assert pr.numbers("Lemma", "be a scalar-valued function") == []  # Theorem 1's words: no Lemma heading before
-    assert pr.numbers("Theorem", "") == []
+    assert pr.numbers("Theorem", "be a scalar-valued function", "Let") == [("1", 7)]
+    assert pr.numbers("Lemma", "is eventually constant. For the ReLU", "Let") == [("2", 7)]  # across a line break
+    assert pr.numbers("Definition", "be called eventually constant if", "Let a") == [("5", 6)]  # 'Deﬁnition'
+    assert pr.numbers("Proposition", "There exists a", "Let") == [("1", 2)]  # page 3's line-start mention: none
+    assert pr.numbers("Lemma", "be a scalar-valued function", "Let") == []  # Theorem 1's words: no Lemma before
+    assert pr.numbers("Theorem", "", "Let") == [] and pr.numbers("Theorem", "be a scalar-valued function", "") == []
+    assert pr.numbers("Theorem", "be a scalar-valued function", "Assume") == []  # it opens otherwise
+
+
+WORDS, LEAD = "be a prime above two always", "Let x"
 
 
 @pytest.mark.parametrize(
     ("page", "want"),
     [
         ("Theorem 2. Let x be a prime above two always.", [("2", 1)]),
-        ("Theorem A.3 (Bound). Let x be a prime above two always.", [("A.3", 1)]),
+        ("Theorem A.3 (Bound). Let x be a prime above two always.", [("A.3", 1)]),  # a titled heading
+        ("Theorem 2.\nLet x be a\nprime above two always.", [("2", 1)]),  # its words wrap to the next lines
+        ("Theorem 2: Let\nx be a prime above two always.", [("2", 1)]),
         ("as Theorem 3 shows. Let x be a prime above two always.", []),  # a reference mid-line
         ("Theorem 2. Some other statement.\nLemma 4. Let x be a prime above two always.", []),  # another between
-        ("Theorem 2 (see\nTheorem 1) Let x be a prime above two always.", [("2", 1)]),  # 'Theorem 1)' is a reference
+        ("Theorem 2 (see\nTheorem 1) Let x be a prime above two always.", []),  # a heading word in its title
         ("Theorem 2.\n" + "filler words here " * 40 + "Let x be a prime above two always.", []),  # past WINDOW
         ("Theorem. Let x be a prime above two always.", []),  # unnumbered
+        # #887 new-cycle round 2: a reference that ends a sentence, before a heading the text layer splits
+        ("shown after\nTheorem 1. We now turn to graphs.\nTheorem\n2. Let x be a prime above two always.", []),
+        ("Theorem 1. We now turn to graphs. Let x be a prime above two always.", []),  # opens with other words
     ],
 )
-def test_a_printed_number_is_the_heading_starting_a_line_nearest_before_the_words(page, want):
-    assert fulltext.Printed(PDF_URL, [page]).numbers("Theorem", "be a prime above two always") == want
+def test_a_printed_number_is_the_heading_its_item_opens_right_after(page, want):
+    assert fulltext.Printed(PDF_URL, [page]).numbers("Theorem", WORDS, LEAD) == want
+
+
+def test_a_lemma_reference_ending_a_sentence_is_no_heading():
+    page = "We recall the bound of\nLemma 3: it is tight.\nLemma\n4. Let x be a prime above two always."
+    assert fulltext.Printed(PDF_URL, [page]).numbers("Lemma", WORDS, LEAD) == []
 
 
 def test_figures_and_tables_print_abbreviated_and_an_equation_by_its_label():
     pr = fulltext.Printed(PDF_URL, ["Fig. 2. The absolute value function (left)\nTable 1: Scores on two test sets.\n"
                                     "score(q) = 1/n sum s_i (1)\nscore(q) alone\nx = y (2)\nx = y (2)"])  # fmt: skip
-    assert pr.numbers("Figure", "The absolute value function") == [("2", 1)]
-    assert pr.numbers("Table", "Scores on two test sets.") == [("1", 1)]
+    assert pr.numbers("Figure", "The absolute value function", "The absolute") == [("2", 1)]
+    assert pr.numbers("Table", "Scores on two test sets.", "Scores on") == [("1", 1)]
     assert pr.labelled("1", "score(q) = 1/n sum s_i", []) == 1 and pr.labelled("2", "score(q) = 1/n sum s_i", []) == 0
     assert pr.labelled("1", "score(q) = 1/n sum s_i", ["sum s_i"]) == 0  # another equation fits that line too
     assert pr.labelled("1", "s_i", []) == 0  # too short to tell one equation from another
     assert pr.labelled("2", "x = y", []) == 0  # two lines print it: neither is its alone
+
+
+def test_lead_is_the_plain_words_an_item_starts_with():
+    assert [fulltext.lead(x) for x in ("Let f\\in X be", "Let a function f", "$x$ is", "")] == ["Let", "Let a", "", ""]
 
 
 # ---- the paper's number: confirmed on the PDF, or the HTML's with a note ----
@@ -447,14 +465,39 @@ SPLIT = (
 )
 
 
-@pytest.mark.parametrize("t1", [T1_WORDS, "$x^2 + y^2 = z^2$ for all integers"])  # the true Theorem 1 opens with math
-def test_a_line_start_reference_never_stands_in_for_a_hidden_heading(t1):
+# round 2: a reference that ends a sentence ('Theorem 1. We now turn ...') before the split heading
+ENDS = (
+    "Theorem 1. {t1}\nThe constant is sharp, as shown after\nTheorem 1. We now turn to graphs.\nTheorem\n2. " + T2_WORDS
+)
+MATH = "\\frac{a}{b}\\leq c \\cdot d^{2} for all integers"  # the true Theorem 1 opens with math
+
+
+@pytest.mark.parametrize(("t1", "page"), [(T1_WORDS, SPLIT), (MATH, SPLIT), (T1_WORDS, ENDS), (MATH, ENDS)])
+def test_a_line_start_reference_never_stands_in_for_a_hidden_heading(t1, page):
     ft = outline(("Theorem 1", t1), ("Theorem 2", T2_WORDS))
-    pr = fulltext.Printed(PDF_URL, [SPLIT.format(t1=t1)])
+    pr = fulltext.Printed(PDF_URL, [page.format(t1=t1)])
     head, note = printed.placed(pr, "", ft, "Theorem 2", ID)
     assert head == "Theorem 2" and "cite" not in note.split(":")[0] and "--page N" in note
     head, note = printed.placed(pr, "", ft, "Theorem 1", ID)
     assert head == "Theorem 1" and "Theorem 2" not in note
+
+
+def test_a_lone_lemma_after_a_reference_is_not_confirmed():
+    pr = fulltext.Printed(PDF_URL, ["We recall the bound of\nLemma 3: it is tight.\nLemma\n4. " + T2_WORDS])
+    head, note = printed.placed(pr, "", outline(("Lemma 4", T2_WORDS)), "Lemma 4", ID)
+    assert head == "Lemma 4" and "--page N" in note and "cite" not in note.split(":")[0]
+
+
+def test_words_printed_under_two_numbers_confirm_neither():
+    pr = fulltext.Printed(PDF_URL, [f"Theorem 1. {T2_WORDS}\nTheorem 3. {T2_WORDS}"])
+    assert printed.paper(pr, "Theorem", [("Theorem 2", T2_WORDS)]) == {}
+
+
+def test_a_statement_restated_later_is_ordered_by_its_first_print():
+    """The PDF restates Theorem 1 after Theorem 2 (the HTML once): Theorem 1's first print keeps the order."""
+    pr = fulltext.Printed(PDF_URL, [f"Theorem 1. {T1_WORDS}\nTheorem 2. {T2_WORDS}\nTheorem 1 (restated). {T1_WORDS}"])
+    ft = outline(("Theorem 1", T1_WORDS), ("Theorem 2", T2_WORDS))
+    assert printed.paper(pr, "Theorem", list(ft.sections)) == {0: ("1", 1), 1: ("2", 1)}
 
 
 @pytest.mark.parametrize(
@@ -499,6 +542,15 @@ def test_an_equation_another_equation_could_be_is_not_confirmed():
     c = citecheck.Claim(Path("n.md"), 1, f"https://arxiv.org/abs/{ID}", ID, "Eq. 1", "y ≤ 2k + 7", "y", frozenset())
     problems, notes, _ = citecheck.check_quotes([c], lambda _id: (ft, ""), sources=lambda _id: (src, ""))
     assert problems == [] and "prints no one line labelled (1)" in notes[0]
+
+
+def test_an_equation_of_several_numbers_named_by_its_label_is_not_confirmed():
+    """A \\label key names the whole align, not one of its numbers: no label line can confirm it."""
+    tex = "\\begin{document}\\begin{align}a + b = c \\label{eq:pair} \\\\ d + e = f\\end{align}\\end{document}"
+    src = eprint.parse(tex, EPRINT)
+    src.printed = fulltext.Printed(PDF_URL, ["a + b = c (1)\nd + e = f (2)"])
+    (env,) = src.envs
+    assert eprint.unprinted(src, env, "Eq. 1") == "" and "labelled ()" in eprint.unprinted(src, env, "eq:pair")
 
 
 def test_a_number_two_captions_print_under_is_not_confirmed():
