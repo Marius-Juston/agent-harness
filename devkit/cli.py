@@ -30,6 +30,7 @@ from devkit import (
     gate,
     handoff,
     lit,
+    litfind,
     mutants,
     pdfpage,
     prtext,
@@ -368,6 +369,10 @@ def build() -> Parser:
     x.add_argument(
         "--page", type=int, default=0, help="page N of the PDF as a PNG under .scratch/ (its path printed) to Read: "
         "a figure, or a PDF-only paper's math (#700)"
+    )  # fmt: skip
+    x.add_argument(
+        "--find", action="append", default=[], metavar="QUOTE", help="check a quote (repeatable) with cite-check's "
+        "matching against what the read holds: found with its section and context, or not found (exit 1) (#862)"
     )  # fmt: skip
     for name, what in (("refs", "the works it cites (backward)"), ("cited-by", "the works citing it (forward)")):
         x = ls.add_parser(
@@ -874,7 +879,15 @@ def run_lit(a: argparse.Namespace) -> int:
         elif a.sub == "read" and a.page:
             if a.source or a.section:
                 raise ValueError("--page renders a whole page: it takes no --section or --source")
+            if a.find:
+                code, text = litfind.page(lit.client(), a.id, a.find, a.page)
+                print(text)
+                return code
             code, text = pdfpage.read(lit.client(), a.id, a.page, root() / pdfpage.OUT_DIR)
+            print(text)
+            return code
+        elif a.sub == "read" and a.find:
+            code, text = (litfind.source if a.source else litfind.paper)(lit.client(), a.id, a.find, a.section)
             print(text)
             return code
         elif a.sub == "read":
