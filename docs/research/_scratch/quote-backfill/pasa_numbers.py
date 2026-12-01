@@ -14,8 +14,10 @@ T7 = {
 }
 # PaSa Table 5 (RealScholarQuery): recall@20, recall@50, recall@100.
 T5 = {"Google with GPT-4o": (0.2020, 0.2573, 0.2946), "PaSa-7b": (0.5798, 0.6563, 0.6929)}
-# SPAR Table 5 (RefChain ablation): recall without and with RefChain.
+# SPAR Table 5 (RefChain ablation): recall after the relevance filter, without and with RefChain.
 SPAR_T5 = {"AutoScholar": (0.41, 0.44), "SPARBench": (0.13, 0.15)}
+# SPAR Table 5: raw recall, over every retrieved document before the filter, without and with RefChain.
+SPAR_T5_RAW = {"AutoScholar": (0.58, 0.77), "SPARBench": (0.26, 0.31)}
 # SPAR Table 1 (SPARBench recall): PaSa as run by SPAR's authors, and Google restricted to arXiv.
 SPAR_T1 = {"PaSa": 0.1009, "Google-ArXiv": 0.2800, "SPAR": 0.3103}
 
@@ -40,7 +42,17 @@ def main() -> None:
             f"SPAR T5 {ds} RefChain recall: {without:.2f} -> {with_:.2f}, "
             f"{100 * (with_ - without):+.0f} points, {100 * (with_ - without) / without:+.2f}% relative"
         )
-    print(f"SPAR T1 SPARBench recall: {SPAR_T1}")
+    for ds, (without, with_) in SPAR_T5_RAW.items():
+        print(f"SPAR T5 {ds} RefChain raw recall: {without:.2f} -> {with_:.2f}, {100 * (with_ - without):+.0f} points")
+    final = [100 * (b - a) for a, b in SPAR_T5.values()]
+    final += [100 * (r["PaSa-7b"][2] - r["w/o Expand"][2]) for r in T7.values()]
+    candidate = [100 * (b - a) for a, b in SPAR_T5_RAW.values()]
+    candidate += [100 * (r["PaSa-7b"][0] - r["w/o Expand"][0]) for r in T7.values()]
+    print(f"range, recall after each system's filter: {min(final):+.0f} to {max(final):+.0f} points")
+    print(
+        f"range, candidate recall before it (PaSa crawler, SPAR raw): {min(candidate):+.0f} to {max(candidate):+.0f} points"
+    )
+    print(f"SPAR T1 SPARBench recall (copied cells, nothing computed): {SPAR_T1}")
 
 
 if __name__ == "__main__":
