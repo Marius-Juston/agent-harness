@@ -123,9 +123,12 @@ KEY_HEADERS = {"x-api-key", "authorization"}
 
 
 class KeepKeysOnHost(netsafe.HttpOnlyRedirects):
-    """A redirect to another host does not take the key header with it (urllib copies every header by default)."""
+    """A redirect to another host does not take the key header with it (urllib copies every header by default); one
+    to a host whose terms forbid automated access (oa.forbidden, #857) is answered 451 without being followed."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if why := oa.forbidden(newurl):
+            raise urllib.error.HTTPError(newurl, 451, f"redirect: {why}", headers, None)
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
             for store in (new.headers, new.unredirected_hdrs):

@@ -4,6 +4,8 @@ fulltext's PDF subprocess, and check the quote in its approximate sections, as f
 forbid automated access (tdm-compliance.md section 8) is never fetched; a refusal is unreachable, never retried
 (oa.blocked, #872). No network: every answer is scripted here."""
 
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -168,7 +170,7 @@ def note(tmp_path: Path, quote: str, locator: str, url: str = AUTHOR) -> Path:
 def run_default(tmp_path, monkeypatch, path: Path, answers: dict, lenient: bool = False):
     """check_notes over the production path: texts left default, so the PDF comes from lit.client()'s full_text."""
     monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
-    monkeypatch.setattr(citecheck, "_get", lambda url, timeout=20: (200, {}, ""))
+    monkeypatch.setattr(citecheck, "_check_one", lambda url: {"ok": True})  # the link checks are not under test
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.setattr(citecheck.receipts, "load", lambda keys: None)
     c, calls = client(tmp_path / "lit", answers)
@@ -221,3 +223,70 @@ def test_a_page_on_a_forbidden_host_is_never_fetched_either(tmp_path):
     c, calls = client(tmp_path, {wiley: (200, "<p>words</p>")})
     ft, why = citecheck.page_text(c, wiley)
     assert ft is None and calls == [] and "terms" in why
+
+
+# ---- a PDF that is no paper: the `not-a-paper` tag ----
+
+LICENCE = "https://library.example.edu/licences/open-licence-2026.pdf"
+TERMS = ["Licence Agreement", "Authorized Users may use the Licensed Materials for text and data mining."]
+
+
+def test_a_tagged_pdf_link_is_a_document_checked_like_a_page_not_a_paper():
+    text = (
+        f'- "Authorized Users may use the Licensed Materials" (SOURCED, [Licence]({LICENCE}), 2026, `not-a-paper`).\n'
+    )
+    assert claims(text) == []
+    assert [c.url for c in citecheck.claims(Path("n.md"), text, pages=True)] == [LICENCE]
+
+
+@pytest.mark.parametrize("paper", ["https://doi.org/10.1000/x", "https://arxiv.org/abs/2101.09077v1"])
+@pytest.mark.parametrize("tail", ["`not-a-paper`", f"[copy]({AUTHOR}), `not-a-paper`"])
+def test_the_tag_on_a_citation_naming_a_doi_or_arxiv_id_is_refused(tmp_path, monkeypatch, paper, tail):
+    """The tag cannot let a paper skip the paper rules, on its own part of the citation or on a PDF copy beside it."""
+    (tmp_path / "lit").mkdir()
+    path = tmp_path / "n.md"
+    path.write_text(f'# x\n\n- "Operators ignored 41 of 60 alarms" (SOURCED, [T]({paper}), Doe 2019, §2; {tail}).\n')
+    assert citecheck.claims(path, path.read_text(), pages=True) == []  # never a document claim
+    problems, _, _ = run_default(tmp_path, monkeypatch, path, {})
+    assert any("drop the tag" in p for p in problems), problems
+
+
+def document_note(tmp_path: Path, quote: str) -> Path:
+    path = tmp_path / "n.md"
+    path.write_text(f'# x\n\n- Mining is allowed: "{quote}" (SOURCED, [Licence]({LICENCE}), 2026, `not-a-paper`).\n')
+    return path
+
+
+def test_a_document_quote_needs_no_locator_or_against_line_and_is_checked_in_the_pdf(tmp_path, monkeypatch):
+    (tmp_path / "lit").mkdir()
+    path = document_note(tmp_path, "Authorized Users may use the Licensed Materials for text and data mining")
+    problems, notes, calls = run_default(tmp_path, monkeypatch, path, {LICENCE: (200, pdf_bytes(TERMS))})
+    assert problems == [] and calls == [LICENCE], (problems, notes)
+    path = document_note(tmp_path, "Authorized Users may never use the Licensed Materials for mining")
+    problems, _, calls = run_default(tmp_path, monkeypatch, path, {LICENCE: (200, pdf_bytes(TERMS))})
+    assert any("quote not in the page" in p for p in problems), problems
+    assert calls == []  # cached: a short document is still a document
+
+
+def test_a_refused_document_is_a_note_and_one_on_a_forbidden_host_is_never_fetched(tmp_path, monkeypatch):
+    (tmp_path / "lit").mkdir()
+    path = document_note(tmp_path, "Authorized Users may use the Licensed Materials for text and data mining")
+    problems, notes, _ = run_default(tmp_path, monkeypatch, path, {LICENCE: (403, b"")})
+    assert problems == [] and any("could not be read" in n and "HTTP 403" in n for n in notes), notes
+    c, calls = client(tmp_path / "w", {})
+    ft, why = citecheck.page_text(c, "https://www.sciencedirect.com/x/terms.pdf")
+    assert ft is None and calls == [] and "terms forbid" in why
+
+
+# ---- a redirect hop to a forbidden host ----
+
+
+@pytest.mark.parametrize("target", ["https://onlinelibrary.wiley.com/doi/pdf/1", "https://dl.acm.org/doi/pdf/1"])
+def test_a_redirect_to_a_forbidden_host_is_answered_451_and_never_followed(target):
+    handler = lit.KeepKeysOnHost(resolve=lambda host: ["93.184.216.34"])
+    req = urllib.request.Request("https://people.example.edu/a.pdf")
+    with pytest.raises(urllib.error.HTTPError) as err:
+        handler.redirect_request(req, None, 302, "Found", {}, target)
+    assert err.value.code == 451 and "terms forbid" in str(err.value.reason)
+    allowed = handler.redirect_request(req, None, 302, "Found", {}, "https://people.example.edu/b.pdf")
+    assert allowed is not None and allowed.full_url == "https://people.example.edu/b.pdf"

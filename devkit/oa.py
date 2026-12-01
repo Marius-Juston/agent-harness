@@ -163,12 +163,13 @@ def read_copy(
     url: str,
     text: str,
     refused: Callable[[str], str | None],
+    least: int = fulltext.MIN_WORDS,
 ) -> tuple[fulltext.FullText | None, str, list[Copy]]:
     """(the full text of one candidate copy, else None and why not, and for a landing page the copies its meta tags
     name, to try next). `text` already in hand is read as is; else `url` is fetched through `fetch(bucket, url)`
     (lit's shared buckets) unless its host's terms forbid it (forbidden, #857) or `refused(url)` (netsafe.refused:
     its scheme, or a private host, #746) says why not.
-    A PDF, Europe PMC's XML or a page under fulltext.MIN_WORDS is not a paper."""
+    A PDF, Europe PMC's XML or a page under `least` words (fulltext.MIN_WORDS) is not a paper."""
     links: list[Copy] = []
     if text:
         ft: fulltext.FullText | None = fulltext.from_text(text, url)
@@ -193,7 +194,7 @@ def read_copy(
     if ft is None:
         why = f"over {fulltext.PDF_MAX_BYTES} bytes or over {fulltext.PDF_SECONDS:.0f} s to parse"
         return None, f"{url}: unreadable PDF (broken, {why})", []
-    if ft.words() >= fulltext.MIN_WORDS:
+    if ft.words() >= least:
         return ft, "", []
     return None, f"{url}: {ft.words()} words of text, not a full paper", links
 
