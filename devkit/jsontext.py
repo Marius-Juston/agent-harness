@@ -110,9 +110,9 @@ def _insert(text: str, node: Node, items: list[tuple[str | None, Any]], st: Styl
             nl = st.newline
             return node.start + 1, node.end - 1, nl + inner + ("," + nl + inner).join(parts(": ", inner)) + nl + outer
         return node.start + 1, node.end - 1, st.comma.join(parts(st.colon, None))
-    key0, at0, first = node.members[0]
-    colon = text[LEAF.raw_decode(text, at0)[1] : first.start] if key0 is not None else st.colon
-    last_at, end = node.members[-1][1], node.members[-1][2].end
+    key, last_at, last = node.members[-1]  # the new members follow the last one, in its layout
+    colon = text[LEAF.raw_decode(text, last_at)[1] : last.start] if key is not None else st.colon
+    end = last.end
     if "\n" in text[node.start : node.end] and not text[text.rfind("\n", 0, last_at) + 1 : last_at].strip():
         indent = _indent(text, last_at)
         return end, end, "," + st.newline + indent + ("," + st.newline + indent).join(parts(colon, indent))

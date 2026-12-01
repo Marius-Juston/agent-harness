@@ -100,6 +100,8 @@ def test_a_scalar_python_holds_equal_but_json_writes_differently_is_still_replac
         ),
         # mixed separators: the spaced ones win
         ('{"a":[1,2], "b": []}', {"a": [1, 2], "b": [3, 4]}, '{"a":[1,2], "b": [3, 4]}'),
+        # a new key takes the separators of the member it follows
+        ('{"a": 1, "b":2}', {"a": 1, "b": 2, "c": 3}, '{"a": 1, "b":2, "c":3}'),
         # non-ASCII written as the file writes it: raw beside a raw character, escaped only in an all-escaped file
         (
             '{"e": "é", "f": "\\u00e9", "g": []}',
@@ -109,7 +111,16 @@ def test_a_scalar_python_holds_equal_but_json_writes_differently_is_still_replac
         ('{"g": []}', {"g": ["ü"]}, '{"g": ["ü"]}'),
         ('{"f": "\\u00e9", "g": []}', {"f": "é", "g": ["ü"]}, '{"f": "\\u00e9", "g": ["\\u00fc"]}'),
     ],
-    ids=["empty-last-line", "wrapped-array", "inline-object", "mixed-separators", "raw", "plain-ascii", "escaped"],
+    ids=[
+        "empty-last-line",
+        "wrapped-array",
+        "inline-object",
+        "mixed-separators",
+        "last-members-colon",
+        "raw",
+        "plain-ascii",
+        "escaped",
+    ],
 )
 def test_an_insertion_follows_the_layout_around_it(text, new, out):
     assert jsontext.edited(text, new) == out
