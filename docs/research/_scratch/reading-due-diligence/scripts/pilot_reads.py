@@ -1,10 +1,15 @@
 """#708 r2 G2: what an auditor transcript read, per paper, and what the run cost.
 
 Prints, for each arXiv id given, the tool calls that fetched it (`dev lit read --section <s>`, an outline, `dev lit get`,
-an MCP section read), the calls that touched paths outside the audited checkout (void check), and turns, tokens and wall
-time. A loop such as `for id in A B; do dev lit read $id --section abstract` is credited to every id it lists.
+an MCP section read), and turns, tokens, wall time and list-price cost. A loop such as
+`for id in A B; do dev lit read $id --section abstract` is credited to every id it lists.
 
-Usage: uv run python pilot_reads.py <transcript.jsonl> <checkout-path> <arxiv-id>...
+Void check: every absolute path in any tool input that is not under the audited checkout, with the calls that name it
+and whether a call looks like a write to it (Write/Edit, mkdir, `>`, `-o`, `tee`, `cp`, `mv`); and, for each
+`--flag NAME` (an answer key's file name, the pilot's original note), every tool input and every tool result that
+contains it. A path only in a tool result (an `ls` listing) is reported through `--flag`, not as a path.
+
+Usage: uv run python pilot_reads.py <transcript.jsonl> <checkout-path> [--flag NAME]... <arxiv-id>...
 """
 
 import json
@@ -13,13 +18,18 @@ import sys
 
 
 def main() -> None:
-    path, checkout, ids = sys.argv[1], sys.argv[2], sys.argv[3:]
+    path, checkout, rest = sys.argv[1], sys.argv[2].rstrip("/"), sys.argv[3:]
+    flags = [rest[i + 1] for i, a in enumerate(rest) if a == "--flag"]
+    ids = [a for i, a in enumerate(rest) if a != "--flag" and (i == 0 or rest[i - 1] != "--flag")]
     with open(path, encoding="utf-8") as fh:
         rows = [json.loads(line) for line in fh]
-    calls, seen, usage, stamps = [], set(), {}, []
+    calls, seen, usage, stamps, results = [], set(), {}, [], []
     for r in rows:
         if r.get("timestamp"):
             stamps.append(r["timestamp"])
+        content = (r.get("message") or {}).get("content")
+        if r.get("type") == "user" and isinstance(content, list):
+            results += [json.dumps(c.get("content")) for c in content if c.get("type") == "tool_result"]
         if r.get("type") != "assistant":
             continue
         m = r["message"]
@@ -45,15 +55,7 @@ def main() -> None:
                 kind = "mention"
             reads.append(f"#{i} {kind}")
         print(f"{pid}: {'; '.join(reads) or 'NOT FETCHED'}")
-    outside = [
-        (i, inp[:160])
-        for i, (name, inp) in enumerate(calls, 1)
-        if re.search(r"/home/[^\"' ]*/GitHub|software-discovery\.md|reading-due-diligence|find /", inp)
-        and checkout not in inp.split("&&")[-1]
-    ]
-    print(f"calls outside the checkout or searching the filesystem: {len(outside)}")
-    for i, s in outside:
-        print(f"  #{i} {s}")
+    void_check(calls, results, checkout, flags)
     tok = {
         k: sum((u.get(k) or 0) for u in usage.values())
         for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
@@ -61,6 +63,33 @@ def main() -> None:
     print(f"tool calls {len(calls)}, API turns {len(usage)}, tokens {tok}")
     print(f"first {min(stamps)} last {max(stamps)}")
     print(f"priced at devkit's list prices (config.PRICES, by model, cache writes by TTL): ${price(usage):.2f}")
+
+
+PATH = re.compile(r"(?<![\w.~$:/])(/(?:[\w.@%+~-]+/?)+)")
+WRITE = r"(?:mkdir(?:\s+-p)?|>>?|-o|--output|tee|cp|mv)\s+[\"']?"
+
+
+def void_check(calls: list, results: list, checkout: str, flags: list) -> None:
+    """Print every absolute path outside the checkout that a tool input names, and every hit of a flagged name."""
+    seen: dict[str, list[str]] = {}
+    for i, (name, inp) in enumerate(calls, 1):
+        text = json.loads(inp)
+        text = " ".join(str(v) for v in text.values()) if isinstance(text, dict) else str(text)
+        for p in set(PATH.findall(text)):
+            p = p.rstrip("/")
+            if p == checkout or p.startswith(checkout + "/") or p in ("/dev/null",):
+                continue
+            wrote = name in ("Write", "Edit") or re.search(WRITE + re.escape(p), text)
+            seen.setdefault(p, []).append(f"#{i}{' WRITE' if wrote else ''}")
+    roots = [f"#{i}" for i, (_, inp) in enumerate(calls, 1) if re.search(r"\bfind\s+/(?:\s|\\)", inp)]
+    print(f"filesystem-wide searches (`find /`): {roots}")
+    print(f"absolute paths outside the checkout named in tool inputs: {len(seen)}")
+    for p, where in sorted(seen.items()):
+        print(f"  {p}: {', '.join(where)}")
+    for f in flags:
+        ins = [f"#{i}" for i, (_, inp) in enumerate(calls, 1) if f in inp]
+        outs = sum(f in r for r in results)
+        print(f"flag {f!r}: in {len(ins)} tool inputs {ins}; in {outs} tool results")
 
 
 def price(usage: dict) -> float:

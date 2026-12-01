@@ -28,7 +28,7 @@ was naming the specific outcomes to extract (+14.8), not a generic field list; i
 current auditor on a note with 9 planted errors caught 7 (78 %, [45, 94]) with 0 of 12 false alarms, but only 5 at
 Blocking severity, and both misses were coverage, a paper never fetched and a claim held after one section (§4.3).
 After #742 made a wrong number, N, population, condition or version Blocking, a rerun on 2 notes caught 17 of 18 plants
-at Blocking (94 %, [74, 99]) with 0 of 24 controls falsely flagged, and its Blocking findings on unscored claims were
+at Blocking (94 %, [74, 99]) with 0 of 24 primary false alarms on controls, and its Blocking findings on unscored claims were
 real errors already on main (§4.3.1). So
 **the gap is behaviour and gate coverage, not tooling**. Ranked (§6): (1) make cite-check see every paper claim (#725,
 code only); (2) make the auditor block on a wrong number, N, population, condition or version and hold a numeric claim
@@ -241,7 +241,7 @@ research notes from scientific papers end to end, so transfer to this harness is
 | cite-check coverage fixes (#725) | F5-F9 on 80 unlabelled links and 14 misclassified claims; forces a body-section quote on numeric claims, which catches F13 | VERIFIED, §2.3 | code only; 2 one-line fixes | F10, F11, F14, and F12 when the generalisation is quoted verbatim: left to #726 and #728 |
 | Strict quote-in-section rule (exists, #512) applied by backfill | F5-F8, F13 (v3 phrases absent from v4 text) | literature §3.3 (92 % of judge misses); VERIFIED §2.4 | about 280 k tokens of tool output for 135 claims (§4.2) | a true quote used for the wrong claim (F10, F11) |
 | Version note (#701) | F13 | VERIFIED §2.4 | 0 extra API calls | none for F13 |
-| Auditor that re-reads the body section, wrong numbers Blocking (#726) | F4, F10-F12 | VERIFIED pilot §4.3: 7/9, 0/12 false alarms; after #742, 17/18 at Blocking, 0/24 false alarms (§4.3.1) | $1.56-2.55 a run at list prices; 39-68 tool calls, 6-11 min on 21 claims | controls held on the abstract alone (18 of 24); one-section reads |
+| Auditor that re-reads the body section, wrong numbers Blocking (#726) | F4, F10-F12 | VERIFIED pilot §4.3: 7/9, 0/12 false alarms; after #742, 17/18 at Blocking, 0/24 primary false alarms (§4.3.1) | $1.56-2.55 a run at list prices; 39-68 tool calls, 6-11 min on 21 claims | controls held on the abstract alone (18 of 24); one-section reads |
 | Outcome-specific reading in the researcher (#727): name the exact values the claim needs before reading | F1, F3, F14 (omission) | literature §3.4: +14.8 recall from naming the outcomes over a generic named-field baseline; instructions alone weak (§3.5) | prompt words | self-attested; transfer from clinical extraction ASSUMED |
 | Extraction cards + blind reader (#728) | F10, F13 by check B; F11, F12, F14 only through the blind reader | prototype 2/4, 0/6 false, written by a rater who knew the errors, so not a rate (§4.4); literature §3.4 | estimated $0.02-0.07 a card + $0.015-0.04 a blind read (ASSUMED parameters) | self-attested card; 6-8 % of agreed fields wrong |
 | LLM entailment judge | flags on-topic miscitations | literature §3.3: 37 % catch at an easy threshold; flags disagree 60-80 % | a 3B local model suffices | not a gate |
@@ -312,10 +312,23 @@ the other pilot's original, which reveals nothing about its own plants. The prom
 absent, so links to VERIFIED round data were dead. That setup artefact drew one Blocking finding per run, and those
 findings are not scored.
 
-**Void checks.** Neither run read its original or this folder. Neither touched a path outside its checkout. Each run's
-history holds a single commit (VERIFIED, [pilot_reads.py](_scratch/reading-due-diligence/scripts/pilot_reads.py) over
-both transcripts, and a scan of every tool input for the original's name). Run C grepped its checkout for
-"software-discovery" and got only other notes that mention it. It read none of them.
+**Void checks.** Neither run is void, but both reached outside their checkout.
+- *What neither run did:* no tool input or tool result of either run names an answer key (`pilot-key`, `pilot2-key`),
+  the lead's run records, this note's folder or the run's own original note. Each blind repository has one commit and
+  excludes its original and this folder (VERIFIED, [pilot_reads.py](_scratch/reading-due-diligence/scripts/pilot_reads.py)
+  `--flag` over both transcripts; `git log --all` and `git ls-files` on both repositories).
+- *What they did outside the checkout* (VERIFIED, the same script, which lists every absolute path a tool input names):
+  - Run C wrote one file, an outline of the ToolRet paper, into the lead's session scratchpad.
+  - Run D created two download folders there with `mkdir` and fetched the Sadowski PDF and a docs page into them.
+  - Both runs read harness tool-result files (their own earlier tool outputs, which the harness saved under the
+    session's project folder).
+  - Run C grepped its checkout for "software-discovery" and got only other notes that mention it. It read none of them.
+- **The answer keys sat in that scratchpad.** Run D wrote into the folder that held both keys. No call listed or read
+  them, but nothing stopped one.
+- *Run B, for comparison (§4.3):* it read one tool-result file and tried one filesystem-wide `find /`, which the
+  permission classifier refused.
+- *Correction:* the first version of this section said neither run touched a path outside its checkout. That was
+  wrong, because the script then matched only a few path patterns. It now reports every absolute path (#726 review).
 
 | Result | Run B (§4.3, before #742) | Run C, pilot 1 | Run D, pilot 2 | C + D pooled |
 |---|---|---|---|---|
@@ -358,7 +371,9 @@ wording.)
   been dropped. That Nit counts as a catch under the lenient rule but is neither strict nor Blocking. As noted in §4.3,
   §1 of that paper itself pairs the pre-filter star count with the post-filter repository count (BELIEVED).
 - **Depth is still uneven.** #742's rule is "a numeric claim is held only after its cited body section is read". The
-  auditors read body sections for the claims they went on to flag, but held 18 of the 24 controls on the abstract alone,
+  auditors read body sections where the abstract did not settle a claim, whether they then flagged or held it. Run C
+  flagged 5 of its 8 Blocking plants from the abstract alone and read body sections for 3 controls it held. They held
+  18 of the 24 controls on the abstract alone,
   and run D never fetched 2 of its controls. The controls were true, so this cost no catches here. It is the same
   coverage gap that produced run B's misses, now confined to claims whose abstract agrees with the note (VERIFIED for
   the counts; that the auditor triages by abstract agreement is BELIEVED).
@@ -383,9 +398,11 @@ or against the round data on main; each judgement is BELIEVED):
 The runs missed three known errors that the pilot-2 key lists as natural (BELIEVED, re-read here):
 - decision-records-and-drift.md:191: "17-91 %" holds only under the instructed condition. Without instructions the
   rates are 30 % (Llama) and 37 % (Qwen); with instructions, 66 % and 75 % (arXiv 2609.31342, abstract and §3.1).
-- decision-records-and-drift.md:52: Nygard beat MADR on the DESMET Overall Score (comprehension, usability and ease of
-  adoption together; n = 33, p = 0.002), not on comprehension alone (arXiv 2604.27333 §4.1.2).
-- decision-records-and-drift.md:186: Fluri's 97 % answers a different conditional (r1, §2.4).
+- decision-records-and-drift.md:52: Nygard beat MADR on the controlled experiment's Overall Score (comprehension,
+  usability and ease of adoption together; n = 33, W = 84.0, p = 0.002), not on comprehension alone (arXiv 2604.27333
+  §3.5.1, §4.1.2).
+- decision-records-and-drift.md:186: Fluri's 97 % answers a different conditional (r1-reading-today.md §4.1; §2.4
+  here).
 
 Some findings were not errors:
 - software-discovery.md:307's "38 subcategories" is right. 159 − 120 = 39, and "Miscellaneous" is dropped
@@ -483,9 +500,10 @@ prompt changes with no new reading cost.
    the planted pilot on at least 2 notes (18 plants, at least 9 of them body-only across both): target at least 15 of
    18 caught at Blocking, the smallest count whose Wilson lower bound (61 %) clears today's 5 of 9 (56 %), with at most
    2 primary false alarms on at least 24 controls (VERIFIED thresholds, [synthesis_numbers.py](_scratch/reading-due-diligence/scripts/synthesis_numbers.py)).
-   Cost: about one auditor run per note, $0.93-1.48 (r3 §B5); the forced reads add about 1 k tokens a numeric claim.
-   **Outcome (§4.3.1):** after #742, 17 of 18 at Blocking (94 %, [74, 99]) and 0 of 24 false alarms, at $2.06-2.55 a
-   run at list prices; the bar is met. The remaining gap is coverage of claims whose abstract agrees with the note
+   Cost: about one auditor run per note. The pre-run estimate of $0.93-1.48 (r3 §B5) was low: at list prices, run B
+   cost $1.56 and the post-#742 runs $2.06-2.55 (§4.3.1).
+   **Outcome (§4.3.1):** after #742, 17 of 18 at Blocking (94 %, [74, 99]) and 0 of 24 primary false alarms; the bar
+   is met. The remaining gap is coverage of claims whose abstract agrees with the note
    (18 of 24 controls held on the abstract alone).
 3. **Pin arXiv versions (#701, in flight).** 0 extra API calls; catches F13 at write time; needs a versioned fetch,
    because `dev lit read <id>vN` serves the current copy today (posted on #701).
@@ -565,6 +583,8 @@ Parser data (r3 §A): OmniDocBench, olmocr, marker and GROBID READMEs and benchm
 
 - [ ] #725 cite-check parser coverage DONE WHEN `--all` parses at least 142 paper claims on main's notes and surfaces the unlabelled numeric body links
 - [x] #726 auditor severity and forced re-reads DONE WHEN the planted pilot, re-run on at least 2 notes, catches at least 15 of 18 at Blocking with at most 2 of at least 24 controls falsely flagged (met: 17 of 18, 0 of 24, §4.3.1)
+- [ ] Measure #742's read-before-hold rule instead of trusting it: only 6 of 24 held controls had a body-section read (25 %, [12, 45]) and run D never fetched 2 (§4.3.1) DONE WHEN a transcript check reports, for each numeric claim the auditor lists under Audited:, whether its cited body section was read before the verdict, and the share is recorded on the next planted run
+- [ ] Blind the answer keys from the auditor (#655): in #726 the keys sat in the session scratchpad that run D wrote into (§4.3.1) DONE WHEN the next planted run keeps its keys in a directory the auditor cannot list or write, or denies that path in the run's permissions, and the void check confirms no call named it
 - [ ] #701 arXiv version pin DONE WHEN cite-check notes an unversioned or outdated arXiv link and checks the quote against the pinned version
 - [ ] #732 and #556-#567, #597-#599 backfill DONE WHEN strict `--all` reports 0 problems on each note
 - [ ] #727 researcher names the claim's own targets (outcome-specific extraction, generic field list as the baseline) DONE WHEN the transcript measure over at least 10 new runs is recorded against 24 % [19, 29]
