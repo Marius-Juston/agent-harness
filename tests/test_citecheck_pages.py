@@ -272,3 +272,44 @@ def test_cite_check_reads_a_note_citing_only_docs_pages_through_the_default_clie
     note.write_text(f'# x\n\n- "Self-hosted runners cost nothing on GitHub" (SOURCED, [Billing]({DOCS})).\n')
     _, problems, _ = citecheck.check_notes([note])
     assert calls == [DOCS] and any("quote not in the page" in p for p in problems)
+
+
+# ---- a file on github.com (#817) ----
+BLOB = "https://github.com/latex3/latex2e/blob/develop/base/doc/usrguide.tex"
+RAW = "https://raw.githubusercontent.com/latex3/latex2e/develop/base/doc/usrguide.tex"
+TEX = "\\section{Introduction}\nThe \\LaTeX{} kernel now provides a document-level\nhook mechanism for packages.\n"
+
+
+@pytest.mark.parametrize("tail", ["", "#L12", "?plain=1", "?plain=1#L3-L5"])
+def test_a_github_blob_is_read_as_its_raw_file_through_the_shared_bucket(tmp_path, tail):
+    """github.com serves a file's text inside the JSON its scripts read; raw.githubusercontent.com serves the file."""
+    calls = []
+
+    def get(url, headers):
+        calls.append(url)
+        return 200, {}, TEX
+
+    ft, why = citecheck.page_text(client(tmp_path, get), BLOB + tail)
+    assert calls == [RAW] and why == "" and ft is not None and ft.kind == "raw"
+    assert "fulltext" in json.loads((tmp_path / "buckets.json").read_text())
+    problems, notes = run([web("kernel now provides a document-level hook mechanism", BLOB + tail)], lambda u: (ft, ""))
+    assert problems == notes == []  # a short file is all text: no 'rendered by its scripts' note
+    problems, notes = run([web("kernel now provides a package-level hook mechanism", BLOB + tail)], lambda u: (ft, ""))
+    assert "quote not in the page" in problems[0] and notes == []
+
+
+def test_cite_check_matches_a_quote_on_a_github_blob_through_the_default_client(tmp_path, monkeypatch):
+    calls = []
+
+    def get(url, headers):
+        calls.append(url)
+        return 200, {}, TEX
+
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+    monkeypatch.setattr(citecheck, "_get", lambda url, timeout=20: (200, {}, ""))
+    monkeypatch.setattr(citecheck.lit, "client", lambda: client(tmp_path / "lit", get))
+    (tmp_path / "lit").mkdir()
+    note = tmp_path / "n.md"
+    note.write_text(f'# x\n\n- "kernel now provides a document-level hook mechanism" (SOURCED, [usrguide]({BLOB})).\n')
+    _, problems, _ = citecheck.check_notes([note])
+    assert calls == [RAW] and problems == []

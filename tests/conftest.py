@@ -4,11 +4,21 @@ import sys
 from pathlib import Path
 
 import pytest
+from hypothesis import strategies as st
 
 from devkit import config, paths
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOKS = ROOT / "plugins/harness-ops/scripts"
+
+
+def pytest_collection_modifyitems(items):
+    """Build Hypothesis's Unicode tables (the utf-8 codec's and the category map) before any test draws. A fresh
+    clone, as integrate gates, has no .hypothesis/ cache of them, so a process's first text() draw spent 0.5-0.8 s
+    building them, and HealthCheck.too_slow counted that against whichever test drew first (#753). Hypothesis's own
+    plugin collects its local constants here for the same reason (HypothesisWorks/hypothesis#4627); before the
+    session starts it would warn of slow code in a conftest."""
+    st.text().validate()
 
 
 @pytest.fixture(autouse=True)
