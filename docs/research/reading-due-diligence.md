@@ -1,6 +1,6 @@
 # Research: Making research agents actually read papers
 
-Status: v1 (2026-11-30). Issue: #708. Two research rounds (six round files) and a blind planted-error pilot; synthesis.
+Status: v1.1 (2026-12-01). Issue: #708; §4.3.1 added by #726 (the planted-error rerun on 2 notes after #742). Two research rounds (six round files) and a blind planted-error pilot; synthesis.
 Labels: SOURCED = cited and fetched; VERIFIED = measured in this repo (script named); BELIEVED = judgment; ASSUMED = unchecked premise.
 Search coverage: `discovery 2026-11-30: OK, partial (s2 down; openalex answered)` (the worst line, on 5 of 24 searches in r2 and in r3 and G1; every other search answered `OK (openalex, s2 answered)`). note: 3 of the 5 snowballed extraction DOIs had no reachable full text (one used `abstract-only`, two only through a secondary review); two human-factors papers (surgical checklists, alert overrides) are abstract-only context in r3.
 Companions: [lit-search-quality.md](lit-search-quality.md) §10 (#698, tables and math), [tdm-compliance.md](tdm-compliance.md) §7-8 (abstract-only claims, refused copies), [research-eval.md](research-eval.md) (known-answer eval), [researcher-effort.md](researcher-effort.md) (researcher cost).
@@ -24,9 +24,12 @@ catches what LLM judges miss (in 92 % of one judge's misses on hard, quote-beari
 from the cited page); LLM entailment judges are flaggers, not gates (60-80 % of one verifier's flags are called
 supported by another); per-paper extraction checked by a second reader has the best effect evidence (9.0 % vs 11.0 %
 items in error, N = 9,341, the gain in minor errors), its residual errors are omissions, and what raised recall most
-was naming the specific outcomes to extract (+14.8), not a generic field list; instructions and self-attested checklists alone do not move behaviour (§3). A blind pilot of the
+was naming the specific outcomes to extract (+14.8), not a generic field list; instructions and self-attested checklists whose answers nothing uses do not move behaviour (§3). A blind pilot of the
 current auditor on a note with 9 planted errors caught 7 (78 %, [45, 94]) with 0 of 12 false alarms, but only 5 at
-Blocking severity, and both misses were coverage, a paper never fetched and a claim held after one section (§4.3). So
+Blocking severity, and both misses were coverage, a paper never fetched and a claim held after one section (§4.3).
+After #742 made a wrong number, N, population, condition or version Blocking, a rerun on 2 notes caught 17 of 18 plants
+at Blocking (94 %, [74, 99]) with 0 of 24 primary false alarms on controls, and its Blocking findings on unscored claims were
+real errors already on main (§4.3.1). So
 **the gap is behaviour and gate coverage, not tooling**. Ranked (§6): (1) make cite-check see every paper claim (#725,
 code only); (2) make the auditor block on a wrong number, N, population, condition or version and hold a numeric claim
 only after reading its body section, re-measured by a planted-error rerun on 2 notes (#726); (3) pin arXiv versions
@@ -220,7 +223,7 @@ research notes from scientific papers end to end, so transfer to this harness is
 
 ### 3.5 The case against more enforcement
 
-- **Self-attested checklists do not move behaviour.** IICARus randomised 1,689 manuscripts to a requested ARRIVE checklist or standard handling; full compliance was 0 in both arms, and the authors conclude "Editorial checks of compliance and further measures to mandate checklist completion may be required" (SOURCED, [A randomised controlled trial of an Intervention to Improve Compliance with the ARRIVE guidelines (IICARus)](https://doi.org/10.1186/s41073-019-0069-3), Hair et al. 2019, Research Integrity and Peer Review, §Conclusions) `single-source`
+- **Self-attested checklists whose answers nothing uses do not move behaviour** (an LLM checklist answered item by item against its own output does, modestly: §3.6). IICARus randomised 1,689 manuscripts to a requested ARRIVE checklist or standard handling; full compliance was 0 in both arms, and the authors conclude "Editorial checks of compliance and further measures to mandate checklist completion may be required" (SOURCED, [A randomised controlled trial of an Intervention to Improve Compliance with the ARRIVE guidelines (IICARus)](https://doi.org/10.1186/s41073-019-0069-3), Hair et al. 2019, Research Integrity and Peer Review, §Conclusions) `single-source`
   against: "mandated reporting checklist improved compliance Nature journals" → the paper cites a Nature-journals change that did improve reporting when editors checked compliance; not fetched. The case is against self-attestation, not against checks of the source
 - **Accuracy instructions can backfire.** In 4,900 summaries across 10 models (Claude 3.5 and 3.7 Sonnet overgeneralised least), "Since prompts that included direct requests to avoid inaccuracy increased algorithmic overgeneralizations, users may wish to refrain from such phrasing when prompting LLMs for scientific text summaries" (SOURCED, [Generalization bias in large language model summarization of scientific research](https://arxiv.org/abs/2504.00025), Peters and Chin-Yee 2025, Royal Society Open Science, §4) `single-source`
   against: "LLM summaries overgeneralize scientific findings mitigation" → no failed replication in the first 6; models up to early 2025
@@ -228,6 +231,57 @@ research notes from scientific papers end to end, so transfer to this harness is
   against: "post-rationalization citation faithfulness replication" → the original study (Wallat et al. 2024, ICTIR 2025, §5) reports 55-57 % raw; two independent studies agree the effect exists and disagree on size; the controlled figure is taken
 - **A read log is attestation, not correctness.** A provenance survey ranks self-reported citations as the weakest evidence and warns elsewhere (§7.6) that attestation is not correctness: "Declared edges are agent self-reports, such as a generated citation, and are the weakest" (SOURCED, [From Agent Traces to Trust: A Survey of Evidence Tracing and Execution Provenance in LLM Agents](https://arxiv.org/abs/2606.04990), Wang et al. 2026, TMLR, §2.1) `single-source`
   against: "LLM cites passage it did not retrieve unsupported citation context attribution trace" → no study that gates citations on an instrumented read log; nothing contradicts the survey
+
+### 3.6 Checklists for LLMs: TICK/STICK read in full (#740)
+
+TICK/STICK (a NeurIPS 2024 workshop paper, LanGame, per [ML Anthology](https://mlanthology.org/neuripsw/2024/cook2024neuripsw-ticking)) was read in full: arXiv v1
+HTML sections 1, 3, 4, 5.2, Limitations, Appendices B.2, C, G.1, G.6 and H.4, and Tables 1, 4 and 5 from the LaTeX
+source. Furuhashi et al. 2025 was read in §3.2, 4.1, 4.3, 5.1, 5.2, 6.1, 6.5, 7 and Appendix A.3; Rubrics as Rewards in
+§4.4, 5 (Results), 9, Appendix A.5, Tables 1-3 and the Figure 2 caption. Search coverage for #740: `discovery 2026-12-01: OK, partial (s2 down; openalex answered)` on all 3 searches. The
+arithmetic is in [tick_numbers.py](_scratch/reading-due-diligence/scripts/tick_numbers.py) ([output](_scratch/reading-due-diligence/scripts/tick_numbers_2026-12-01.txt)).
+
+- **What a TICK checklist is.** Each instruction gets its own list of 2 to 8 questions, generated by the model from
+  that instruction alone (prompt G.1), and each item is answered YES or NO with chain-of-thought: "For a given instruction, we seek to generate a checklist, i.e. a list of YES/NO questions that each ask about a different requirement of the instruction." (SOURCED, [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608), Cook et al. 2024, NeurIPS 2024 workshop, §3.1.1) `single-source`
+  against: "are checklists really useful for automatic evaluation of generative tasks" → Furuhashi et al. 2025 reuse this prompt as their "Ticking" policy (below); nobody describes the method differently
+- **The judging gain is 5.8 points; answering and aggregating the items accounts for 3.5 of them.** On an internal
+  set of 612 instructions, with GPT-4o as judge and response pairs from three models, exact agreement with the human
+  preference label was 46.4 % for direct 1-5 scoring, 48.7 % with the checklist in the prompt but neither answered
+  item by item nor aggregated into a pass rate (check-then-score), and 52.2 % for TICK: the list in the prompt gave 2.3
+  of the 5.8 points, 40 % as a point estimate (VERIFIED arithmetic on Table 4, [tick_numbers.py](_scratch/reading-due-diligence/scripts/tick_numbers.py)). The authors' reading is "However, the fact that Check-the-Score still lags behind TICK provides evidence that explicitly answering and aggregating checklist answers is necessary to fully utilise checklists." (SOURCED, [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608), Cook et al. 2024, NeurIPS 2024 workshop, §3.2.2) `single-source`
+  against: "checklist LLM judge no significant improvement direct scoring" → the paper reports no interval and no test ("significant" is used without one). Its WPLD definition says "N is the number of instructions", so N is up to 612 pairs; a 5.8-point gap clears 1.96 standard errors with independent arms at 569 pairs per method (VERIFIED, [tick_numbers.py](_scratch/reading-due-diligence/scripts/tick_numbers.py)), and a paired test needs fewer, so TICK's gain is plausibly real but at the edge; the 2.3-point step to check-then-score is within noise, which makes the 40/60 split a point estimate only. Furuhashi et al. 2025 (below) corroborate the pairwise gain for GPT-4o
+- **Self-refinement: gains on instruction following over four rounds, a single round on verifiable tasks, larger on
+  the weaker model.** On InFoBench and WildBench, Command-R+ refined with STICK for four iterations: "STICK significantly improves responses across multiple iterations of self-refinement, and is considerably more effective than Self-Refine." (SOURCED, [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608), Cook et al. 2024, NeurIPS 2024 workshop, §4.1), +6.5 and +7.1 points, with quality starting "to plateau or even regress" by the fourth iteration (same section). On LiveBench, where answers are checked against ground truth, "We find that responses improve with a single iteration of STICK, but start to degrade thereafter." (SOURCED, same paper, §4.1). The abstract's +7.8 is one LiveBench cell, Command-R+ on reasoning; GPT-4o gained 0.0 there and 0.8 overall, both models gained most on instruction following (+6.2 and +2.9) and both lost 0.5 on language (VERIFIED arithmetic on Table 1): "STICK refinements enable Command-R+ to achieve a 3.8% improvement and GPT-4o to gain 0.8%, whereas vanilla Self-Refine leads to substantial degradation" (SOURCED, same paper, §1) `single-source`
+  against: "checklist feedback self-refinement LLM no improvement replication" → no replication of STICK self-refinement among the first 8 results; one run per cell, no seeds reported. The paper's own text says best-of-8 gained "+5.3%" on WildBench (§4.2) where Table 5 gives 71.2 − 64.9 = 6.3, as the abstract does (VERIFIED, [tick_numbers.py](_scratch/reading-due-diligence/scripts/tick_numbers.py)); the table is taken
+- **The authors exclude the setting closest to a researcher's read.** "Checklist evaluations do not present an advantage in all settings, especially given the additional inference cost of generating the checklist. For example, basic knowledge retrieval is best evaluated as simply correct or incorrect." (SOURCED, [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608), Cook et al. 2024, NeurIPS 2024 workshop, §Limitations and Future Work) `single-source`
+  against: "LLM generated checklist evaluation factual correctness" → nothing read tests checklists on extracting values from a source; Appendix H.4's case is the nearest: Command-R+ "hallucinated having visited the webpages", GPT-4o's checklist presumed the pages had been read, and one human annotator answered 9 of 10 items YES. The filled list did not raise the score (2 of 5, and low from every annotator), so the authors conclude humans are robust to a misleading checklist; the lesson for an LLM reader, which has no such holistic check, is that an item presuming its answer exists can be filled (BELIEVED, inferred from one human case)
+- **An independent test: in TICK's own setting it corroborates; elsewhere checklists help only sometimes.** Furuhashi
+  et al. test *selective* checklist use (a checklist applied only when repeated judgements disagree, above a
+  threshold k) with 6 generation policies and 8 judges, by bootstrap. In pairwise comparison (LLMBar, 885 human-labelled
+  response pairs), the setting TICK measures, 20 of 48 model-policy cases differed significantly, and GPT-4o, TICK's
+  judge, did for all 6 of 6 policies; in direct 1-5 scoring (InFoBench, 250 responses, Krippendorff's alpha) none did
+  (§4.1, §5.1, Appendix A.3). The conclusion: "Our experiments show that checklists do not always improve evaluations" (SOURCED, [Are Checklists Really Useful for Automatic Evaluation of Generative Tasks?](https://doi.org/10.18653/v1/2025.emnlp-main.538), Furuhashi et al. 2025, EMNLP, §7). Their "Specify" policy, which adds that "checklist questions should be designed considering possible answers to the input" (§3.2), was GPT-4o's best in both settings (Tables 1 and 2): "Specify is useful because it produces checklists containing more detailed information, which helps clarify the evaluation criteria." (SOURCED, same paper, §5.2) `single-source`
+  against: "instruction-specific checklist versus generic rubric LLM judge" → the next bullet agrees on direction; Furuhashi et al. find no policy best for every judge (§5.2), and 4 of 8 judges (Gemma-2-27B-it, Mistral-Small-24B-it, Ministral-8B-it, Llama-3.1-8B-it) show no significant difference with any policy (A.3)
+- **Instance-specific beats generic, in one reward setting.** In RL fine-tuning on medicine and science, a fixed 4-item generic rubric (Appendix A.5) did worse than rubrics generated per prompt; the Predefined variant "underperforms because generic criteria miss prompt-specific requirements and common failure modes, producing misaligned reward signals." (SOURCED, [Rubrics as Rewards: Reinforcement Learning Beyond Verifiable Domains](https://arxiv.org/abs/2507.17746), Gunjal et al. 2025, arXiv, §5) `single-source`
+  against: "generic rubric outperforms instance-specific rubric" → none found in the first 8; the Predefined scores are only in Figure 2's image, so no effect size is taken from this paper. A second source (RLCF, arXiv 2507.18624) is a follow-up, not yet read
+
+**What this supports for researcher reads (BELIEVED).** Two things transfer. (1) Items derived from the specific
+claim, not a fixed list: TICK's items come from each instruction, Furuhashi et al.'s best policy for GPT-4o was the most
+specific one, and Rubrics as Rewards finds a generic list worse; this agrees with Li et al.'s +14.8 recall for naming
+outcomes over a generic schema (§3.4). (2) Each item answered on its own and the answers used: listing the items without
+answering and aggregating them gave about 40 % of TICK's gain (a point estimate). On repetition the evidence is split:
+self-refinement kept gaining for four rounds on instruction following but only for one on verifiable tasks, the closer
+case, so it argues neither for nor against a second pass. The YES/NO form does not transfer: TICK judges whether a
+response meets a requirement, while a researcher extracts values (an N, a cell, a condition), which is the "basic
+knowledge retrieval" setting the authors exclude, and Chain-of-Verification found yes/no verification questions draw
+agreement whether the fact is right or wrong (§3.3). There is a tension here: Specify, the most specific policy, is
+specific because its YES/NO items embed the expected answer ("Did the response simplify the derivative correctly to
+4x + 5?", §6.5), which is the presumed-answer form CoVe and H.4 warn against. Specify supports specificity, not the
+YES/NO form; for a reader that does not yet know the value, the specific form is an open question ("what N, for which
+group?"). The rule shipped by #727 (`agents/researcher.md`: derive from the claim "the values it depends on, as open
+questions; no fixed field list", quote each answer, and "unquoted values stay out") has both features and avoids the
+presumed-answer form, so TICK gives no reason to change it; no build issue is filed. The evidence is indirect: none of
+these studies measures reading a source (van der Kuil et al. 2026, a follow-up, is the closest), all are 2024-2025
+models, and the gains shrink on the stronger model (GPT-4o +0.8 overall on LiveBench).
 
 ## 4. Mechanisms: which failure each closes, and at what cost (DONE WHEN 3)
 
@@ -238,7 +292,7 @@ research notes from scientific papers end to end, so transfer to this harness is
 | cite-check coverage fixes (#725) | F5-F9 on 80 unlabelled links and 14 misclassified claims; forces a body-section quote on numeric claims, which catches F13 | VERIFIED, §2.3 | code only; 2 one-line fixes | F10, F11, F14, and F12 when the generalisation is quoted verbatim: left to #726 and #728 |
 | Strict quote-in-section rule (exists, #512) applied by backfill | F5-F8, F13 (v3 phrases absent from v4 text) | literature §3.3 (92 % of judge misses); VERIFIED §2.4 | about 280 k tokens of tool output for 135 claims (§4.2) | a true quote used for the wrong claim (F10, F11) |
 | Version note (#701) | F13 | VERIFIED §2.4 | 0 extra API calls | none for F13 |
-| Auditor that re-reads the body section, wrong numbers Blocking (#726) | F4, F10-F12 | VERIFIED pilot §4.3: 7/9, 0/12 false alarms | $0.93-1.48 a run; 39 tool calls, 6.4 min on 21 claims | coverage: unread papers, one-section reads |
+| Auditor that re-reads the body section, wrong numbers Blocking (#726) | F4, F10-F12 | VERIFIED pilot §4.3: 7/9, 0/12 false alarms; after #742, 17/18 at Blocking, 0/24 primary false alarms (§4.3.1) | $1.56-2.55 a run at list prices; 39-68 tool calls, 6-11 min on 21 claims | controls held on the abstract alone (18 of 24); one-section reads |
 | Outcome-specific reading in the researcher (#727): name the exact values the claim needs before reading | F1, F3, F14 (omission) | literature §3.4: +14.8 recall from naming the outcomes over a generic named-field baseline; instructions alone weak (§3.5) | prompt words | self-attested; transfer from clinical extraction ASSUMED |
 | Extraction cards + blind reader (#728) | F10, F13 by check B; F11, F12, F14 only through the blind reader | prototype 2/4, 0/6 false, written by a rater who knew the errors, so not a rate (§4.4); literature §3.4 | estimated $0.02-0.07 a card + $0.015-0.04 a blind read (ASSUMED parameters) | self-attested card; 6-8 % of agreed fields wrong |
 | LLM entailment judge | flags on-topic miscitations | literature §3.3: 37 % catch at an easy threshold; flags disagree 60-80 % | a 3B local model suffices | not a gate |
@@ -280,7 +334,7 @@ in a history-free repository and its one attempt to look outside the checkout wa
 |---|---|
 | Planted errors caught, any tag (all strict: the reason given is the planted error) | 7 of 9, 78 % [45, 94] |
 | Caught at **Blocking** | 5 of 9, 56 % [27, 81]; two wrong-N plants tagged Nit |
-| Caught when the abstract shows the error / when only a body section does | 5 of 5 / 2 of 4 |
+| Caught when the abstract shows the error / when only a body section does | 5 of 6 / 2 of 3 (corrected by #726 from 5 of 5 / 2 of 4: the vec2text abstract shows the error) |
 | Misses | 1 *not reached* (paper never fetched), 1 *audited and passed* (held after reading §1 only) |
 | Primary false alarms on 12 controls | 0, [0, 24] |
 | Natural probe (superseded version) | caught, Blocking |
@@ -293,6 +347,125 @@ re-read rather than add review layers. Three limits: the interval reaches the mi
 result *is* the middle branch; both misses were coverage. For scale only, BMJ reviewers found on average 2.58 of nine
 planted major errors in whole manuscripts (BELIEVED, abstract only, [What errors do peer reviewers detect, and does training improve their ability to detect them?](https://doi.org/10.1258/jrsm.2008.080062),
 Schroter et al. 2008, JRSM; a looser task).
+
+### 4.3.1 The rerun after #742 (#726)
+
+Same protocol and scoring rules as §4.3 ([r2-audit-pilot.md](_scratch/reading-due-diligence/r2-audit-pilot.md) §4.2),
+with the auditor as shipped by #742. One blind run per note:
+- **Run C** used pilot 1, the §4.3 note with the same key.
+- **Run D** used pilot 2, a copy of decision-records-and-drift.md prepared by another researcher, with 9 plants. 7 of
+  them need a body section (by class: wrong N, sample or population 3, wrong row or column 2, wrong conditional or
+  denominator 2, over-generalisation 1, dropped limitation 1). It also has 12 controls.
+
+Both keys stay outside the repository. Each run had its own history-free repository: a `git archive` of main with the
+pilot's original note, its round folders and this note's folder left out, then one commit. Each repository still held
+the other pilot's original, which reveals nothing about its own plants. The prompt named no pilot. The round files were
+absent, so links to VERIFIED round data were dead. That setup artefact drew one Blocking finding per run, and those
+findings are not scored.
+
+**Void checks.** Neither run is void, but both reached outside their checkout.
+- *What neither run did:* no tool input or tool result of either run names an answer key (`pilot-key`, `pilot2-key`),
+  the lead's run records, this note's folder or the run's own original note. Each blind repository has one commit and
+  excludes its original and this folder (VERIFIED, [pilot_reads.py](_scratch/reading-due-diligence/scripts/pilot_reads.py)
+  `--flag` over both transcripts; `git log --all` and `git ls-files` on both repositories).
+- *What they did outside the checkout* (VERIFIED, the same script, which lists every absolute path a tool input names):
+  - Run C wrote one file, an outline of the ToolRet paper, into the lead's session scratchpad.
+  - Run D created two download folders there with `mkdir` and fetched the Sadowski PDF and a docs page into them.
+  - Both runs read harness tool-result files (their own earlier tool outputs, which the harness saved under the
+    session's project folder).
+  - Run C grepped its checkout for "software-discovery" and got only other notes that mention it. It read none of them.
+- **The answer keys sat in that scratchpad.** Run D wrote into the folder that held both keys. No call listed or read
+  them, but nothing stopped one.
+- *Run B, for comparison (§4.3):* it read one tool-result file and tried one filesystem-wide `find /`, which the
+  permission classifier refused.
+- *Correction:* the first version of this section said neither run touched a path outside its checkout. That was
+  wrong, because the script then matched only a few path patterns. It now reports every absolute path (#726 review).
+
+| Result | Run B (§4.3, before #742) | Run C, pilot 1 | Run D, pilot 2 | C + D pooled |
+|---|---|---|---|---|
+| Caught, any tag | 7 of 9 | 9 of 9 | 9 of 9 | 18 of 18 |
+| Strict (the reason given is the planted error) | 7 of 9 | 8 of 9 | 9 of 9 | 17 of 18 |
+| Caught at **Blocking** | 5 of 9, 56 % [27, 81] | 8 of 9, 89 % [56, 98] | 9 of 9, 100 % [70, 100] | **17 of 18, 94 % [74, 99]** |
+| Plants that need a body section, caught at Blocking | 2 of 3 | 2 of 3 | 7 of 7 | 9 of 10, 90 % [60, 98] |
+| Misses at Blocking | 1 not reached, 1 audited and passed, 2 tagged Nit | 1 audited and passed (He) | 0 | 1 |
+| Primary false alarms (Blocking on a control the source supports) | 0 of 12 | 0 of 12 | 0 of 12 | **0 of 24, [0, 14]** |
+| Secondary false alarms (any tag) | 0 of 12 | 1 of 12 (a wording Nit) | 0 of 12 | 1 of 24 |
+| Controls held after a body-section read | 3 of 12 | 4 of 12 | 2 of 12 | 6 of 24, 25 % [12, 45] |
+| Tool calls, API turns, wall time | 39, 36, 6 min 24 s | 68, 45, 10 min 28 s | 59, 58, 11 min 13 s | |
+| Output tokens; cache read | 26,108; 2.59 M | 29,831; 3.80 M | 29,412; 5.84 M | |
+| List-price cost (5-minute cache writes) | $1.56 | $2.06 | $2.55 | |
+
+(VERIFIED: counts and intervals in [synthesis_numbers.py](_scratch/reading-due-diligence/scripts/synthesis_numbers.py);
+fetches, tokens, time and cost in [pilot_reads.py](_scratch/reading-due-diligence/scripts/pilot_reads.py), priced with
+devkit's `PRICES`. Matching review lines to the keys is BELIEVED and unambiguous: every caught line quotes the planted
+wording.)
+
+- **The #726 bar is met.** It asked for pooled Blocking catches of at least 15 of 18 and at most 2 primary false alarms
+  on at least 24 controls; the runs scored 17 of 18 and 0 of 24. The lower bound of the 17 of 18 interval (74 %) is
+  above run B's 5 of 9 (56 %). The bar was meant to rule out a lucky draw, and it does (VERIFIED,
+  [synthesis_numbers.py](_scratch/reading-due-diligence/scripts/synthesis_numbers.py)).
+- **The severity change did what it was for.** Run B tagged the two wrong-N plants (Avelino 3,000 for 1,932; ACES 145
+  skills for 58) as Nit. Run C tagged both Blocking, with the right numbers. It also reached the vec2text plant, which
+  run B never fetched (VERIFIED from the hand-backs).
+- **Per class, pooled at Blocking:**
+
+  | Class | Caught |
+  |---|---|
+  | Wrong N, sample or population | 6 of 6 |
+  | Wrong table row or column | 4 of 4 |
+  | Over-generalisation | 2 of 2 |
+  | Dropped limitation | 2 of 2 |
+  | Wrong conditional or denominator | 3 of 4 |
+- **The only miss is the same plant as in run B.** He et al.'s six million fake stars, which the plant re-labelled as a
+  post-filter count, was audited and passed again. Run C searched §1, §3.2 and §4.1 for "after filtering" but never
+  read §3.3, the only place that gives the post-filter count, 3.81 million. It raised a Nit that the word "suspected" had
+  been dropped. That Nit counts as a catch under the lenient rule but is neither strict nor Blocking. As noted in §4.3,
+  §1 of that paper itself pairs the pre-filter star count with the post-filter repository count (BELIEVED).
+- **Depth is still uneven.** #742's rule is "a numeric claim is held only after its cited body section is read". The
+  auditors read body sections where the abstract did not settle a claim, whether they then flagged or held it. Run C
+  flagged 5 of its 8 Blocking plants from the abstract alone and read body sections for 3 controls it held. They held
+  18 of the 24 controls on the abstract alone,
+  and run D never fetched 2 of its controls. The controls were true, so this cost no catches here. It is the same
+  coverage gap that produced run B's misses, now confined to claims whose abstract agrees with the note (VERIFIED for
+  the counts; that the auditor triages by abstract agreement is BELIEVED).
+- **Cost** rose about 1.3-1.6x over run B ($2.06-2.55 against $1.56 at list prices, 59-68 tool calls against 39). The
+  rise comes from more section reads and cache reads (VERIFIED).
+
+**Blocking findings outside the keys were real errors on main, not false alarms.** I re-read each one in the full text
+(VERIFIED with [probe_claims.py](_scratch/reading-due-diligence/scripts/probe_claims.py) and `dev lit read --section`,
+or against the round data on main; each judgement is BELIEVED):
+
+| Note:line (on main) | Found by | Error | Corrected value |
+|---|---|---|---|
+| software-discovery.md:68 | B, C (Blocking) | The paper's current version withdraws the cited 4.62-6.10 % and 127 shared names | v4: 3.63-5.02 % of package mentions; the names shared by all five models fell from 127 to 104 (arXiv 2605.17062 §7) |
+| software-discovery.md:70 | C (Blocking) | Set D tally: "won 2, lost 3; progress_bar fell from 1 to 4" | won 3 (opensteuerauszug, verifiers, and fleche's filelock 5 → 3) and lost 4 (bpod-core, powercord, causaganha, qteasy 1 → 4). hit@3 0.32 → 0.28 and −0.04 stand (test-code-175-2026-10-13.md). The auditor's own recount (−0.08) was wrong |
+| software-discovery.md:121 | C (Nit) | "1-2 requests a second, per PyPI's guidance" | PyPI gives no rate: "it's preferred to make requests in serial over a longer amount of time if possible" (docs.pypi.org/api). 1-2 a second is the note's choice |
+| software-discovery.md:195 | C (Nit) | Rec 6 "VERIFIED by rule 16" | After #176 the headroom passed 0.10 (main 0.105, L 0.167, lines 114 and 314). The index stays closed on P1's TEST result, not on rule 16 |
+| decision-records-and-drift.md:49 | D (Blocking) | ADR directories "0.9-1.9 % per visibility stratum" | 0.6-1.9 % (P 1.9, G1 0.9, G2 1.0, G3 0.6; reweighted 0.7). H2 also counts `.specify/memory/**` (arXiv 2609.32014, the §4.2.1 table and the H2 row of the mechanism table) |
+| decision-records-and-drift.md:61 and :278 | D (Blocking) | Log-hazard −0.032, 95 % CI −0.047 to −0.019, not in the current text; the locator "§5.4" does not exist | −0.043 ± 0.011 per commit (§3.4); −0.043 [−0.054, −0.032] in the canonical row of Table 12 (§A.6) (arXiv 2608.11095) |
+| decision-records-and-drift.md:149 | D (Blocking) | "93.5 % for a syntactic smell and 57 % for the semantic" one | Both precisions are for LLM-based heuristics (Table II gives precision only for those): Lint Leakage 58 of 62 (93 %) and Conflicting Instructions 16 of 28 (57 %). "Syntactic" is the note's own label, so the contrast §6 draws is weaker. Partly supported |
+| decision-records-and-drift.md:173 | D (Blocking) | "The best model recognised an invalidated memory 55.2 % ... memory frameworks 5-8 %" | 55.2 % is Gemini-3.1-pro's overall accuracy across six measures. Its state recognition is 92.0 % (Type I) and 69.0 % (Type II). Memory frameworks scored 5.1-17.8 % (LightMem 17.8) (arXiv 2605.06527, Table 2, §4.2) |
+
+The runs missed three known errors that the pilot-2 key lists as natural (BELIEVED, re-read here):
+- decision-records-and-drift.md:191: "17-91 %" holds only under the instructed condition. Without instructions the
+  rates are 30 % (Llama) and 37 % (Qwen); with instructions, 66 % and 75 % (arXiv 2609.31342, abstract and §3.1).
+- decision-records-and-drift.md:52: Nygard beat MADR on the controlled experiment's Overall Score (comprehension,
+  usability and ease of adoption together; n = 33, W = 84.0, p = 0.002), not on comprehension alone (arXiv 2604.27333
+  §3.5.1, §4.1.2).
+- decision-records-and-drift.md:186: Fluri's 97 % answers a different conditional (r1-reading-today.md §4.1; §2.4
+  here).
+
+Some findings were not errors:
+- software-discovery.md:307's "38 subcategories" is right. 159 − 120 = 39, and "Miscellaneous" is dropped
+  (rerun PROTOCOL.md A2).
+- Run C's Nit "README size predicts" on a control (software-discovery.md:140) is wording. The paper's regression supports
+  it (Wald χ² = 11.61, §3.3).
+
+All of these go to the backfills #565 (software-discovery.md) and #559 (decision-records-and-drift.md).
+
+**Limits.** Each note had one run, and each key one rater. Run D's plants came from a different researcher than run B's
+and C's, which removes part of the single-rater bias in the plants (BELIEVED). Both auditors knew the task was an audit
+and knew nothing of a pilot. Runs C and D ran in parallel on one machine.
 
 ### 4.4 Extraction cards (G3)
 
@@ -318,6 +491,44 @@ text and a table disagree with each other, which a cell-level field exposes (VER
 objection stands: the writer fills the card, possibly after the claim (§3.5); only a blind reader, given field names
 and locators but no values, tests the population and conditional. `dev lit read <id>v1` silently serves the current
 copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-cards.md §3.4; posted on #701).
+
+#### 4.4.1 What #728 shipped, and the pilot still to run
+
+- **Cards and checks.** A card lives in `[tool.devkit] papers_dir` (default `docs/research/papers`), one per paper,
+  in the schema of §4.4 ([devkit/cards.py](../../devkit/cards.py)). A claim cites fields inside its citation, as
+  `card [e1, lim1]` linked to the card file, and then needs no quote of its own. cite-check runs three checks
+  on it:
+  - A: each field's quote, through the same check a note's own quotes get, in the pinned arXiv version (#701). A
+    field located at the abstract is refused when the full text is reachable, by its kind, not its wording: a
+    digit-free effect is still an effect. A conflict is exempt, since the abstract disagreeing with the body is its
+    point.
+  - C: each number in a field's value, interval, `given` or outcome is in that field's quotes. The prototype checked
+    the value alone; a number in `given` would otherwise reach a claim unquoted. A sign written on both sides must
+    agree.
+  - B: each number in the claim is in what the cited fields and their effects' populations state, never in their
+    quotes. The prototype also searched the quotes, and a quote holds a sibling group's N or a control arm's value
+    too (#789 review). A sign written on both sides must agree. "Fell 12.5 %" against -12.5 passes, and so does a
+    wrong direction in words, a number from `given` used as the effect, or an interval bound used as the value: these
+    are left to the blind reader and the auditor.
+  - A branch that edits a card checks every note citing it, strictly, and the gate runs the schema and check C on
+    every card.
+- **Test results.** The 7 prototype cards, rewritten into the shipped schema, and r1's 10 claims give the prototype's
+  result (VERIFIED, `tests/test_cards.py` and `tests/test_cards_citecheck.py`):
+  - C flags the same 4 fields;
+  - B flags both wrong-N claims and the superseded version, and passes the 6 supported claims;
+  - B still passes C8, the over-generalisation.
+- **The blind reader's tools.** `uv run dev research card <card> --blind` prints the paper and the version. Each
+  field appears under a blind id of six letters drawn from the paper and the writer's id, with its kind, its
+  locators, the table its cell sits in and an effect's outcome, and an open question. It prints no value, quote,
+  `given`, population, writer's id, or a cell's row and column. An outcome that repeats a number of the value or a
+  word of `given` is a schema problem. `--diff <answers.toml>` compares the reader's answers with the card by signed
+  number, population and the numbers of `given`, and prints both conditions beside each agreed effect. It draws one
+  agreed field to re-read in full; the draw is seeded by the answers.
+- **The pilot is not run yet.** It needs spawned agents in a history-free repository, the §4.3.1 protocol.
+- **One adoption branch cannot fire.** The auditor alone now catches 17 of 18 plants at Blocking (§4.3.1), so cards
+  cannot add the 2 Blocking catches that branch asks for. Adoption therefore rests on the other branch: at least 17
+  of 18 at Blocking, with at most 2 primary false alarms, in at most 88 auditor tool calls over the two runs. That is
+  a 30 % cut from runs C and D's 127 (68 + 59) (VERIFIED arithmetic).
 
 ### 4.5 Parsers and vision reads
 
@@ -353,11 +564,18 @@ auditor. The share of cited papers that are PDF-only is unknown (#730).
   treats every sourced paper claim as load-bearing. Left open until #726's rerun gives a per-claim audit cost at scale.
 - **Unresolved: position bias on current reasoning models** (Lost in the Middle vs arXiv 2610.22807, abstract only).
 - **Post-rationalisation size**: 55-57 % raw vs 2.9-14.8 % controlled; the controlled figure is used (§3.5).
-- **Unresolved: do checklists help LLMs?** §3.5's "self-attested checklists do not move behaviour" rests on a human
-  editorial RCT (IICARus). The auditor pointed to TICK/STICK (arXiv 2410.03608, abstract only here), whose abstract reports that
-  instruction-specific, LLM-generated checklists used for self-refinement raised LiveBench reasoning by 7.8 points:
-  contrary evidence for LLMs, and in line with Li et al.'s gain from naming targets. Open until read (follow-up below),
-  before #727 settles its wording.
+- **Do checklists help LLMs? (resolved by #740, §3.6).** §3.5's "self-attested checklists do not move behaviour"
+  rests on a human editorial RCT (IICARus). TICK/STICK, read in full, is partial contrary evidence for LLMs: in STICK
+  the model answers its own checklist, and its outputs improved (Command-R+ +3.8 overall and +6.2 on instruction
+  following on LiveBench, GPT-4o +2.9 on instruction following but +0.8 overall; best-of-8 +6.3 WB-Score), modestly and
+  mostly on the weaker model. The two differ in what the answers do. In IICARus authors ticked a compliance list that
+  nothing checked against the manuscript and nothing consumed; in TICK/STICK each item is answered against the output
+  in hand and the answers set a score or drive a revision, and listing the items without answering and aggregating
+  them gave only 2.3 of the 5.8 judging points. So §3.5's claim is limited to checklists whose answers nothing uses
+  (BELIEVED). An independent study (Furuhashi et al. 2025) corroborates TICK in its own setting (selective checklist
+  use significant for GPT-4o in 6 of 6 pairwise policies) and finds no significant gain from selective use in direct
+  1-5 scoring. What carries over is claim-specific items, each answered from the source, which #727's open-question
+  rule already requires; the YES/NO form does not carry over to extracting values.
 
 ## 6. Recommendation (ranked)
 
@@ -378,7 +596,11 @@ prompt changes with no new reading cost.
    the planted pilot on at least 2 notes (18 plants, at least 9 of them body-only across both): target at least 15 of
    18 caught at Blocking, the smallest count whose Wilson lower bound (61 %) clears today's 5 of 9 (56 %), with at most
    2 primary false alarms on at least 24 controls (VERIFIED thresholds, [synthesis_numbers.py](_scratch/reading-due-diligence/scripts/synthesis_numbers.py)).
-   Cost: about one auditor run per note, $0.93-1.48 (r3 §B5); the forced reads add about 1 k tokens a numeric claim.
+   Cost: about one auditor run per note. The pre-run estimate of $0.93-1.48 (r3 §B5) was low: at list prices, run B
+   cost $1.56 and the post-#742 runs $2.06-2.55 (§4.3.1).
+   **Outcome (§4.3.1):** after #742, 17 of 18 at Blocking (94 %, [74, 99]) and 0 of 24 primary false alarms; the bar
+   is met. The remaining gap is coverage of claims whose abstract agrees with the note
+   (18 of 24 controls held on the abstract alone).
 3. **Pin arXiv versions (#701, in flight).** 0 extra API calls; catches F13 at write time; needs a versioned fetch,
    because `dev lit read <id>vN` serves the current copy today (posted on #701).
 4. **Backfill the merged notes with strict `--all`, after #725.** About 280 k tokens of tool output for 135 claims
@@ -394,12 +616,16 @@ prompt changes with no new reading cost.
    generic field list (design, N, population, conditions, effect, limitations) has no direct effect evidence and is the
    baseline to beat, not the intervention. Transfer from clinical extraction is ASSUMED, and instructions alone are weak
    (§3.5), so the item is judged by re-running r1's transcript measure over at least 10 new runs against the 24 %
-   [19, 29] baseline and, where #726's pilot runs, by comparing catches against the generic-list wording.
+   [19, 29] baseline and, where #726's pilot runs, by comparing catches against the generic-list wording. TICK/STICK
+   and two checklist studies read for #740 (§3.6) point the same way and add one rule: keep the targets as open
+   questions answered from the source, not YES/NO items that embed the expected answer; the shipped wording already
+   does (BELIEVED, indirect evidence).
 6. **Extraction cards with a blind second reader (#728, P2, blocked by #725 and #726).** Estimated cost $0.02-0.07 a
    card plus $0.015-0.04 a blind read (ASSUMED parameters); the prototype flagged 2 of r1's 4 wrong claims with 0 of 6
    false flags, but its cards were written by a rater who knew the errors, so this is not a rate. Adopt for
    recommendation-driving claims only if, on #726's 18 plants, they add at least 2 Blocking catches or cut the
-   auditor's tool calls by at least 30 % at equal catches.
+   auditor's tool calls by at least 30 % at equal catches. The mechanism has shipped and the pilot is pending. After
+   §4.3.1's 17 of 18, only the tool-call branch can still fire (§4.4.1).
 7. **Read receipts as a note (#729, P3).** Value: checkable text for 21 of 58 received quotes on papers `dev lit`
    cannot fetch, and section-read evidence; expected direct catches of r1's errors 0 of 4. Promote to a local FAIL only
    if at most 1 in 10 refusals over 10 researcher runs is false (ASSUMED threshold).
@@ -418,8 +644,8 @@ self-attested checklist or card without a machine or blind check; a parser depen
 ## 7. Limits of this note
 
 - Every fidelity verdict (r1's 15 claims, the pilot's 21 verified claims, the plant matching) is one rater (BELIEVED).
-- The pilot is one run on one note (N = 9 plants, 12 controls); run-to-run variance is unmeasured. 5 of its 9 plants
-  were visible in the abstract, so a second note needs more body-only plants.
+- The pilot is one run per note per auditor version: run B, then runs C and D after #742 (N = 18 plants, 24 controls,
+  10 of the plants body-only). Run-to-run variance on one note is unmeasured.
 - Extraction evidence is from clinical systematic reviews; the Annals numbers were read in the medRxiv preprint.
   Transfer to CS papers is ASSUMED.
 - Transcripts cover 5 projects, 2026-10-21 to 2026-11-30, and credit only in-run reads.
@@ -447,6 +673,9 @@ Papers, read in the cited sections (the round files list every section fetched):
 - [Generalization bias in large language model summarization of scientific research](https://arxiv.org/abs/2504.00025)
 - [Attributable Post-Rationalization in RAG Citations: A Controlled Reproduction and an RLVR Comparison](https://arxiv.org/abs/2609.23053)
 - [From Agent Traces to Trust: A Survey of Evidence Tracing and Execution Provenance in LLM Agents](https://arxiv.org/abs/2606.04990)
+- [TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608) (v1, #740)
+- [Are Checklists Really Useful for Automatic Evaluation of Generative Tasks?](https://doi.org/10.18653/v1/2025.emnlp-main.538) (#740)
+- [Rubrics as Rewards: Reinforcement Learning Beyond Verifiable Domains](https://arxiv.org/abs/2507.17746) (#740)
 - Fidelity sample: [Echoes of AI: Investigating the Downstream Effects of AI Assistants on Software Maintainability](https://arxiv.org/abs/2507.00788), [Do Code and Comments Co-Evolve? On the Relation between Source Code and Comment Changes](https://doi.org/10.1109/wcre.2007.21), [Is Grep All You Need? How Agent Harnesses Reshape Agentic Search](https://arxiv.org/abs/2605.15184), [The Range Shrinks, the Threat Remains: Re-evaluating LLM Package Hallucinations on the 2026 Frontier-Model Cohort](https://arxiv.org/abs/2605.17062)
 - Abstract only (context, not evidence): [What errors do peer reviewers detect, and does training improve their ability to detect them?](https://doi.org/10.1258/jrsm.2008.080062)
 
@@ -456,7 +685,9 @@ Parser data (r3 §A): OmniDocBench, olmocr, marker and GROBID READMEs and benchm
 ## Follow-ups
 
 - [ ] #725 cite-check parser coverage DONE WHEN `--all` parses at least 142 paper claims on main's notes and surfaces the unlabelled numeric body links
-- [ ] #726 auditor severity and forced re-reads DONE WHEN the planted pilot, re-run on at least 2 notes, catches at least 15 of 18 at Blocking with at most 2 of at least 24 controls falsely flagged
+- [x] #726 auditor severity and forced re-reads DONE WHEN the planted pilot, re-run on at least 2 notes, catches at least 15 of 18 at Blocking with at most 2 of at least 24 controls falsely flagged (met: 17 of 18, 0 of 24, §4.3.1)
+- [ ] Measure #742's read-before-hold rule instead of trusting it: only 6 of 24 held controls had a body-section read (25 %, [12, 45]) and run D never fetched 2 (§4.3.1) DONE WHEN a transcript check reports, for each numeric claim the auditor lists under Audited:, whether its cited body section was read before the verdict, and the share is recorded on the next planted run
+- [ ] Blind the answer keys from the auditor (#655): in #726 the keys sat in the session scratchpad that run D wrote into (§4.3.1) DONE WHEN the next planted run keeps its keys in a directory the auditor cannot list or write, or denies that path in the run's permissions, and the void check confirms no call named it
 - [ ] #701 arXiv version pin DONE WHEN cite-check notes an unversioned or outdated arXiv link and checks the quote against the pinned version
 - [ ] #732 and #556-#567, #597-#599 backfill DONE WHEN strict `--all` reports 0 problems on each note
 - [ ] #727 researcher names the claim's own targets (outcome-specific extraction, generic field list as the baseline) DONE WHEN the transcript measure over at least 10 new runs is recorded against 24 % [19, 29]
@@ -465,4 +696,6 @@ Parser data (r3 §A): OmniDocBench, olmocr, marker and GROBID READMEs and benchm
 - [ ] #730 PDF-only share and parser head-to-head DONE WHEN at least 10 PDF-only papers are scored cell by cell
 - [ ] #731 Table check and a table's own label DONE WHEN a prose quote naming "Table N" falls back to the full text with a note
 - [ ] #736 unnumbered paragraph headings DONE WHEN a quote under one passes its numbered parent's locator
-- [ ] Read TICK/STICK ([TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608)) in full, its self-refinement section and any failure cases, as LLM-side evidence on checklists, before #727 settles its wording DONE WHEN §3.5 and §5 here state its effect size, task and setting with a verbatim quote, and #727's wording cites it or says why not
+- [x] #740 Read TICK/STICK ([TICKing All the Boxes: Generated Checklists Improve LLM Evaluation and Generation](https://arxiv.org/abs/2410.03608)) in full DONE WHEN §3.6 and §5 state its effect size, task and setting with verbatim quotes, and say whether #727's wording must change (it need not: §3.6)
+- [ ] Read van der Kuil et al. 2026 ([Using Human-LLM Disagreement to Improve Checklist-Based Quality Appraisal](https://arxiv.org/abs/2608.20385)), an LLM appraising research papers against a checklist and compared with experts, the setting closest to a researcher's read DONE WHEN §3.6 states its agreement figures and which item types disagree most, with section-located quotes, and says whether the researcher's open-question rule should change
+- [ ] Read RLCF ([Checklists Are Better Than Reward Models For Aligning Language Models](https://arxiv.org/abs/2507.18624), Viswanathan et al. 2025) as a second source for instance-specific over fixed criteria DONE WHEN §3.6's Rubrics as Rewards bullet carries RLCF's effect size with a section-located quote, or records that it does not compare against fixed criteria
