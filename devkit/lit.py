@@ -925,11 +925,10 @@ class Client:
         `<id>v3`, reads that version's copy and caches it apart: #701), a DOI, or a W-id or S2 id (whose record without
         either is matched by exact title to an OpenAlex work with one, #706): arXiv's HTML, else its PDF; for another DOI
         Europe PMC's PMC copy (JATS XML), the open-access link `get` prints, then the other locators' copies
-        (_candidates); for a link to a copy (oa.web_link, #857), that copy alone, no index asked; a short landing page's
-        meta tags are followed once (oa.read_copy). The parsed text, and a
-        definite 'none' (no open-access copy, 404, 403), is cached CACHE_DAYS beside the responses, apart for each set
-        of locator keys (a 'none' found without one, or by an older oa.READER, is asked again). Raises SourceError when
-        the answer was transient (retry later)."""
+        (_candidates), each kept only if it prints the record's title or DOI (oa.names_paper; one cached before, once:
+        oa.checked, #908); for a link to a copy (oa.web_link, #857), that copy alone; a landing page's meta tags are
+        followed once (oa.read_copy). The text, or a definite 'none' (no copy, 404, 403), is cached CACHE_DAYS per set of
+        locator keys (a 'none' found without one or by an older oa.READER is asked again). SourceError: retry later."""
         key = (ax[0] if (ax := arxiv_parts(ident)) else from_doi(ident)) or (
             ident if oa.web_link(ident) else ident.lower()
         )
@@ -938,13 +937,17 @@ class Client:
         with contextlib.suppress(FileNotFoundError, json.JSONDecodeError, KeyError):
             rec = json.loads(path.read_text())
             if self.clock() - rec["t"] < CACHE_DAYS * 86400 and rec.get("reader", oa.READER) == oa.READER:
-                return fulltext.from_record(rec), rec.get("none", "")
+                cached, named = fulltext.from_record(rec), "none" in rec or rec.get("named") == oa.NAMED
+                if cached and not named and (named := oa.checked(ident, cached, self.lookup)):
+                    netsafe.atomic_write(path, json.dumps({**rec, "named": oa.NAMED}))
+                if named is not False:
+                    return cached, rec.get("none", "")
         ft, why = self._read_full_text(ident)
         path.parent.mkdir(parents=True, exist_ok=True)
         rec = (
             {"t": self.clock(), "none": why, "reader": oa.READER}
             if ft is None
-            else {"t": self.clock(), "format": fulltext.FORMAT, **dataclasses.asdict(ft)}
+            else {"t": self.clock(), "format": fulltext.FORMAT, "named": oa.NAMED, **dataclasses.asdict(ft)}
         )
         netsafe.atomic_write(path, json.dumps(rec))
         return ft, why
@@ -954,7 +957,7 @@ class Client:
         ax, oa_link, tried = m[0] if m else from_doi(ident), "", []
         doi = (d.group(1) if (d := DOI_ID.match(ident.strip())) else "") if not m else ""
         transient: list[str] = []
-        link = oa.web_link(ident)
+        link, named = oa.web_link(ident), None  # (title, DOI) every copy found must print (#908)
         if link:  # the copy itself (a proceedings PDF, an author's page): read as one, no index asked (#857)
             oa_link = link
         elif not ax:
@@ -966,18 +969,19 @@ class Client:
             if not (doi or paper.ids.get("doi") or paper.ids.get("arxiv")) and paper.title:
                 paper = self._by_title(paper, transient)
             ax, oa_link, doi = paper.ids.get("arxiv", ""), paper.oa_url, doi or paper.ids.get("doi", "")
+            named = None if ax else (paper.title, doi)
         urls = [("arxiv", f"https://arxiv.org/html/{ax}"), ("arxiv", f"https://arxiv.org/pdf/{ax}")] if ax else []
         if not ax and oa_link:
             urls.append(oa.text_source(oa_link))
         seen: set[str] = set()
-        for copy in self._candidates(urls, "" if ax else doi, transient):
+        for copy in self._candidates(urls, "" if ax else doi, transient, named[0] if named else ""):
             links = [copy]
             for _ in range(2):  # the copy, then once the copies its landing page's meta tags name
                 found: list[oa.Copy] = []
                 for src, url, text in links:
                     if url not in seen:
                         seen.add(url)
-                        ft, why, more = oa.read_copy(self._fetch_bytes, src, url, text, self._refused)
+                        ft, why, more = oa.read_copy(self._fetch_bytes, src, url, text, self._refused, named=named)
                         if ft:
                             return ft, ""
                         tried.append(why)
@@ -1008,15 +1012,15 @@ class Client:
         return fill(paper, match) if match else paper
 
     def _candidates(
-        self, urls: list[tuple[str, str]], doi: str, transient: list[str]
+        self, urls: list[tuple[str, str]], doi: str, transient: list[str], title: str = ""
     ) -> Iterator[tuple[str, str, str]]:
         """(bucket, URL, text already in hand or '') to try in turn, each open-access locator asked only once the ones
         before it gave no full text: for a DOI Europe PMC's PMC copy (PubMed's open full texts, JATS XML, so before a
-        PDF link, #706), then `urls`, then Unpaywall's locations (only with a contact email) and CORE's repository
-        copies. A locator that failed transiently is named in `transient`; one that answered 'not found' or another
+        PDF link, #706), then `urls`, then Unpaywall's locations (with a contact email) and CORE's copies (`title`'s
+        first). A locator that failed transiently is named in `transient`; one that answered 'not found' or another
         4xx is skipped quietly."""
         epmc = search_url("europepmc", f'DOI:"{doi}"', 1)
-        locs = oa.locators(doi, self.env, epmc, lambda b: [p.oa_url for p in parse_europepmc(b) if p.oa_url])
+        locs = oa.locators(doi, self.env, epmc, lambda b: [p.oa_url for p in parse_europepmc(b) if p.oa_url], title)
         locators = locs if doi else []
         for src, url, parse in [*locators[:1], *((s, u, None) for s, u in urls), *locators[1:]]:
             if parse is None:

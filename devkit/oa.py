@@ -6,7 +6,9 @@ paper is followed once to the copies its Highwire meta tags name (read_copy, #70
 202 (a bot challenge) is named as refused, for a person to read in their own browser, and never fetched again by any
 other route; a figshare copy is read through figshare's API, which names an embargo (#712, tdm-compliance.md section
 8). A copy on a host whose terms forbid automated access (netsafe.NO_AUTOMATED, that note's section 8.3) is never
-fetched: the fetch raises netsafe.Forbidden, named here (#857). Pure: lit.Client fetches through its shared buckets, backoff and cache.
+fetched: the fetch raises netsafe.Forbidden, named here (#857). A copy found for a DOI is that paper's only when its
+first pages print the record's title or the DOI (names_paper, #908): CORE files papers under a DOI they cite.
+Pure: lit.Client fetches through its shared buckets, backoff and cache.
 
 Rates, one machine-wide bucket each. Unpaywall's REST API (api.unpaywall.org/v2/<doi>?email=<contact>) asks for an
 email on every call and is "limited to 100,000 calls per day" (unpaywall.org/api/v2, as quoted by a web search
@@ -19,18 +21,31 @@ per second", so 1/s, burst 1, for its API and its file downloads alike.
 """
 
 import contextlib
+import difflib
+import html
 import json
+import math
 import re
+import unicodedata
 import urllib.parse
 from collections.abc import Callable
+from typing import Any
 
 from devkit import config, fulltext, netsafe
-from devkit.arxivid import arxiv_link
+from devkit.arxivid import arxiv_link, arxiv_parts, from_doi
 
 LOCATOR_RATES = {"unpaywall": (1.0, 1.0), "core": (0.1, 1.0), "figshare": (1.0, 1.0)}
-READER = 3  # bump when full_text may reach a copy it once found none for: a cached 'none' of an older one is re-read
+READER = 4  # bump when full_text may reach a copy it once found none for: a cached 'none' of an older one is re-read
 CONTACT_ENV = "UNPAYWALL_EMAIL"  # else [tool.devkit] contact_email; never a default, so no address ships in the repo
 CORE_KEY_ENV = "CORE_API_KEY"
+# CORE's works for one DOI asked at once: its first may be another paper's (#908: for 10.1137/1.9781611970777 four of
+# five were papers citing the book, VERIFIED live 2026-12-01), and more cost no more requests of its rate
+CORE_WORKS = 3
+NAMED = 1  # bump when names_paper changes: a full text cached under an older one is checked again on read
+FRONT_WORDS = 2000  # a copy's first pages: a paper's first four or so, a book's cover, title and contents pages
+MAIN_TITLE_WORDS = 3  # a main title shorter than this ('Deep Learning') is too common to stand for the whole one
+TITLE_SHARE = 0.8  # of a title's words a copy's run of words must hold, in order (oa._title_run)
+TITLE_SLACK = 3  # words of the copy's own (a footnote mark, an author's 'AI' for two) such a run may add
 PMC_PAGE = re.compile(
     r"(?:europepmc\.org/(?:abstract/|article/)?PMC/|ncbi\.nlm\.nih\.gov/pmc/articles/|pmc\.ncbi\.nlm\.nih\.gov/articles/)"
     r"(PMC\d+)",
@@ -53,7 +68,8 @@ def unpaywall_url(doi: str) -> str:
 
 
 def core_url(doi: str) -> str:
-    return f"https://api.core.ac.uk/v3/search/works?q={urllib.parse.quote(f'doi:"{doi}"', safe='')}&limit=1"
+    query = urllib.parse.quote(f'doi:"{doi}"', safe="")
+    return f"https://api.core.ac.uk/v3/search/works?q={query}&limit={CORE_WORKS}"
 
 
 def parse_unpaywall(body: str) -> list[str]:
@@ -65,20 +81,81 @@ def parse_unpaywall(body: str) -> list[str]:
     return list(dict.fromkeys(u for u in urls if isinstance(u, str)))
 
 
-def parse_core(body: str) -> list[tuple[str, str]]:
+def parse_core(body: str, title: str = "") -> list[tuple[str, str]]:
     """(URL, text) of each copy CORE names: the text it extracted from the PDF it holds (`fullText`, named by the
     download URL, else the CORE page), else ('<download URL>', '') to fetch. A `fullText` under fulltext.MIN_WORDS is
-    not a paper: without a key CORE answers "Not available for public API users." there (seen 2026-11-19)."""
+    not a paper: without a key CORE answers "Not available for public API users." there (seen 2026-11-19). The works
+    whose own title is `title` come first: CORE gives a DOI to repository records of the papers that cite it (#908)."""
     out = []
     for w in json.loads(body).get("results") or []:
-        text, url = w.get("fullText") or "", w.get("downloadUrl") or ""
-        if not (isinstance(text, str) and isinstance(url, str)):
+        text, url, name = w.get("fullText") or "", w.get("downloadUrl") or "", w.get("title") or ""
+        if not (isinstance(text, str) and isinstance(url, str) and isinstance(name, str)):
             continue
+        same = not title or any(t in fold(name) for t in titles(title)) or _title_run(title, name)
         if len(text.split()) >= fulltext.MIN_WORDS:
-            out.append((url or f"https://core.ac.uk/works/{w.get('id')}", text))
+            out.append((not same, (url or f"https://core.ac.uk/works/{w.get('id')}", text)))
         elif url:
-            out.append((url, ""))
-    return out
+            out.append((not same, (url, "")))
+    return [copy for _, copy in sorted(out, key=lambda x: x[0])]
+
+
+def fold(s: str) -> str:
+    """`s` as letters and digits only, case and accents folded, markup tags and entities read: a title then compares
+    equal across PDF line breaks and hyphenation, small caps, ligatures and a metadata record's <i> or $L_2$ (#908)."""
+    s = unicodedata.normalize("NFKD", html.unescape(re.sub(r"<[^>]*>", " ", s))).casefold()
+    return "".join(c for c in s if c.isalnum() and not unicodedata.combining(c))
+
+
+def titles(title: str) -> list[str]:
+    """The folded forms of a metadata title a copy's first pages may print: the whole, and its main title (before a
+    subtitle's ':', '?', '!' or dash) when that has MAIN_TITLE_WORDS words, since a book's title page often sets the
+    subtitle apart or leaves it out, and a record may lack the subtitle the page prints (whole-title containment)."""
+    main = re.split(r"[:?!]|\s[-–—]\s", title, maxsplit=1)[0]
+    forms = [fold(title), fold(main) if len(main.split()) >= MAIN_TITLE_WORDS else ""]
+    return [f for f in dict.fromkeys(forms) if f]
+
+
+def names_paper(ft: fulltext.FullText, title: str, doi: str) -> bool:
+    """`ft`'s first pages (FRONT_WORDS words) print the paper's metadata title (titles(), folded; or TITLE_SHARE of
+    its words in order, for a preprint printing 'AI' where the record says 'Artificial Intelligence') or its DOI:
+    else the copy is another paper's, as CORE serves for a DOI its repository records misattribute (#908)."""
+    head = next((i for i, (h, _) in enumerate(ft.sections) if i and fulltext.BACK_MATTER.search(h)), None)
+    kept = ft.sections[:head]  # never a short paper's reference list, which may cite the DOI's paper by its title
+    front = " ".join(" ".join(f"{h}\n{t}" for h, t in kept).split()[:FRONT_WORDS])
+    folded = fold(front)
+    if any(t in folded for t in titles(title)) or _title_run(title, front):
+        return True
+    return bool(doi) and re.search(re.escape(doi) + r"(?![\w/-]|\.\w)", front, re.I) is not None
+
+
+def _title_run(title: str, front: str) -> bool:
+    """Some run of `front`'s words holds TITLE_SHARE of `title`'s words in order (each word folded), with up to
+    TITLE_SLACK words of its own between them. A title of four words or fewer must so be whole."""
+    want = [w for w in map(fold, re.split(r"[^\w]+", title)) if w]
+    words = [w for w in map(fold, re.split(r"[^\w]+", front)) if w]
+    need, first = math.ceil(TITLE_SHARE * len(want)), set(want)
+    for i, w in enumerate(words):
+        if w in first:
+            run = difflib.SequenceMatcher(None, want, words[i : i + len(want) + TITLE_SLACK], autojunk=False)
+            if sum(b.size for b in run.get_matching_blocks()) >= need > 0:
+                return True
+    return False
+
+
+def checked(ident: str, ft: fulltext.FullText, lookup: Callable[[str], tuple[Any, list[str]]]) -> bool | None:
+    """A copy of `ident` cached before names_paper prints its record's title or DOI, or need not (an arXiv copy, a
+    link read as the copy itself); None while no record (lit.Client.lookup's Paper) answers to check it against."""
+    if arxiv_parts(ident) or from_doi(ident) or web_link(ident) or text_source(ft.url)[0] == "arxiv":
+        return True
+    paper, _ = lookup(ident)
+    return None if paper is None else names_paper(ft, paper.title, paper.ids.get("doi", ""))
+
+
+def mismatch(url: str) -> str:
+    """read_copy's form of why a copy was refused by names_paper."""
+    with contextlib.suppress(ValueError):
+        return f"{url}: copy title mismatch: {urllib.parse.urlsplit(url).hostname or url}"
+    return f"{url}: copy title mismatch: {url}"
 
 
 def web_link(ident: str) -> str:
@@ -140,12 +217,14 @@ def read_copy(
     text: str,
     refused: Callable[[str], str | None],
     least: int = fulltext.MIN_WORDS,
+    named: tuple[str, str] | None = None,
 ) -> tuple[fulltext.FullText | None, str, list[Copy]]:
     """(the full text of one candidate copy, else None and why not, and for a landing page the copies its meta tags
     name, to try next). `text` already in hand is read as is; else `url` is fetched through `fetch(bucket, url)`
     (lit's shared buckets) unless `refused(url)` (netsafe.refused: its scheme, or a private host, #746) says why not;
     a host whose terms forbid automated access (netsafe.Forbidden, raised by the fetch, #857) is named so.
-    A PDF, Europe PMC's XML or a page under `least` words (fulltext.MIN_WORDS) is not a paper."""
+    A PDF, Europe PMC's XML or a page under `least` words (fulltext.MIN_WORDS) is not a paper, nor one that does not
+    print the (title, DOI) `named` gives (names_paper, #908)."""
     links: list[Copy] = []
     if text:
         ft: fulltext.FullText | None = fulltext.from_text(text, url)
@@ -173,6 +252,8 @@ def read_copy(
     if ft is None:
         why = f"over {fulltext.PDF_MAX_BYTES} bytes or over {fulltext.PDF_SECONDS:.0f} s to parse"
         return None, f"{url}: unreadable PDF (broken, {why})", []
+    if ft.words() >= least and named and not names_paper(ft, *named):
+        return None, mismatch(url), []
     if ft.words() >= least:
         return ft, "", []
     return None, f"{url}: {ft.words()} words of text, not a full paper", links
@@ -215,13 +296,14 @@ def read_figshare(url: str, body: bytes) -> tuple[None, str, list[Copy]]:
 
 
 def locators(
-    doi: str, env: dict[str, str], europepmc_url: str, europepmc_links: Callable[[str], list[str]]
+    doi: str, env: dict[str, str], europepmc_url: str, europepmc_links: Callable[[str], list[str]], title: str = ""
 ) -> list[Locator]:
-    """What to ask for `doi`, in order. Europe PMC's search (lit's own URL and parser, so its answer is the one
-    `get` cached) names a PMC copy; Unpaywall is asked only with a contact email in `env`."""
+    """What to ask for `doi` (whose record is titled `title`), in order. Europe PMC's search (lit's own URL and
+    parser, so its answer is the one `get` cached) names a PMC copy; Unpaywall is asked only with a contact email in
+    `env`."""
     out: list[Locator] = [
         ("europepmc", europepmc_url, lambda b: [(*text_source(u), "") for u in europepmc_links(b)]),
-        ("core", core_url(doi), lambda b: [("fulltext", u, t) for u, t in parse_core(b)]),
+        ("core", core_url(doi), lambda b: [("fulltext", u, t) for u, t in parse_core(b, title)]),
     ]
     if env.get(CONTACT_ENV):
         out.insert(1, ("unpaywall", unpaywall_url(doi), lambda b: [(*text_source(u), "") for u in parse_unpaywall(b)]))
