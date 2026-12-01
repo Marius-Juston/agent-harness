@@ -46,6 +46,23 @@ FRONT_WORDS = 2000  # a copy's first pages, where a running header prints its DO
 TITLE_BLOCK_WORDS = 300  # a copy's title block at most: title, authors, affiliations, a book's title pages
 TITLE_LINES = 6  # lines one printed title may wrap over
 CONTENT_WORDS = 3  # a title of fewer content words ('Deep learning') is common: the block must name an author too
+# a line marking the copy as about another work (a review, a commentary, a correction): never that work itself
+ABOUT = re.compile(
+    r"(?i)^\s*(?:(?:a|general|book)\s+)?(?:book\s+reviews?|reviews?\s+of|review(?=\s*:)|commentary(?:\s+on)?|"
+    r"comments?\s+on|repl(?:y|ies)\s+to|response\s+to|corrections?\s+to|(?:corrigendum|errat(?:um|a))(?:\s+to)?|"
+    r"retraction(?:\s+(?:of|note))?|retracted(?:\s+article)?|addendum(?:\s+to)?|rejoinder|discussion\s+of)"
+    r"\s*(?::.*|[.:]?\s*)$"
+)
+# a line that goes on with a title: lower-case (but a byline, an address, a URL) or a connector, or punctuation
+CONNECTOR = re.compile(
+    r"^\s*(?:(?!by\b|e-?mail|https?:|www\.|\S+@)[a-z]|[:–—-]|(?i:with|for|in|via|under|using|and|or|of|on|from|to|"
+    r"through|towards?|without)\b)"
+)
+HEADER = re.compile(r"\d|@|https?:|www\.|©|\|")  # a journal's or running header's line: volume, pages, a URL
+HEADER_WORDS = 3  # a line this short ('Kybernetika', 'Research Article') is a label, never a title before the title
+# title-like units a title block may hold before the copy's own title: a journal's, a series', an institute's name,
+# as a cover page prints them (NBER's: 2, measured in a lit cache 2026-12-01); a contents page or a series list has more
+TITLES_BEFORE = 3
 TITLE_SHARE = 0.8  # of the words of a title and of the line run printing it in other words, in order (_same_words)
 STOP = frozenset(
     [
@@ -130,6 +147,10 @@ GREEK = (
 )
 TEX_LETTERS = dict(zip(GREEK.split(), "αβγδεεζηθθικλμνξπρστυφφχψωΓΔΘΛΞΠΣΥΦΨΩ", strict=True))
 TEX_MACRO = re.compile(r"\\([A-Za-z]+)")
+TEX_FUNCTIONS = (
+    "arg cos cosh cot deg det dim exp gcd inf ker lg lim liminf limsup ln log max min Pr sec sin sinh sup tan tanh"
+)
+TEX_WORDS = {n: f" {n} " for n in TEX_FUNCTIONS.split()} | {"ell": "l"}  # macros that print a word
 
 
 def fold(s: str) -> str:
@@ -145,8 +166,10 @@ def _main(title: str) -> str:
 
 
 def _words(s: str) -> list[str]:
-    """`s`'s words, folded as fold() says; a PDF's increment sign (U+2206) reads as the Greek capital delta."""
-    s = TEX_MACRO.sub(lambda m: TEX_LETTERS.get(m[1], " "), html.unescape(re.sub(r"<[^>]*>", " ", s)))
+    """`s`'s words, folded as fold() says: '&' reads 'and', a TeX macro that prints a word or letter as that ($\\log$,
+    $\\ell$), any other as nothing ($\\mathcal$), and a PDF's increment sign (U+2206) as the Greek capital delta."""
+    s = html.unescape(re.sub(r"<[^>]*>", " ", s)).replace("&", " and ")
+    s = TEX_MACRO.sub(lambda m: TEX_LETTERS.get(m[1]) or TEX_WORDS.get(m[1], " "), s)
     s = unicodedata.normalize("NFKD", s.replace("\u2206", "\u0394")).casefold()
     words = re.split(r"[\W_]+", "".join(c for c in s if not unicodedata.combining(c)))
     return [w for w in words if w]
@@ -155,14 +178,20 @@ def _words(s: str) -> list[str]:
 def title_block(ft: fulltext.FullText) -> list[str]:
     """The lines where a copy prints its own title: those before its first body heading (Abstract, Introduction,
     Contents, Preface ...: fulltext.BODY_HEAD, as a heading or a line of its own), at most TITLE_BLOCK_WORDS words."""
-    lines: list[str] = []
+    return [line for line, _ in _block(ft)]
+
+
+def _block(ft: fulltext.FullText) -> list[tuple[str, bool]]:
+    """title_block's lines, each with whether it is a heading (an element of its own, never going on in the next)."""
+    lines: list[tuple[str, bool]] = []
     left = TITLE_BLOCK_WORDS
     for head, text in ft.sections:
-        for line in ([head] if head else []) + text.split("\n"):
+        for k, line in enumerate(([head] if head else []) + text.split("\n")):
             if fulltext.BODY_HEAD.match(line):
                 return lines
             if words := line.split()[:left]:
-                lines.append(re.sub(r"(?i)^title\s*:\s*", "", " ".join(words)))  # a preprint's "Title: X" label
+                label = re.sub(r"(?i)^title\s*:\s*", "", " ".join(words))  # a preprint's "Title: X" label
+                lines.append((label, bool(head) and k == 0))
                 left -= len(words)
             if not left:
                 return lines
@@ -177,7 +206,8 @@ def names_paper(ft: fulltext.FullText, title: str, doi: str, authors: tuple[str,
     learning'), and a match by a main title only (either side's subtitle missing), also need an author's surname in
     the block. Never a title quoted in prose, nor one inside a longer title ('Event-triggered distributed consensus'
     for 'Distributed consensus', 'Commentary: X' for X)."""
-    lines = title_block(ft)
+    marked = _block(ft)
+    lines = [line for line, _ in marked]
     block = "\n".join(lines)
     if doi:
         named = re.compile(re.escape(doi) + r"(?![\w/-]|\.\w)", re.I)
@@ -189,17 +219,49 @@ def names_paper(ft: fulltext.FullText, title: str, doi: str, authors: tuple[str,
     authored = bool(surnames & set(_words(block)))
     if not whole or (len([w for w in whole if w not in STOP]) < CONTENT_WORDS and not authored):
         return False
+    # the first line naming the copy a review of, a comment on, a correction to another work (unless the record's is)
+    about = len(lines) if ABOUT.match(title) else next((i for i, x in enumerate(lines) if ABOUT.match(x)), len(lines))
     words = [_words(line) for line in lines]
-    for i in range(len(lines)):
+    goes_on = [
+        j + 1 < len(lines) and not marked[j][1] and _continues(lines[j], lines[j + 1]) for j in range(len(lines))
+    ]
+    starts = [i for i in range(len(lines)) if not i or not goes_on[i - 1]]  # where each unit of lines begins
+    units = {i: " ".join(lines[i : next((k for k in starts if k > i), len(lines))]) for i in starts}
+    before = 0  # title-like units so far: only a journal's or a running header's may come before the title
+    for i in range(about):  # a title after such a line is the other work's
         got: list[str] = []
         for j in range(i, min(len(lines), i + TITLE_LINES)):
             got += words[j]
+            if goes_on[j]:
+                continue  # the copy's own title goes on: the record's is only a part of it
             if "".join(got) == "".join(whole) or _same_words(whole, got):
                 return True
             page_main = "".join(_words(_main(" ".join(lines[i : j + 1]))))
             if authored and (main in ("".join(got), page_main) or page_main == "".join(whole)):
                 return True
+        before += i in units and _title_like(units[i])
+        if before > TITLES_BEFORE:
+            return False  # a contents page, a series list: other titles come first
     return False
+
+
+def _title_like(unit: str) -> bool:
+    """A unit of lines that may be a title: more than HEADER_WORDS words, capitalised, no header mark (a volume, a
+    URL), no list of names (';' or commas) and no sentence (prose: an archive's notice, an abstract)."""
+    return (
+        len(unit.split()) > HEADER_WORDS
+        and unit[:1].isupper()
+        and not HEADER.search(unit)
+        and ";" not in unit
+        and unit.count(",") <= 1
+        and not re.search(r"[.!?](?:\s|$)", unit)
+    )
+
+
+def _continues(line: str, after: str) -> bool:
+    """`after` goes on with the title `line` ends: `line` ends in ':', ',' or a dash, or `after` starts lower-case
+    (not a byline or an address) or with a connector ('with time-varying delays')."""
+    return bool(re.search(r"[:,–—-]\s*$", line) or CONNECTOR.match(after))
 
 
 def _same_words(want: list[str], got: list[str]) -> bool:

@@ -575,7 +575,8 @@ def lead(text: str, most: int = 2) -> str:
 def from_text(text: str, url: str, kind: str = "text") -> FullText:
     """Sections of plain text extracted from a PDF (a PDF's pages, or CORE's `fullText`), split at heading-looking
     lines as from_pdf does: approximate (APPROXIMATE). The sections before the body (BODY_HEAD) keep their lines, so
-    a title is lines of its own (oa.names_paper, #908); each later section is one line."""
+    a title is lines of its own (oa.names_paper, #908); each later section is one line. A text with no body heading
+    keeps every line break (quote matching ignores whitespace)."""
     sections: list[tuple[str, list[str]]] = [("", [])]
     for line in text.splitlines():
         s = line.strip()

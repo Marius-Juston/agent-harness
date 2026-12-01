@@ -75,7 +75,6 @@ def test_a_copy_of_another_paper_is_not_the_dois_even_when_it_cites_it():
     ("title", "page"),
     [
         (BOOK, "linear matrix inequalities in system and control theory"),  # case
-        ("Robust Control Design", "ROBUST CONTROL DESIGN:\nAN OPTIMAL CONTROL APPROACH"),  # a line of its own
         (
             "Collaborative large language models for automated data extraction in living systematic reviews",
             "1\nTitle: Collaborative Large Language Models for Automated Data Extraction in Living Systematic\nReviews",
@@ -103,6 +102,11 @@ def test_a_title_page_that_differs_in_case_subtitle_or_line_breaks_is_the_paper(
         (r"On the $\mathcal{H}_\infty$ control of $L_2$ systems", "On the H∞ control of L2 systems"),
         (r"The $\alpha$-stable processes", "The α-stable processes"),
         (r"Bounds on $\Gamma$ and $\varepsilon$-nets", "Bounds on Γ and ε-nets"),
+        (r"An $O(n \log n)$ sorting network for all inputs", "An O(n log n) sorting network for all inputs"),
+        (r"$\ell_1$-regularized least squares problems", "ℓ1-regularized least squares problems"),
+        (r"The $\sin$ transform of $\max$ statistics", "The sin transform of max statistics"),
+        ("Signals &amp; Systems in Practice", "Signals and Systems in Practice"),  # review round 2: & is 'and'
+        ("Stochastic processes and filtering theory", "Stochastic Processes & Filtering Theory"),
     ],
 )
 def test_a_record_title_in_tex_is_read_as_the_page_prints_it(title, page):
@@ -137,6 +141,7 @@ def test_a_citing_or_other_papers_title_block_is_not_the_records(title, page):
     [
         ("Numerical Recipes in C: The Art of Scientific Computing", "NUMERICAL\nRECIPES IN C\nSecond Edition"),
         ("Robust Control Design", "Robust Control Design: An Optimal Control Approach"),  # the record lacks it
+        ("Robust Control Design", "ROBUST CONTROL DESIGN:\nAN OPTIMAL CONTROL APPROACH"),  # over two lines
     ],
 )
 def test_a_main_title_alone_is_the_paper_only_beside_an_author_of_the_record(title, page):
@@ -155,6 +160,94 @@ def test_a_commentary_or_reply_titled_after_the_paper_is_not_it():
                  "Multilab Preregistered Replication of\nthe Ego-Depletion Effect.\nCommentary: A Multilab\n"
                  "Preregistered Replication of the\nEgo-Depletion Effect\nJunhua Dang *\nKeywords: ego depletion\n")  # fmt: skip
     assert not oa.names_paper(text(frontiers + BODY), EGO, "", ["Martin S. Hagger", "Nikos Chatzisarantis"])
+
+
+L = BOOK
+BOYD = ("Stephen Boyd", "Laurent El Ghaoui")
+HE = "Deep residual learning for image recognition"
+
+
+@pytest.mark.parametrize(
+    ("title", "authors", "page"),
+    [
+        (L, BOYD, f"Book Reviews\n{L}.\nBy Stephen Boyd, Laurent El Ghaoui. SIAM, 1994.\nReviewed by J. Doe"),
+        (L, (), f"Book review\n{L}\nReviewer: A. Smith"),
+        (
+            "Attention is all you need",
+            ("Ashish Vaswani",),
+            "GENERAL COMMENTARY\nCommentary:\nAttention is all you need\nJane Roe",
+        ),
+        (HE, ("Kaiming He",), f"Correction to:\n{HE}\nKaiming He"),
+        (HE, ("Kaiming He",), f"Comment on\n{HE}\nby K. He et al.\nJohn Critic"),
+        (HE, ("Kaiming He",), f"Erratum to\n{HE}\nKaiming He"),
+        (
+            "Distributed consensus in multi-agent systems",
+            (),
+            "Distributed consensus in multi-agent systems\nwith time-varying delays\nJ. Doe",
+        ),
+        (
+            "Distributed consensus in multi-agent systems",
+            (),
+            "Distributed consensus in multi-agent systems:\nA Survey\nJ. Doe",
+        ),
+    ],
+)
+def test_a_copy_about_the_paper_or_titled_longer_is_not_the_paper(title, authors, page):
+    """Review round 2 of #908: a review, commentary, correction or comment prints the paper's title as lines of their
+    own, and a longer title wraps right after it; the copy's own title must be the record's, not hold it."""
+    assert not oa.names_paper(text(page + "\n1 Introduction\n" + BODY), title, "", authors)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "A Review of Deep Learning Methods for Robots",
+        "Commentary: A Multilab Preregistered Replication",
+        "Reply to Smith",
+    ],
+)
+def test_a_record_titled_as_a_review_or_reply_is_its_own_copy(title):
+    assert oa.names_paper(text(f"{title}\nJ. Doe\n1 Introduction\n" + BODY), title, "", ["J. Doe"])
+
+
+def test_a_contents_page_listing_the_title_among_others_is_not_the_paper():
+    """Review round 2 of #908: a lit cache held an AMS Mathematics of Computation contents page for Bareiss 1968
+    (10.1090/s0025-5718-1968-0226829-0); a page listing other titles first is never the record's copy."""
+    bareiss = "Sylvester's identity and multistep integer-preserving Gaussian elimination"
+    page = ("<html><body><h1>Digital content for Mathematics of Computation</h1><p>Contents of Volume 22, Number 103</p>"
+            "<p>Unconditional full linear convergence of adaptive FEM for nonlinear PDEs</p><p>Ani Miraci and Julian Streitberger</p>"
+            "<p>Adaptive mixed FEM for the Stokes eigenvalue problem</p><p>Daniele Boffi and Arbaz Khan</p>"
+            "<p>Nodal auxiliary a posteriori error estimates for elliptic problems</p><p>Yuwen Li</p>"
+            f"<p>{bareiss}</p><p>Erwin H. Bareiss</p><p>Math. Comp. 22 (1968), 565-578</p>"
+            "<p>" + "Published by the American Mathematical Society " * 60 + "</p></body></html>")  # fmt: skip
+    ft = fulltext.from_markup(page, "https://www.ams.org/mcom/1968-22-103/")
+    assert not oa.names_paper(ft, bareiss, "10.1090/s0025-5718-1968-0226829-0", ["Erwin H. Bareiss"])
+    own = fulltext.from_markup(f"<h1>{bareiss}</h1><p>Erwin H. Bareiss</p><h2>1. Introduction</h2><p>{BODY}</p>", "x")
+    assert oa.names_paper(own, bareiss, "", ["Erwin H. Bareiss"])
+
+
+def test_a_cover_page_may_name_a_series_and_an_institute_before_the_title_but_no_more():
+    """NBER's working-paper cover (measured in a lit cache, round 2 of #908) prints two names before the title; an
+    archive's notice is prose, never a title; a fourth title-like unit before it is a list of other works."""
+    nber = "NBER WORKING PAPER SERIES\nNATIONAL BUREAU OF ECONOMIC RESEARCH\nDistributed Control Of Power Networks\n"
+    hal = "HAL Id: hal-01358703\nHAL is a multi-disciplinary open access archive\nfor the deposit of research documents.\n"
+    for cover in (nber, hal):
+        assert oa.names_paper(text(cover + BOOK + "\nStephen Boyd\n1 Introduction\n" + BODY), BOOK, "")
+    series = nber + "Robust Sampled Data Stabilization Methods\n"
+    assert not oa.names_paper(text(series + BOOK + "\nStephen Boyd\n1 Introduction\n" + BODY), BOOK, "")
+
+
+def test_a_review_marker_after_the_title_does_not_refuse_it():
+    """A registered replication report lists a 'Commentary:' part after its own title (measured in a lit cache)."""
+    page = f"Running head: REPORT 1\n{EGO}\nMartin S. Hagger\nCommentary:\nA. Critic\n1 Introduction\n" + BODY
+    assert oa.names_paper(text(page), EGO, "")
+    assert not oa.names_paper(text(f"Commentary:\n{EGO}\nA. Critic\n1 Introduction\n" + BODY), EGO, "")
+
+
+def test_the_title_must_come_before_the_title_block_cap():
+    filler = "\n".join(["Kybernetika, Vol. 54 (2018), No. 1, 61-78"] * (oa.TITLE_BLOCK_WORDS // 7 + 1))  # headers only
+    assert oa.names_paper(text("Kybernetika\n" + BOOK + "\nStephen Boyd\n" + BODY), BOOK, "")
+    assert not oa.names_paper(text(filler + "\n" + BOOK + "\nStephen Boyd\n" + BODY), BOOK, "")
 
 
 def test_a_short_title_needs_an_author_of_the_record_in_the_title_block():
@@ -236,7 +329,7 @@ PIECE = st.text(st.sampled_from(string.ascii_letters + string.digits + "äöüé
 def test_any_title_printed_with_any_case_line_breaks_or_hyphenation_is_found(words, cuts, seed):
     title = " ".join(words)
     page = list(title)
-    for at in sorted({c % (len(page) + 1) for c in cuts}, reverse=True):
+    for at in sorted({c % max(len(page) - 1, 1) + 1 for c in cuts} - {len(page)}, reverse=True):  # inside it
         page.insert(at, seed.draw(st.sampled_from(["\n", "-\n", "- ", " "])))
     printed = seed.draw(st.sampled_from([str.upper, str.lower, str.title, str]))("".join(page))
     assume(not any(fulltext.BODY_HEAD.match(line) for line in printed.splitlines()))
