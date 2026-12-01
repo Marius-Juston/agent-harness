@@ -3,6 +3,7 @@ the seeded clone-recall test, which runs pyscn through uvx, is marked live."""
 
 import ast
 import json
+import tempfile
 import threading
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from devkit import checks, citecheck, config
+from devkit.hookshape import hook_shape
 
 OWNER = "Marius-Juston"
 AGENT = ".claude/agents/builder.md"
@@ -194,6 +196,71 @@ def test_check_settings_fails_a_settings_file_that_repeats_a_key(monkeypatch, tm
     ]
     _tree(tmp_path, {".claude/settings.json": '{"hooks": {"PreToolUse": [], "SessionStart": []}, "model": "x"}'})
     assert not checks.check_settings().problems
+
+
+MALFORMED_HOOKS = {
+    '{"hooks": []}': "hooks is an array, not an object of events",
+    '{"hooks": "x"}': "hooks is a string, not an object of events",
+    '{"hooks": null}': "hooks is null, not an object of events",
+    '{"hooks": {"SessionStart": "startup"}}': "hooks.SessionStart is a string, not an array of matcher groups",
+    '{"hooks": {"SessionStart": {"hooks": []}}}': "hooks.SessionStart is an object, not an array of matcher groups",
+    '{"hooks": {"Stop": ["x"]}}': "hooks.Stop[0] is not a matcher group",
+    '{"hooks": {"Stop": [{"hooks": {"command": "x"}}]}}': "hooks.Stop[0] is not a matcher group",
+    '{"hooks": {"Stop": [{"hooks": ["echo"]}]}}': "hooks.Stop[0] is not a matcher group",
+    '{"hooks": {"Stop": [{}, {"hooks": [{"command": 3}]}]}}': "hooks.Stop[1] is not a matcher group",
+    '{"hooks": {"Stop": [{"hooks": [{"command": "x", "args": "y"}]}]}}': "hooks.Stop[0] is not a matcher group",
+    "[]": "the file is an array, not an object",
+    "3": "the file is a number, not an object",
+}
+
+
+@pytest.mark.parametrize("text", MALFORMED_HOOKS)
+def test_check_settings_names_a_malformed_hooks_shape_and_never_raises(monkeypatch, tmp_path, text):
+    """#830: a "hooks" that is not an object of matcher-group arrays raised AttributeError and stopped the gate."""
+    _tree(tmp_path, {".claude/settings.json": text})
+    monkeypatch.setattr(checks, "root", lambda: tmp_path)
+    (problem,) = checks.check_settings().problems
+    assert problem.startswith(f".claude/settings.json: {MALFORMED_HOOKS[text]}")
+
+
+def test_check_settings_names_a_malformed_plugin_hooks_file_and_accepts_a_manifest_naming_hook_files(
+    monkeypatch, tmp_path
+):
+    """A plugin manifest's "hooks" may be a path or paths to hook files (no AttributeError either); its hooks.json
+    holds the object, and a "modules" that is not an array of names is named."""
+    monkeypatch.setattr(config, "get", lambda: config.Config(surface=["plug"]))
+    monkeypatch.setattr(checks, "root", lambda: tmp_path)
+    for hooks in ('"./hooks/hooks.json"', '["./hooks/hooks.json"]'):
+        _tree(tmp_path, {"plug/.claude-plugin/plugin.json": '{"name": "p", "hooks": ' + hooks + "}"})
+        _tree(tmp_path, {"plug/hooks/hooks.json": '{"hooks": {"Stop": []}}'})
+        assert checks.check_settings().problems == []
+    _tree(tmp_path, {"plug/.claude-plugin/plugin.json": '{"name": "p", "hooks": [3]}'})
+    _tree(tmp_path, {"plug/hooks/hooks.json": '{"hooks": {"Stop": "x"}, "modules": "mod.py"}'})
+    assert checks.check_settings().problems == [
+        "plug/.claude-plugin/plugin.json: hooks is an array, not an object of events",
+        "plug/hooks/hooks.json: hooks.Stop is a string, not an array of matcher groups",
+    ]
+    _tree(tmp_path, {"plug/.claude-plugin/plugin.json": "{}", "plug/hooks/hooks.json": '{"modules": [3]}'})
+    assert checks.check_settings().problems == ["plug/hooks/hooks.json: modules is not an array of file names"]
+
+
+json_values = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.text(max_size=3),
+    lambda inner: (
+        st.lists(inner, max_size=3) | st.dictionaries(st.sampled_from(["hooks", "command", "args", "E"]), inner)
+    ),
+    max_leaves=12,
+)
+
+
+@given(st.one_of(json_values, json_values.map(lambda hooks: {"hooks": hooks})))
+def test_check_settings_never_raises_on_any_parsed_settings(data):
+    """#830: whatever JSON the file holds, the gate names its shape or walks its hooks; it never raises."""
+    with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
+        mp.setattr(checks, "root", lambda: Path(tmp))
+        _tree(Path(tmp), {".claude/settings.json": json.dumps(data)})
+        problems = checks.check_settings().problems
+        assert bool(problems) >= bool(hook_shape(data))
 
 
 def test_measured_words_counts_initial_prompt(monkeypatch, tmp_path):

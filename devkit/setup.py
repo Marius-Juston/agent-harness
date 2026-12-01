@@ -5,7 +5,6 @@ plugins` (agents, skills, hooks). What a clone still needs is a git repository, 
 generated references and the plugin installs; setup does those and doctor reports what is missing.
 """
 
-import contextlib
 import hashlib
 import json
 import os
@@ -18,6 +17,7 @@ from pathlib import Path
 import yaml
 
 from devkit import config, lit, strictjson
+from devkit.hookshape import hook_shape, kind
 from devkit.paths import git, root
 
 TOOLS = {
@@ -345,16 +345,53 @@ PLUGIN_CHECK_ENTRY = {
 }
 
 
+# The template's permissions.deny, in its order (a test holds them equal). A rule a release adds (v0.1.3's api-keys
+# file) reaches a project only through setup, which appends what the project lacks and never drops its own (#829).
+SETTINGS_DENY = (
+    "Read(./.env)",
+    "Read(./.env.*)",
+    "Read(~/.config/api-keys.env)",
+    "Bash(pip install*)",
+    "Bash(git push origin main*)",
+    "Bash(git push --force*)",
+)
+
+
+class MalformedSettings(ValueError):
+    """The settings parse but are not the shape Claude Code reads where setup adds: setup leaves them as they are and
+    doctor names each place (#830)."""
+
+
+def settings_shape(data: object) -> list[str]:
+    """Each place the parsed settings are not the shape setup adds to: "hooks" (hookshape) and permissions.deny."""
+    problems = hook_shape(data)
+    perms = data.get("permissions", {}) if isinstance(data, dict) else {}
+    if not isinstance(perms, dict):
+        problems.append(f"permissions is {kind(perms)}, not an object")
+    elif not isinstance(deny := perms.get("deny", []), list):
+        problems.append(f"permissions.deny is {kind(deny)}, not an array")
+    return problems
+
+
 def harness_settings(data: dict, plugins: Mapping[str, str], hook_script: bool) -> list[str]:
     """Add to a project's parsed settings what this harness release needs and they lack, and say each change: the
-    plugin_check SessionStart hook (when its script exists), merged into the "hooks" object there is; and the ref of a
-    marketplace entry naming a pinned plugin's repository, moved to the pin. Never adds or changes any other key."""
+    plugin_check SessionStart hook (when its script exists), merged into the "hooks" object there is; each
+    SETTINGS_DENY rule missing, after the project's own; and the ref of a marketplace entry naming a pinned plugin's
+    repository, moved to the pin. Never adds or changes any other key, nor removes or reorders an entry. Raises
+    MalformedSettings, changing nothing, when `settings_shape` names a problem."""
+    if problems := settings_shape(data):
+        raise MalformedSettings("; ".join(problems))
     changes = []
     hooks = data.get("hooks", {})
-    starts = hooks.get("SessionStart", []) if isinstance(hooks, dict) else None  # malformed: left to the gate
-    if hook_script and isinstance(starts, list) and PLUGIN_CHECK not in json.dumps(starts):
+    starts = hooks.get("SessionStart", [])
+    if hook_script and PLUGIN_CHECK not in json.dumps(starts):
         data["hooks"] = hooks | {"SessionStart": [*starts, json.loads(json.dumps(PLUGIN_CHECK_ENTRY))]}
         changes.append(f"hooks.SessionStart: added the {PLUGIN_CHECK} entry")
+    perms = data.get("permissions", {})
+    deny = perms.get("deny", [])
+    if missing := [rule for rule in SETTINGS_DENY if rule not in deny]:
+        data["permissions"] = perms | {"deny": [*deny, *missing]}
+        changes += [f"permissions.deny: added {rule}" for rule in missing]
     markets = data.get("extraKnownMarketplaces")
     for plugin, pin in plugins.items():
         repo, _, ref = pin.partition("@")
@@ -369,17 +406,17 @@ def harness_settings(data: dict, plugins: Mapping[str, str], hook_script: bool) 
 
 def settings_changes(base: Path, plugins: Mapping[str, str]) -> tuple[dict, list[str]]:
     """`base`'s settings with `harness_settings` applied, and its changes. Raises ValueError when the file does not
-    parse or repeats a key; no file is no change."""
+    parse or repeats a key, MalformedSettings when its shape is not one setup adds to; no file is no change."""
     path = base / SETTINGS
-    data = strictjson.loads(path.read_text()) if path.is_file() else None
-    if not isinstance(data, dict):
+    if not path.is_file():
         return {}, []
+    data = strictjson.loads(path.read_text())
     return data, harness_settings(data, plugins, (base / PLUGIN_CHECK).is_file())
 
 
 def sync_settings(base: Path, plugins: Mapping[str, str]) -> list[str]:
     """Write `settings_changes` back to `base`'s settings file when there are any (two-space JSON, as Claude Code
-    writes it) and print each. A file that does not parse or repeats a key is left as it is."""
+    writes it) and print each. A file that does not parse, repeats a key or is malformed is left as it is."""
     if not (base / SETTINGS).is_file():
         return []
     try:
@@ -397,11 +434,14 @@ def sync_settings(base: Path, plugins: Mapping[str, str]) -> list[str]:
 
 
 def _mcp_file_servers() -> dict:
-    """The servers the project's .mcp.json declares; none when it does not parse (doctor names that file above)."""
+    """The servers the project's .mcp.json declares; none when it does not parse (doctor names that file above) or is
+    not an object of servers."""
     try:
-        return json.loads((root() / ".mcp.json").read_text()).get("mcpServers", {})
+        data = json.loads((root() / ".mcp.json").read_text())
     except (OSError, json.JSONDecodeError):
         return {}
+    servers = data.get("mcpServers", {}) if isinstance(data, dict) else {}
+    return servers if isinstance(servers, dict) else {}
 
 
 def doctor() -> int:
@@ -431,9 +471,13 @@ def doctor() -> int:
         report(here, f"Claude Code plugin {plugin} installed", "uv run dev setup")
     for line in json_file_lines(root()):
         report(*line)
-    with contextlib.suppress(ValueError):  # a file that does not parse is named above
+    try:
         if missing := settings_changes(root(), config.get().plugins)[1]:
             report(False, f"{SETTINGS} lacks what this release needs ({'; '.join(missing)})", "uv run dev setup")
+    except MalformedSettings as exc:
+        report(False, f"{SETTINGS}: {exc}", "fix it by hand: setup adds nothing to a malformed file")
+    except ValueError:  # a file that does not parse is named above
+        pass
     ok, out = _ok(["claude", "mcp", "list"])
     for name in _mcp_file_servers():
         report(

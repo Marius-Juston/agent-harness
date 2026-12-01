@@ -10,14 +10,20 @@ file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness
 `.claude/settings.json` is now the project's after its first render: `copier update` leaves it byte for byte. Run
 `uv run dev setup` after the update. It adds what a release needs there, through the parsed JSON, and prints each
 change. Today that is the plugin_check SessionStart entry, merged into the project's one `hooks` object, and the
-harness marketplace ref moved to the pin. It adds or changes nothing else, so other template changes to that file
-(a new allow rule, say) no longer reach an existing project. `uv run dev doctor` names anything setup would add.
+harness marketplace ref moved to the pin, and each template `permissions.deny` rule the project lacks (a project
+rendered before v0.1.3 lacks `Read(~/.config/api-keys.env)`), appended after the project's own rules, none removed or
+moved. It adds or changes nothing else, so other template changes to that file (a new allow rule, say) no longer
+reach an existing project. `uv run dev doctor` names anything setup would add. A `hooks` or `permissions` that is not
+the shape Claude Code reads is refused by setup and named by doctor and the gate. (#829, #830)
 
 ### Fixed
 - A project that kept its own `hooks` in `.claude/settings.json` and updated to v0.1.21 could get a second top-level
   `hooks` key, not a conflict. Claude Code keeps only one of them, so either the project's hooks or the plugin_check
   hook were dropped silently. The gate's settings check and `dev doctor` now fail a JSON file that repeats a key, and
   doctor names a file left with conflict markers instead of crashing on `.mcp.json`. (#816)
+- The gate's settings check raised AttributeError on a `hooks` that was not an object of matcher-group arrays (or on
+  a plugin manifest whose `hooks` names hook files), and `dev setup` said ok on one. Both now name the place. Doctor
+  no longer raises on a `.mcp.json` that is not an object. (#830)
 
 ## v0.1.21 (2026-11-30)
 
