@@ -70,6 +70,7 @@ class Config:
     install_allowlist: str = ".devkit/install-allow.txt"
     decisions: str = ".devkit/decisions.toml"  # durable rules with enforced-by literals (#226); a missing file is none
     research_dir: str = "docs/research"
+    papers_dir: str = "docs/research/papers"  # #728: one extraction card per paper (`dev research card`, cite-check)
     generated_dir: str = "docs/generated"
     handoff: str = "docs/HANDOFF.md"
     evals_dir: str = "evals/scenarios"
