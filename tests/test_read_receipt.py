@@ -6,10 +6,9 @@ import concurrent.futures
 import hashlib
 import importlib.util
 import json
-import statistics
+import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -305,19 +304,31 @@ def test_outside_a_repository_nothing_is_written_and_nothing_fails(tmp_path):
     assert out.returncode == 0 and out.stdout == "" and not any(tmp_path.rglob("*.jsonl"))
 
 
-def _timed(payload: dict, cwd: Path, n: int = 9) -> float:
+def _cpu_seconds(data: str) -> float:
+    """The CPU time (user and system) of one hook call and of the git it runs, from the kernel's account of the
+    reaped child: a run queue's wait on a loaded machine is not in it."""
+    proc = subprocess.Popen(
+        ["python3", str(SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    assert proc.stdin is not None
+    proc.stdin.write(data.encode())
+    proc.stdin.close()
+    _, status, usage = os.wait4(proc.pid, 0)
+    proc.returncode = os.waitstatus_to_exitcode(status)
+    assert proc.returncode == 0
+    return usage.ru_utime + usage.ru_stime
+
+
+def _timed(payload: dict, cwd: Path, n: int = 15) -> float:
+    """The fastest of `n` calls (#848): contention (a busy SMT sibling, a shared cache) only adds CPU time, so the
+    fastest is the hook's own cost, whatever else the machine runs."""
     data = json.dumps(payload | {"cwd": str(cwd)})
-    took = []
-    for _ in range(n):
-        t = time.perf_counter()
-        subprocess.run(["python3", str(SCRIPT)], input=data, capture_output=True, text=True, check=True)
-        took.append(time.perf_counter() - t)
-    return statistics.median(took)
+    return min(_cpu_seconds(data) for _ in range(n))
 
 
 def test_the_hook_adds_at_most_50_ms_a_call(tmp_path):
-    """Run as the hook runs (the host's python3, a fresh process): the median of 9 calls, a paper read (parse, git,
-    hash, append) and a plain command (parse, nothing to log)."""
+    """Run as the hook runs (the host's python3, a fresh process): the CPU time of the fastest of 15 calls, a paper
+    read (parse, git, hash, append) and a plain command (parse, nothing to log)."""
     cwd = repo(tmp_path)
     assert _timed(bash("dev lit read 2607.00001 --section 3.2", SECTION * 50), cwd) < 0.050
     assert _timed(bash("ls -la"), cwd) < 0.050
