@@ -47,7 +47,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 
 from devkit import backoff, cards, config, diffparse, eprint, fulltext, lit, netsafe
@@ -292,6 +292,7 @@ def check_notes(
     sources: "LatexSource | None" = None,
     pages: "PageSource | None" = None,
     papers: Path | None = None,
+    cards_changed: Collection[Path] = (),
 ) -> tuple[int, list[str], list[str]]:
     """(links checked, problems, notes) for the given markdown files, then each SOURCED paper claim's quote against
     the full text from `texts` (default: dev lit's cached reader), and a claim at a table, equation or algorithm
@@ -381,8 +382,12 @@ def check_notes(
     found = [c for p in paths for c in claims(p, p.read_text(encoding="utf-8"))]
     on_pages = [c for p in paths for c in claims(p, p.read_text(encoding="utf-8"), pages=True)]
 
+    edited = {p.resolve() for p in cards_changed}
+
     def strict(c: Claim) -> bool:
-        return changed is None or bool(c.lines() & changed.get(c.path, set()))
+        """A claim on a changed line, or citing a changed card: the card is its evidence (#728)."""
+        touched = bool(c.card) and (c.path.parent / c.card).resolve() in edited
+        return changed is None or touched or bool(c.lines() & changed.get(c.path, set()))
 
     for p in paths:
         for line, last, url in unlabelled(p, p.read_text(encoding="utf-8")):
@@ -399,6 +404,11 @@ def check_notes(
         for line in stray_cards(p.read_text(encoding="utf-8"), held):
             bad = f"{p.name}:{line}: a card is cited outside a SOURCED paper citation: cite it beside the paper's link"
             (problems if changed is None or line in changed.get(p, set()) else notes).append(bad)
+
+    cited = {(c.path.parent / c.card).resolve() for c in found if c.card}
+    for path in sorted(edited - cited):  # a changed card no checked note cites: its schema and check C still run
+        card = cards.load(path)
+        problems += [f"{path.name}: {x}" for x in card.problems or cards.check_values(card)]
 
     if (found or on_pages) and texts is None:
         client = lit.client()
@@ -497,6 +507,7 @@ class Claim:
     fields: tuple[str, ...] = ()  # the card's field ids it cites
     words: str = ""  # with a card: the claim's own words, whose numbers check B holds to the fields
     field: str = ""  # a card field's quote (check_cards): its id, named in place of a line
+    of: str | None = None  # a card field's kind of claim, whatever its wording (None: its wording decides)
 
     def lines(self) -> set[int]:
         return set(range(self.line, max(self.line, self.last) + 1)) | ({self.against_line} - {0})
@@ -506,6 +517,8 @@ class Claim:
 
     def kind(self) -> str:
         """'numeric', 'method' or 'limitation' when the claim is one (the abstract cannot back it), else ''."""
+        if self.of is not None:
+            return self.of
         text = NOT_A_FINDING.sub(" ", self.context)
         for name, rx in (("numeric", NUMERIC), ("method", METHOD), ("limitation", LIMITATION)):
             if rx.search(text):
@@ -934,6 +947,27 @@ def _placed(c: Claim, ft: fulltext.FullText, notes: list[str]) -> list[str]:
 # ---- extraction cards (#728) ----
 
 
+# A card field located at the abstract is refused when the full text is reachable, by its kind, not by its wording
+# (a digit-free effect is still an effect); a conflict at the abstract is the abstract disagreeing with the body.
+CARD_KINDS = {
+    "effect": "numeric",
+    "population": "numeric",
+    "design": "method",
+    "limitation": "limitation",
+    "conflict": "",
+}
+
+
+def citing(notes: Iterable[Path], edited: Collection[Path]) -> list[Path]:
+    """The notes among `notes` that cite one of the `edited` card files."""
+    want = {p.resolve() for p in edited}
+    return [
+        n
+        for n in notes
+        if want and any((n.parent / m.group(2)).resolve() in want for m in CARD.finditer(n.read_text(encoding="utf-8")))
+    ]
+
+
 def check_cards(
     found: list[Claim],
     texts: TextSource,
@@ -967,7 +1001,7 @@ def check_cards(
         if card.problems:
             continue
         quoted = [
-            Claim(path, 0, card.url(), card.ident(), at, q, f"{q} {f.value}", frozenset(), field=f.id)
+            Claim(path, 0, card.url(), card.ident(), at, q, q, frozenset(), field=f.id, of=CARD_KINDS[f.kind])
             for f in card.fields.values()
             for at, q in f.located()
         ]

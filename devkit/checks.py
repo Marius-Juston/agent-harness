@@ -20,7 +20,7 @@ import warnings
 from collections.abc import Callable
 from pathlib import Path
 
-from devkit import arch, config, frontmatter
+from devkit import arch, cards, config, frontmatter
 from devkit.diffparse import parse
 from devkit.paths import git, root
 from devkit.ran import Ran
@@ -482,6 +482,10 @@ def check_research_notes() -> Ran:
                 and not SOURCE_ON_LINE.search(line)
             ):
                 ran.problems.append(f"{rel}:{n}: a SOURCED claim with no link on its line (cite the URL you fetched)")
+    for path in sorted((root() / config.get().papers_dir).glob("*.toml")):  # #728: offline: schema and check C
+        ran.checked += 1
+        card = cards.load(path)
+        ran.problems += [f"{path.relative_to(root())}: {x}" for x in card.problems or cards.check_values(card)]
     return ran
 
 

@@ -3,6 +3,7 @@ reading-due-diligence/scripts/cards/, here in the shipped schema with the same v
 10 sampled claims as merged: check C flags the 4 fields whose value carries a number its quote lacks, check B flags
 the wrong-N and superseded-version claims and passes the 6 supported ones. No network."""
 
+import re
 import tomllib
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from devkit import cards, cli
+from devkit import cards, cli, fulltext
 
 CARDS = {
     "arxiv-2406.10279": """
@@ -27,7 +28,7 @@ quote = "producing a combined 576,000 code samples using both the Stack Overflow
 
 [[effect]]
 id = "rate"
-outcome = "share of packages hallucinated"
+outcome = "hallucination rate"
 population = "samples"
 given = "GPT-series (commercial) vs open-source models, share of packages hallucinated"
 value = "5.2% commercial (GPT series) vs 21.7% open-source"
@@ -45,7 +46,7 @@ quote = "43% of hallucinated packages were repeated in all 10 queries, while 39%
 
 [[effect]]
 id = "distance"
-outcome = "edit distance to the nearest real package"
+outcome = "Levenshtein distance"
 population = "samples"
 given = "hallucinated names vs nearest real package"
 value = "13.4% (10,263 of 76,489) within Levenshtein distance 1 or 2"
@@ -77,7 +78,7 @@ quote = "75 out of 225 (33.3%) assigned participants submitted valid Task 2 solu
 
 [[effect]]
 id = "e1"
-outcome = "completion time and code quality of the evolved code"
+outcome = "completion time and quality of the later evolution"
 population = "n-rct"
 given = "Phase 2: developers evolve, without AI, code written with vs without AI"
 value = "no significant difference in completion time or code quality"
@@ -110,7 +111,7 @@ quote = "The Code Review phase is the largest consumer, responsible for an avera
 
 [[effect]]
 id = "review"
-outcome = "share of all tokens by phase"
+outcome = "token consumption by stage"
 population = "setting"
 given = "share of all tokens by phase, mean over tasks"
 value = "Code Review 59.4% of tokens"
@@ -212,7 +213,7 @@ quote = "Per-model mention-level rates range from 3.63% (Claude Haiku 4.5) to 5.
 
 [[effect]]
 id = "universal"
-outcome = "names hallucinated by every model"
+outcome = "invented package count shared across the cohort"
 population = "gen"
 given = "names hallucinated by all five models"
 value = "104 names (88 PyPI, 16 npm)"
@@ -457,51 +458,170 @@ def test_check_b_ignores_locators_and_issue_numbers_but_not_years():
 
 # ---- the blind second reader ----
 
+# Review round 1 of #789 (probe_b.py): two populations share one quote, the effect's quote also holds a control arm's
+# number, and the effect has a sign, an interval and numbered conditions.
+PROBE = """
+paper = "arXiv:2507.00788"
+version = "v2"
+read = { date = "2026-11-30", copy = "arxiv-html", sections = ["4.1", "5"] }
+[[population]]
+id = "p-small"
+value = "40 students"
+at = "4.1"
+quote = "40 students took part, and 300 professionals in the second study"
+[[population]]
+id = "p-pro"
+value = "300 professionals"
+at = "4.1"
+quote = "40 students took part, and 300 professionals in the second study"
+[[effect]]
+id = "e1"
+outcome = "task time change"
+population = "p-small"
+given = "with GPT-4 at k=5 on HumanEval"
+value = "-12.5% (95% CI -20.1 to -4.9)"
+interval = "-20.1 to -4.9"
+at = "5"
+quote = "time changed by −12.5% (95% CI −20.1 to −4.9) with GPT-4 at k=5 on HumanEval; the control arm took 30 minutes"
+cell = "Table 3, row GPT-4 k=5, column 12.5"
+"""
 
-def test_the_blind_card_prints_ids_kinds_locators_and_outcomes_and_no_value_quote_or_given():
-    text = CARDS["arxiv-2507.00788"].replace(
-        'at = "Abstract"\nquote = "Phase 2', 'cell = "Table 4, row Phase 2"\nat = "Abstract"\nquote = "Phase 2'
-    )
-    c = cards.parse(tomllib.loads(text), Path("papers/arxiv-2507.00788.toml"))
-    out = cards.blind(c)
+
+def probe() -> cards.Card:
+    c = cards.parse(tomllib.loads(PROBE), Path("papers/arxiv-2507.00788.toml"))
+    assert c.problems == [] and cards.check_values(c) == []
+    return c
+
+
+@pytest.mark.parametrize(
+    ("words", "missing"),
+    [
+        ("time fell 12.5% for 300 professionals", "300"),  # a sibling population's N, in the shared quote
+        ("time fell 30%", "30"),  # the control arm's number, in the effect's own quote
+        ("with GPT-4 at k=1 time fell 12.5%", "1"),  # a condition's number that is not the card's
+        ("time changed by +12.5%", "12.5"),  # a written sign against the card's written sign
+    ],
+)
+def test_check_b_holds_a_claim_to_what_the_cited_fields_state_not_to_their_quotes(words, missing):
+    [bad] = cards.check_claim(probe(), ["e1"], words)
+    assert bad.startswith(f"{missing} in the claim") and "check B" in bad
+
+
+def test_check_b_passes_the_effect_its_population_and_an_unsigned_magnitude():
+    assert cards.check_claim(probe(), ["e1"], "40 students took 12.5% less time with GPT-4 at k=5") == []
+    assert cards.check_claim(probe(), ["e1"], "time changed by -12.5% (CI -20.1 to -4.9)") == []
+
+
+@given(st.floats(0.1, 1e6, allow_nan=False).map(lambda x: round(x, 2)), st.sampled_from(["-", "−", "+", ""]))
+def test_numbers_keep_a_written_sign_but_not_a_ranges_dash(x, sign):
+    want = -x if sign in ("-", "−") else x
+    assert cards.numbers(f"by {sign}{x}%") == {want} and cards.numbers(f"({sign}{x})") == {want}
+    assert cards.numbers(f"{x}-{x + 1}") == {x, x + 1}  # a range, and "GPT-4" is no negative four
+    assert cards.numbers("GPT-4") == {4.0}
+
+
+def test_check_c_refuses_a_value_whose_written_sign_contradicts_its_quote():
+    text = PROBE.replace('value = "-12.5% (95% CI', 'value = "+12.5% (95% CI')
+    [bad] = cards.check_values(cards.parse(tomllib.loads(text), Path("arxiv-2507.00788.toml")))
+    assert bad.startswith("e1: 12.5 in what the field states")
+
+
+def blind_lines(c: cards.Card) -> dict[str, str]:
+    return {
+        f.id: next(x for x in cards.blind(c).splitlines() if x.startswith(cards.blind_id(c, f.id)))
+        for f in c.fields.values()
+    }
+
+
+@pytest.mark.parametrize("text", [PROBE, *CARDS.values()], ids=["probe", *CARDS])
+def test_the_blind_view_holds_no_value_given_quote_population_or_writers_id(text):
+    c = cards.parse(tomllib.loads(text), Path(f"{cards.slug(tomllib.loads(text)['paper'])}.toml"))
+    lines = blind_lines(c)
     for f in c.fields.values():
-        assert f.id in out and f.kind in out and all(a in out for a in f.at)
-        for secret in (f.value, f.given, *f.quotes):
-            assert not secret or secret not in out
-    assert "completion time and code quality of the evolved code" in out and "Table 4, row Phase 2" in out
-    assert "arXiv:2507.00788 v2" in out
-    for word in ("151", "75 Phase 2", "no significant", "80% power"):
-        assert word not in out, word
-    [e1] = [line for line in out.splitlines() if line.lstrip().startswith("e1 ")]
-    assert "n-rct" not in e1  # which population an effect was measured on is the reader's to find
+        line = lines[f.id]
+        assert f.kind in line and all(a in line for a in f.at)
+        bare = re.sub(r" at [^;:]*", " ", fulltext.LOCATOR.sub(" ", line))  # its locators aside
+        assert not cards.numbers(bare) & cards.numbers(f"{f.value} {f.interval} {f.given}"), line
+        assert not line.startswith(f"{f.id} ")  # the writer's id names what it holds (`n-rct`)
+        for secret in (f.value, f.given, *f.quotes, f.population):
+            assert not secret or not re.search(rf"\b{re.escape(secret)}\b", line), (secret, line)
+    assert c.paper in cards.blind(c) and c.version in cards.blind(c)
+
+
+def test_the_blind_view_names_the_table_a_cell_sits_in_but_not_its_row_or_column():
+    line = blind_lines(probe())["e1"]
+    assert "a cell of Table 3" in line and "task time change" in line
+    assert "GPT-4" not in line and "k=5" not in line and "12.5" not in line
+
+
+def test_an_outcome_that_repeats_the_value_or_the_conditions_is_a_schema_problem():
+    for outcome, leak in (("task time change with GPT-4", "gpt-4"), ("time change of 12.5%", "12.5")):
+        c = cards.parse(
+            tomllib.loads(PROBE.replace('"task time change"', f'"{outcome}"')), Path("arxiv-2507.00788.toml")
+        )
+        assert any("the outcome repeats the value or the conditions" in p and leak in p for p in c.problems), c.problems
+
+
+def blinded(c: cards.Card, answers: dict) -> dict:
+    """`answers` keyed by the card's ids, as the blind reader writes them: under blind ids, populations too."""
+    out = {}
+    for k, v in answers.items():
+        if isinstance(v, dict) and k in c.fields:
+            v = {**v, **({"population": cards.blind_id(c, v["population"])} if v.get("population") else {})}
+            k = cards.blind_id(c, k)
+        out[k] = v
+    return out
+
+
+def test_the_diff_compares_signed_numbers_population_and_the_numbers_of_given():
+    c = probe()
+    right = {
+        "p-small": {"value": "40"},
+        "p-pro": {"value": "300"},
+        "e1": {"value": "-12.5% (95% CI -20.1 to -4.9)", "population": "p-small", "given": "GPT-4, k=5, HumanEval"},
+    }
+    ok = cards.diff(c, blinded(c, right))
+    assert ok.discordant == [] and ok.agreed == ["p-small", "p-pro", "e1"]
+    assert ok.conditions == ["e1: card 'with GPT-4 at k=5 on HumanEval' / answer 'GPT-4, k=5, HumanEval'"]
+    wrong = {**right, "e1": {"value": "12.5% (95% CI 20.1 to 4.9)", "population": "p-small", "given": "GPT-3.5 at k=1"}}
+    report = cards.diff(c, blinded(c, wrong))  # the probe's answers: a flipped sign and other conditions
+    assert [x.split(":")[0] + ":" + x.split(":")[1].split()[0] for x in report.discordant] == ["e1:numbers", "e1:given"]
+    assert "e1" not in report.agreed
 
 
 def test_the_blind_answers_are_diffed_against_the_card_by_number_and_population():
     c = card("arxiv-2507.00788")
-    answers = tomllib.loads("""
-[design]
-value = "two-phase experiment; Phase 2 is a randomised controlled trial"
-[n-all]
-value = "151 participants, 95% professionals"
-[n-rct]
-value = "151 participants"
-[e1]
-value = "no significant difference"
-population = "n-all"
-[extra]
-value = "a 2 week deadline"
-""")
-    report = cards.diff(c, answers)
+    answers = {
+        "design": {"value": "two-phase experiment; Phase 2 is a randomised controlled trial"},
+        "n-all": {"value": "151 participants, 95% professionals"},
+        "n-rct": {"value": "151 participants"},
+        "e1": {"value": "no significant difference", "population": "n-all", "given": "Phase 2"},
+        "extra": {"value": "a 2 week deadline"},
+    }
+    report = cards.diff(c, blinded(c, answers))
     assert any(line.startswith("n-rct: numbers") and "75" in line and "151" in line for line in report.discordant)
-    assert any(line.startswith("e1: population") for line in report.discordant)
+    assert any(line.startswith("e1: population card n-rct / answer n-all") for line in report.discordant)
     assert report.unanswered == ["lim1"]
     assert report.agreed == ["design", "n-all"] and report.reread in report.agreed
     assert report.extra == ["extra"]
+    out = report.render()
+    assert "discordant: the auditor decides" in out and "unanswered: lim1" in out and "answered beyond the card" in out
+    assert out.endswith("RESULT: 5 fields, 2 agreed, 2 discordant, 1 unanswered")
+
+
+def test_an_unanswered_field_before_an_answered_one_does_not_end_the_diff():
+    c = card("arxiv-2507.00788")
+    answers = {i: {"value": c.fields[i].value} for i in ("lim1",)}
+    report = cards.diff(c, {**blinded(c, answers), "not_reported": ["an interval for the effect"]})
+    assert report.unanswered == ["design", "n-all", "n-rct", "e1"] and report.agreed == ["lim1"]
+    assert "not reported, per the reader: an interval for the effect" in report.render()
 
 
 def test_the_field_to_re_read_is_seeded_by_the_answers_not_by_a_clock():
     c = card("arxiv-2406.10279")
-    answers = {f.id: {"value": f.value, "population": f.population} for f in c.fields.values()}
+    answers = blinded(
+        c, {f.id: {"value": f.value, "population": f.population, "given": f.given} for f in c.fields.values()}
+    )
     first = cards.diff(c, answers)
     assert first.agreed == list(c.fields) and first.reread in first.agreed
     assert cards.diff(c, dict(reversed(answers.items()))).reread == first.reread  # same answers, same draw
@@ -516,10 +636,12 @@ def test_the_card_command_checks_a_card_prints_the_blind_view_and_diffs_answers(
     assert "exploitable" in capsys.readouterr().out
     assert cards.main([str(path), "--blind"]) == 0
     out = capsys.readouterr().out
-    assert "exploitable" in out and "496" not in out
+    c = cards.load(path)
+    assert cards.blind_id(c, "exploitable") in out and "496" not in out and "\nexploitable (" not in out
+    w, e = cards.blind_id(c, "workflows"), cards.blind_id(c, "exploitable")
     answers = tmp_path / "answers.toml"
     answers.write_text(
-        '[workflows]\nvalue = "13,392 workflows, 10,792 repositories"\n[exploitable]\nvalue = "496 of 519"\npopulation = "workflows"\n'
+        f'[{w}]\nvalue = "13,392 workflows, 10,792 repositories"\n[{e}]\nvalue = "496 of 519"\npopulation = "{w}"\n'
     )
     assert cards.main([str(path), "--diff", str(answers)]) == 1  # 23 and 95.6 are on the card, not in the answer
     assert "exploitable: numbers" in capsys.readouterr().out
@@ -529,7 +651,7 @@ def test_the_card_command_finds_a_bare_card_name_in_papers_dir(tmp_path, monkeyp
     write(tmp_path, "arxiv-2602.14878")
     monkeypatch.setattr(cards, "papers_dir", lambda: tmp_path)
     assert cards.main(["arxiv-2602.14878", "--blind"]) == 0
-    assert "smell" in capsys.readouterr().out
+    assert "tool descriptions with at least one smell" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -611,4 +733,16 @@ def test_the_card_command_refuses_a_missing_card_a_broken_card_and_unreadable_an
 def test_dev_research_card_runs_the_card_command(tmp_path, capsys):
     path = write(tmp_path, "arxiv-2602.14878")
     assert cli.run(cli.parse(["research", "card", str(path), "--blind"])) == 0
-    assert "smell (effect) at 5.1" in capsys.readouterr().out
+    assert f"{cards.blind_id(cards.load(path), 'smell')} (effect) at 5.1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ident", ["2507.00787v2", "2507.00789v2", "2507.00788v2x"])
+def test_check_b_refuses_a_card_of_another_paper_whichever_way_the_ids_sort(ident):
+    [bad] = cards.check_claim(card("arxiv-2507.00788"), ["e1"], "no difference", ident=ident)
+    assert bad == f"arxiv-2507.00788.toml is the card of arXiv:2507.00788, but the claim links {ident}"
+
+
+def test_a_deeply_nested_card_is_a_problem_not_a_crash(tmp_path):
+    path = tmp_path / "arxiv-2507.00788.toml"
+    path.write_text("x = " + "[" * 100_000 + "]" * 100_000)
+    assert cards.load(path).problems[0].startswith("not a readable TOML card (RecursionError")

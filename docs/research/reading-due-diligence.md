@@ -498,20 +498,32 @@ copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-c
   in the schema of §4.4 ([devkit/cards.py](../../devkit/cards.py)). A claim cites fields inside its citation, as
   `card [e1, lim1]` linked to the card file, and then needs no quote of its own. cite-check runs three checks
   on it:
-  - A: each field's quote, through the same check a note's own quotes get. That includes the rule that the abstract
-    cannot back a numeric field when the full text is reachable, and the pinned arXiv version (#701).
+  - A: each field's quote, through the same check a note's own quotes get, in the pinned arXiv version (#701). A
+    field located at the abstract is refused when the full text is reachable, by its kind, not its wording: a
+    digit-free effect is still an effect. A conflict is exempt, since the abstract disagreeing with the body is its
+    point.
   - C: each number in a field's value, interval, `given` or outcome is in that field's quotes. The prototype checked
-    the value alone; a number in `given` would otherwise reach a claim unquoted.
-  - B: as prototyped.
+    the value alone; a number in `given` would otherwise reach a claim unquoted. A sign written on both sides must
+    agree.
+  - B: each number in the claim is in what the cited fields and their effects' populations state, never in their
+    quotes. The prototype also searched the quotes, and a quote holds a sibling group's N or a control arm's value
+    too (#789 review). A sign written on both sides must agree. "Fell 12.5 %" against -12.5 passes, and so does a
+    wrong direction in words, a number from `given` used as the effect, or an interval bound used as the value: these
+    are left to the blind reader and the auditor.
+  - A branch that edits a card checks every note citing it, strictly, and the gate runs the schema and check C on
+    every card.
 - **Test results.** The 7 prototype cards, rewritten into the shipped schema, and r1's 10 claims give the prototype's
   result (VERIFIED, `tests/test_cards.py` and `tests/test_cards_citecheck.py`):
   - C flags the same 4 fields;
   - B flags both wrong-N claims and the superseded version, and passes the 6 supported claims;
   - B still passes C8, the over-generalisation.
-- **The blind reader's tools.** `uv run dev research card <card> --blind` prints the paper, the version and each
-  field's id, kind, locators, outcome and table cell, each with an open question. It prints no value, quote, `given`
-  or effect population. `--diff <answers.toml>` compares the reader's answers with the card by number and population,
-  and draws one agreed field to re-read in full. The draw is seeded by the answers.
+- **The blind reader's tools.** `uv run dev research card <card> --blind` prints the paper and the version. Each
+  field appears under a blind id of six letters drawn from the paper and the writer's id, with its kind, its
+  locators, the table its cell sits in and an effect's outcome, and an open question. It prints no value, quote,
+  `given`, population, writer's id, or a cell's row and column. An outcome that repeats a number of the value or a
+  word of `given` is a schema problem. `--diff <answers.toml>` compares the reader's answers with the card by signed
+  number, population and the numbers of `given`, and prints both conditions beside each agreed effect. It draws one
+  agreed field to re-read in full; the draw is seeded by the answers.
 - **The pilot is not run yet.** It needs spawned agents in a history-free repository, the §4.3.1 protocol.
 - **One adoption branch cannot fire.** The auditor alone now catches 17 of 18 plants at Blocking (§4.3.1), so cards
   cannot add the 2 Blocking catches that branch asks for. Adoption therefore rests on the other branch: at least 17

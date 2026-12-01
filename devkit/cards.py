@@ -20,18 +20,24 @@ card [e1, lim1](papers/arxiv-2507.00788.toml))`, and then needs no quote of its 
 such a claim (docs/research/reading-due-diligence.md §4.4):
 
 - A, card against paper: each field's quote is in the section its `at` names (citecheck.check_cards, through the
-  same quote check as a note's own quotes, so the abstract cannot back a numeric field when the full text is
-  reachable);
+  same quote check as a note's own quotes); a field located at the abstract is refused when the full text is
+  reachable, whatever its wording (a conflict aside: the abstract disagreeing with a table is its point);
 - C, card against itself: each number the writer wrote (value, interval, given, outcome) is in that field's quotes
   (check_values), so no unquoted number can reach a claim through the card;
-- B, claim against card: each number in the claim's own words is in the fields it cites or the populations their
-  effects name, and a cited population is one the cited effects were measured on (check_claim). Locators and issue
+- B, claim against card: each number in the claim's own words is in what the cited fields state (value, interval,
+  given, outcome: never their quotes, which hold other groups' numbers too) or what the populations their effects
+  name state, and a cited population is one the cited effects were measured on (check_claim). Locators and issue
   numbers are not findings; years and numbers in model names are, so a claim naming one cites the field holding it.
+  A sign written on both sides must agree ("-12.5" vs "+12.5"); an unsigned number ("fell 12.5 %") is not compared
+  by sign, so a wrong direction in words is the blind reader's and the auditor's to catch.
 
 The checks prove a chain of quotes, not that the card picked the right group or conditional: a writer fills the card.
-A blind second reader tests that: `--blind` prints the card's ids, kinds, locators and outcome names and none of its
-values, quotes, conditions or populations, the reader answers open questions from the paper, and `--diff` compares
-those answers with the card by number and population, for the auditor to adjudicate against the paper.
+A blind second reader tests that: `--blind` prints each field under a blind id (letters drawn from the paper and
+the field id, so a writer's id such as `n-rct` tells nothing), its kind, locators, the table its cell sits in and an
+effect's outcome; none of its values, quotes, conditions, populations or cell rows and columns (an outcome holding a
+number or word of the value or `given` is a schema problem). The reader answers open questions from the paper, and
+`--diff` compares those answers with the card by signed number, population and the numbers of `given`, for the
+auditor to adjudicate against the paper.
 """
 
 import argparse
@@ -62,14 +68,39 @@ EFFECT_KEYS = KEYS | {"outcome", "population", "given", "interval"}
 PAPER = re.compile(r"^(?:arXiv:(?:\d{4}\.\d{4,5}|[a-z-]+/\d{7})|doi:10\.\d{4,9}/\S+)$")
 VERSION = re.compile(r"^v\d+$")
 ID = re.compile(r"^[\w.-]+$")
-NUM = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")  # "13,392" is one number, "4.62–6.10" two
+# "13,392" is one number, "4.62–6.10" two; a '-', U+2212 or '+' after a space, '(' or '[' (or at the start) is a sign
+NUM = re.compile(r"(?:(?<![^\s(\[])([-−+]))?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)")
+WORD = re.compile(r"[a-z][\w@+.-]*[\w+]", re.I)
+STOP = frozenset(
+    [
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "into",
+        "over",
+        "under",
+        "per",
+        "its",
+        "their",
+        "than",
+        "vs",
+        "via",
+        "all",
+        "any",
+        "each",
+    ]
+)
 MD_LINK = re.compile(r"\[([^\]]*)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)")
 NOT_A_FINDING = re.compile(rf"#\d+|{fulltext.LOCATOR.pattern}", re.I)  # issue numbers and locators
 QUESTIONS = {
     "design": "What is the study's design: its type, randomisation, comparator and preregistration?",
     "population": "Who or what was studied here, how many, and counted how (assigned, analysed, valid)?",
-    "effect": "What value and interval does it report for this outcome, on which population (a population id listed here), "
-    "under which conditions (model, dataset, split, metric, analysis set)?",
+    "effect": "What value (with its sign) and interval does it report for this outcome, on which population (a "
+    "blind id listed here), under which conditions (model, dataset, split, metric, analysis set)?",
     "limitation": "What limitations do the authors state here?",
     "conflict": "Where does the paper disagree with itself here, and with which values?",
 }
@@ -124,8 +155,25 @@ def slug(paper: str) -> str:
     return re.sub(r"[^\w.-]", "-", paper.lower().replace(":", "-", 1))
 
 
+def _signed(text: str) -> set[tuple[float, bool]]:
+    """(value, whether a sign was written) for each number of `text`."""
+    return {(float(n.replace(",", "")) * (-1 if s in ("-", "−") else 1), bool(s)) for s, n in NUM.findall(text)}
+
+
 def numbers(text: str) -> set[float]:
-    return {float(m.replace(",", "")) for m in NUM.findall(text)}
+    return {v for v, _ in _signed(text)}
+
+
+def unsupported(text: str, support: str) -> set[float]:
+    """The numbers of `text` that `support` lacks: equal in size, and equal in sign when both write one."""
+    have = _signed(support)
+    return {
+        v for v, sign in _signed(text) if not any(abs(w) == abs(v) and (w == v or not (sign and s)) for w, s in have)
+    }
+
+
+def _words(text: str) -> set[str]:
+    return {w.lower() for w in WORD.findall(text) if len(w) > 2 and w.lower() not in STOP}
 
 
 def _show(xs: set[float]) -> str:
@@ -163,6 +211,14 @@ def _field(raw, kind: str, bad: list[str]) -> Field | None:
         ):
             if not text[key].strip():
                 bad.append(f"{name}: {rule} ({key})")
+        said = f"{text['value']} {text['interval']} {text['given']}"
+        leak = [
+            *sorted({abs(x) for x in numbers(text["outcome"])} & {abs(x) for x in numbers(said)}),
+            *sorted(_words(text["outcome"]) & _words(text["given"])),
+        ]
+        if leak:
+            shown = ", ".join(f"{x:g}" if isinstance(x, float) else x for x in leak)
+            bad.append(f"{name}: the outcome repeats the value or the conditions ({shown}): the blind reader sees it")
     at, quotes = _strings(raw.get("at"), f"{name}: at", bad), _strings(raw.get("quote"), f"{name}: quote", bad)
     if at and quotes and len(at) not in (1, len(quotes)):
         bad.append(f"{name}: one `at` for every quote, or one per quote")
@@ -231,15 +287,15 @@ def parse(data: dict, path: Path) -> Card:
 def load(path: Path) -> Card:
     try:
         return parse(tomllib.loads(path.read_text(encoding="utf-8")), path)
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        return Card(path, "", "", {}, {}, problems=[f"not a readable TOML card ({exc})"])
+    except (OSError, UnicodeDecodeError, RecursionError, tomllib.TOMLDecodeError) as exc:
+        return Card(path, "", "", {}, {}, problems=[f"not a readable TOML card ({type(exc).__name__}: {exc})"[:300]])
 
 
 def check_values(card: Card) -> list[str]:
     """Check C: each number of a field's value, interval, given or outcome is in its own quotes."""
     out = []
     for f in card.fields.values():
-        if extra := numbers(f.written()) - numbers(" ".join(f.quotes)):
+        if extra := unsupported(f.written(), " ".join(f.quotes)):
             out.append(
                 f"{f.id}: {_show(extra)} in what the field states but in none of its quotes (check C): quote the "
                 "sentence or cell that gives each number, one quote per number when they sit apart"
@@ -248,10 +304,10 @@ def check_values(card: Card) -> list[str]:
 
 
 def _support(card: Card, f: Field) -> str:
-    text = f"{f.written()} {' '.join(f.quotes)}"
-    if f.kind == "effect" and (pop := card.fields.get(f.population)):
-        text += f" {_support(card, pop)}"
-    return text
+    """What a cited field lets a claim say: what it states (check C holds it to its quotes) and what its effect's
+    population states. Never the quotes themselves: a quote also holds the numbers of a sibling group or arm."""
+    pop = card.fields.get(f.population) if f.kind == "effect" else None
+    return f"{f.written()} {pop.written() if pop else ''}"
 
 
 def check_claim(card: Card, ids: list[str] | tuple[str, ...], words: str, ident: str = "") -> list[str]:
@@ -267,8 +323,8 @@ def check_claim(card: Card, ids: list[str] | tuple[str, ...], words: str, ident:
             out.append(f"{card.path.name} is the card of {card.paper}, but the claim links {ident}")
         elif theirs != ours and re.search(r"v\d+$", theirs) and re.search(r"v\d+$", ours):
             out.append(f"the claim links {ident}, but {card.path.name} was read from {card.ident()}")
-    claim = numbers(NOT_A_FINDING.sub(" ", MD_LINK.sub(r"\1", words)))
-    if missing := claim - set().union(*(numbers(_support(card, card.fields[i])) for i in ids)):
+    claim = NOT_A_FINDING.sub(" ", MD_LINK.sub(r"\1", words))
+    if missing := unsupported(claim, " ".join(_support(card, card.fields[i]) for i in ids)):
         out.append(
             f"{_show(missing)} in the claim but in none of the cited fields ({', '.join(ids)}) nor the populations "
             "their effects name (check B): cite the field that gives each number, or correct the claim"
@@ -283,24 +339,32 @@ def check_claim(card: Card, ids: list[str] | tuple[str, ...], words: str, ident:
     return out
 
 
+def blind_id(card: Card, fid: str) -> str:
+    """A field's id in the blind view: six letters drawn from the paper and the id (no digit, no writer's words)."""
+    digest = hashlib.sha256(f"{card.paper}#{fid}".encode()).digest()
+    return "".join(chr(97 + b % 26) for b in digest[:6])
+
+
 def blind(card: Card) -> str:
-    """What the blind second reader gets: the paper, the version, and per field its id, kind, locators, outcome and
-    table cell, with an open question; never a value, quote, condition or an effect's population."""
+    """What the blind second reader gets: the paper, the version, and per field a blind id, its kind, its locators,
+    the table its cell sits in and an effect's outcome, with an open question; never a value, quote, condition,
+    an effect's population, the writer's id or a cell's row and column."""
     ident = card.ident()
     lines = [
-        f"blind card: {card.paper} {card.version} ({card.path.name}), {len(card.fields)} fields",
+        f"blind card: {card.paper} {card.version} ({card.path.name})",
         f"Read each section named below in the paper (`uv run dev lit read {ident} --section <at>`) and answer every "
         "field from the text alone. You have not seen the card or the note, and should not look for them.",
-        "Answer in TOML, one table per id: value = what the text reports, every number with its interval and unit; "
-        "population = the population id it was measured on (effects); given = its conditions; quote = the sentence "
-        "or cell you read it from. Add a table for anything these ids miss, and not_reported = [...] for what the "
-        "paper does not give (an interval, an N, a denominator, a version).",
+        "Answer in TOML, one table per blind id: value = what the text reports, every number with its sign, interval "
+        "and unit; population = the blind id of the population it was measured on (effects); given = its conditions; "
+        "quote = the sentence or cell you read it from. Add a table for anything these ids miss, and "
+        "not_reported = [...] for what the paper does not give (an interval, an N, a denominator, a version).",
         "",
     ]
     for f in card.fields.values():
-        head = f"{f.id} ({f.kind}) at {', '.join(f.at)}"
+        head = f"{blind_id(card, f.id)} ({f.kind}) at {', '.join(f.at)}"
         head += f"; outcome: {f.outcome}" if f.outcome else ""
-        head += f"; cell: {f.cell}" if f.cell else ""
+        tables = fulltext.LOCATOR.findall(f.cell)
+        head += f"; a cell of {', '.join(tables)}" if tables else ""
         lines.append(f"{head}: {QUESTIONS[f.kind]}")
     return "\n".join(lines)
 
@@ -312,6 +376,7 @@ class Diff:
     unanswered: list[str] = field(default_factory=list)
     extra: list[str] = field(default_factory=list)  # answered ids the card lacks: a field it may have omitted
     not_reported: list[str] = field(default_factory=list)
+    conditions: list[str] = field(default_factory=list)  # each agreed effect's two givens, for the auditor to compare
     reread: str = ""  # one agreed field to re-read in full: agreement is not proof
 
     def render(self) -> str:
@@ -320,6 +385,7 @@ class Diff:
         out += [f"unanswered: {', '.join(self.unanswered)}"] if self.unanswered else []
         if self.agreed:
             out.append(f"agreed: {', '.join(self.agreed)}; re-read in full anyway: {self.reread}")
+        out += [f"  conditions {x}" for x in self.conditions]
         out += [f"answered beyond the card (did it omit them?): {', '.join(self.extra)}"] if self.extra else []
         out += [f"not reported, per the reader: {'; '.join(self.not_reported)}"] if self.not_reported else []
         bad = len({x.split(":")[0] for x in self.discordant})
@@ -331,22 +397,31 @@ class Diff:
 
 
 def diff(card: Card, answers: dict) -> Diff:
-    """The blind reader's `answers` (one table per field id) against `card`: numbers of the value and interval, and
-    an effect's population. The field to re-read is drawn from the agreed ones, seeded by the answers."""
+    """The blind reader's `answers` (one table per blind id) against `card`, reported under the card's own ids: the
+    signed numbers of the value and interval, and an effect's population and the numbers of its `given`. The field
+    to re-read is drawn from the agreed ones, seeded by the answers."""
     d = Diff()
+    real = {blind_id(card, i): i for i in card.fields}
     for f in card.fields.values():
-        a = answers.get(f.id)
+        a = answers.get(blind_id(card, f.id))
         if not isinstance(a, dict):
             d.unanswered.append(f.id)
             continue
         ours, theirs = numbers(f"{f.value} {f.interval}"), numbers(f"{a.get('value', '')} {a.get('interval', '')}")
         bad = [f"{f.id}: numbers card {_show(ours)} / answer {_show(theirs)}"] if ours != theirs else []
-        if f.kind == "effect" and a.get("population") != f.population:
-            bad.append(f"{f.id}: population card {f.population} / answer {a.get('population') or 'none'}")
+        if f.kind == "effect":
+            pop = real.get(str(a.get("population", "")), "none")
+            if pop != f.population:
+                bad.append(f"{f.id}: population card {f.population} / answer {pop}")
+            given = str(a.get("given", ""))
+            if numbers(f.given) != numbers(given):
+                bad.append(f"{f.id}: given numbers card {_show(numbers(f.given))} / answer {_show(numbers(given))}")
+            elif not bad:
+                d.conditions.append(f"{f.id}: card {f.given!r} / answer {given!r}")
         d.discordant += bad
         if not bad:
             d.agreed.append(f.id)
-    d.extra = [k for k, v in answers.items() if isinstance(v, dict) and k not in card.fields]
+    d.extra = [k for k, v in answers.items() if isinstance(v, dict) and k not in real]
     omitted = answers.get("not_reported", [])
     d.not_reported = [str(x) for x in omitted] if isinstance(omitted, list) else [str(omitted)]
     seed = hashlib.sha256(json.dumps(answers, sort_keys=True, default=str).encode()).hexdigest()
@@ -364,13 +439,14 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     how.add_argument(
         "--blind",
         action="store_true",
-        help="what the blind second reader gets: ids, kinds, "
-        "locators and outcome names, no values, quotes, conditions or populations",
+        help="what the blind second reader gets: blind ids, kinds, locators and outcome names; no values, quotes, "
+        "conditions, populations or cell rows and columns",
     )
     how.add_argument(
         "--diff",
         metavar="ANSWERS",
-        help="the blind reader's answers (TOML, a table per id) against the card, by number and population",
+        help="the blind reader's answers (TOML, a table per blind id) against the card, by signed number, "
+        "population and the numbers of given",
     )
 
 
@@ -391,7 +467,7 @@ def run(a: argparse.Namespace) -> int:
             return 0
         try:
             answers = tomllib.loads(Path(a.diff).read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, RecursionError, tomllib.TOMLDecodeError) as exc:
             print(f"the answers are not readable TOML ({exc})", file=sys.stderr)
             return 2
         d = diff(card, answers)
