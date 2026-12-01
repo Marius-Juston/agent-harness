@@ -7,7 +7,8 @@ paper is followed once to the copies its Highwire meta tags name (read_copy, #70
 other route; a figshare copy is read through figshare's API, which names an embargo (#712, tdm-compliance.md section
 8). A copy on a host whose terms forbid automated access (netsafe.NO_AUTOMATED, that note's section 8.3) is never
 fetched: the fetch raises netsafe.Forbidden, named here (#857). A copy found for a DOI is that paper's only when its
-first pages print the record's title or the DOI (names_paper, #908): CORE files papers under a DOI they cite.
+title block (its title lines, before the abstract) prints the record's title or DOI (names_paper, #908): CORE files
+papers under a DOI they cite.
 Pure: lit.Client fetches through its shared buckets, backoff and cache.
 
 Rates, one machine-wide bucket each. Unpaywall's REST API (api.unpaywall.org/v2/<doi>?email=<contact>) asks for an
@@ -24,7 +25,6 @@ import contextlib
 import difflib
 import html
 import json
-import math
 import re
 import unicodedata
 import urllib.parse
@@ -41,11 +41,36 @@ CORE_KEY_ENV = "CORE_API_KEY"
 # CORE's works for one DOI asked at once: its first may be another paper's (#908: for 10.1137/1.9781611970777 four of
 # five were papers citing the book, VERIFIED live 2026-12-01), and more cost no more requests of its rate
 CORE_WORKS = 3
-NAMED = 1  # bump when names_paper changes: a full text cached under an older one is checked again on read
-FRONT_WORDS = 2000  # a copy's first pages: a paper's first four or so, a book's cover, title and contents pages
-MAIN_TITLE_WORDS = 3  # a main title shorter than this ('Deep Learning') is too common to stand for the whole one
-TITLE_SHARE = 0.8  # of a title's words a copy's run of words must hold, in order (oa._title_run)
-TITLE_SLACK = 3  # words of the copy's own (a footnote mark, an author's 'AI' for two) such a run may add
+NAMED = 2  # bump when names_paper changes: a full text cached under an older one is checked again on read
+FRONT_WORDS = 2000  # a copy's first pages, where a running header prints its DOI twice
+TITLE_BLOCK_WORDS = 300  # a copy's title block at most: title, authors, affiliations, a book's title pages
+TITLE_LINES = 6  # lines one printed title may wrap over
+CONTENT_WORDS = 3  # a title of fewer content words ('Deep learning') is common: the block must name an author too
+TITLE_SHARE = 0.8  # of the words of a title and of the line run printing it in other words, in order (_same_words)
+STOP = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "by",
+        "for",
+        "from",
+        "in",
+        "into",
+        "is",
+        "its",
+        "of",
+        "on",
+        "or",
+        "the",
+        "to",
+        "via",
+        "with",
+    ]
+)
 PMC_PAGE = re.compile(
     r"(?:europepmc\.org/(?:abstract/|article/)?PMC/|ncbi\.nlm\.nih\.gov/pmc/articles/|pmc\.ncbi\.nlm\.nih\.gov/articles/)"
     r"(PMC\d+)",
@@ -91,7 +116,7 @@ def parse_core(body: str, title: str = "") -> list[tuple[str, str]]:
         text, url, name = w.get("fullText") or "", w.get("downloadUrl") or "", w.get("title") or ""
         if not (isinstance(text, str) and isinstance(url, str) and isinstance(name, str)):
             continue
-        same = not title or any(t in fold(name) for t in titles(title)) or _title_run(title, name)
+        same = not title or fold(name) in (fold(title), fold(_main(title)))
         if len(text.split()) >= fulltext.MIN_WORDS:
             out.append((not same, (url or f"https://core.ac.uk/works/{w.get('id')}", text)))
         elif url:
@@ -99,56 +124,104 @@ def parse_core(body: str, title: str = "") -> list[tuple[str, str]]:
     return [copy for _, copy in sorted(out, key=lambda x: x[0])]
 
 
+GREEK = (
+    "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi rho sigma tau"
+    " upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega"
+)
+TEX_LETTERS = dict(zip(GREEK.split(), "αβγδεεζηθθικλμνξπρστυφφχψωΓΔΘΛΞΠΣΥΦΨΩ", strict=True))
+TEX_MACRO = re.compile(r"\\([A-Za-z]+)")
+
+
 def fold(s: str) -> str:
-    """`s` as letters and digits only, case and accents folded, markup tags and entities read: a title then compares
-    equal across PDF line breaks and hyphenation, small caps, ligatures and a metadata record's <i> or $L_2$ (#908)."""
-    s = unicodedata.normalize("NFKD", html.unescape(re.sub(r"<[^>]*>", " ", s))).casefold()
-    return "".join(c for c in s if c.isalnum() and not unicodedata.combining(c))
+    """`s` as letters and digits only, case and accents folded, markup tags, entities and TeX read: a title then
+    compares equal across PDF line breaks and hyphenation, small caps, ligatures and a record's <i>, $L_2$ or
+    $\\mathcal{H}_\\infty$ (a Greek macro reads as its letter, any other macro as nothing; #908)."""
+    return "".join(_words(s))
 
 
-def titles(title: str) -> list[str]:
-    """The folded forms of a metadata title a copy's first pages may print: the whole, and its main title (before a
-    subtitle's ':', '?', '!' or dash) when that has MAIN_TITLE_WORDS words, since a book's title page often sets the
-    subtitle apart or leaves it out, and a record may lack the subtitle the page prints (whole-title containment)."""
-    main = re.split(r"[:?!]|\s[-–—]\s", title, maxsplit=1)[0]
-    forms = [fold(title), fold(main) if len(main.split()) >= MAIN_TITLE_WORDS else ""]
-    return [f for f in dict.fromkeys(forms) if f]
+def _main(title: str) -> str:
+    """A title's main title: the part before a subtitle's ':', '?', '!' or spaced dash."""
+    return re.split(r"[:?!]|\s[-–—]\s", title, maxsplit=1)[0]
 
 
-def names_paper(ft: fulltext.FullText, title: str, doi: str) -> bool:
-    """`ft`'s first pages (FRONT_WORDS words) print the paper's metadata title (titles(), folded; or TITLE_SHARE of
-    its words in order, for a preprint printing 'AI' where the record says 'Artificial Intelligence') or its DOI:
-    else the copy is another paper's, as CORE serves for a DOI its repository records misattribute (#908)."""
-    head = next((i for i, (h, _) in enumerate(ft.sections) if i and fulltext.BACK_MATTER.search(h)), None)
-    kept = ft.sections[:head]  # never a short paper's reference list, which may cite the DOI's paper by its title
-    front = " ".join(" ".join(f"{h}\n{t}" for h, t in kept).split()[:FRONT_WORDS])
-    folded = fold(front)
-    if any(t in folded for t in titles(title)) or _title_run(title, front):
-        return True
-    return bool(doi) and re.search(re.escape(doi) + r"(?![\w/-]|\.\w)", front, re.I) is not None
+def _words(s: str) -> list[str]:
+    """`s`'s words, folded as fold() says; a PDF's increment sign (U+2206) reads as the Greek capital delta."""
+    s = TEX_MACRO.sub(lambda m: TEX_LETTERS.get(m[1], " "), html.unescape(re.sub(r"<[^>]*>", " ", s)))
+    s = unicodedata.normalize("NFKD", s.replace("\u2206", "\u0394")).casefold()
+    words = re.split(r"[\W_]+", "".join(c for c in s if not unicodedata.combining(c)))
+    return [w for w in words if w]
 
 
-def _title_run(title: str, front: str) -> bool:
-    """Some run of `front`'s words holds TITLE_SHARE of `title`'s words in order (each word folded), with up to
-    TITLE_SLACK words of its own between them. A title of four words or fewer must so be whole."""
-    want = [w for w in map(fold, re.split(r"[^\w]+", title)) if w]
-    words = [w for w in map(fold, re.split(r"[^\w]+", front)) if w]
-    need, first = math.ceil(TITLE_SHARE * len(want)), set(want)
-    for i, w in enumerate(words):
-        if w in first:
-            run = difflib.SequenceMatcher(None, want, words[i : i + len(want) + TITLE_SLACK], autojunk=False)
-            if sum(b.size for b in run.get_matching_blocks()) >= need > 0:
+def title_block(ft: fulltext.FullText) -> list[str]:
+    """The lines where a copy prints its own title: those before its first body heading (Abstract, Introduction,
+    Contents, Preface ...: fulltext.BODY_HEAD, as a heading or a line of its own), at most TITLE_BLOCK_WORDS words."""
+    lines: list[str] = []
+    left = TITLE_BLOCK_WORDS
+    for head, text in ft.sections:
+        for line in ([head] if head else []) + text.split("\n"):
+            if fulltext.BODY_HEAD.match(line):
+                return lines
+            if words := line.split()[:left]:
+                lines.append(re.sub(r"(?i)^title\s*:\s*", "", " ".join(words)))  # a preprint's "Title: X" label
+                left -= len(words)
+            if not left:
+                return lines
+    return lines
+
+
+def names_paper(ft: fulltext.FullText, title: str, doi: str, authors: tuple[str, ...] | list[str] = ()) -> bool:
+    """`ft` prints the record's title as whole lines of its title block (title_block), or the DOI there or twice in
+    its first pages (a running header): else it is another paper's copy, as CORE serves for a DOI its repository
+    records misattribute (#908). A run of lines is the title folded, or the title in other words (_same_words: a
+    preprint's 'AI' for the record's 'Artificial Intelligence'). A title of under CONTENT_WORDS content words ('Deep
+    learning'), and a match by a main title only (either side's subtitle missing), also need an author's surname in
+    the block. Never a title quoted in prose, nor one inside a longer title ('Event-triggered distributed consensus'
+    for 'Distributed consensus', 'Commentary: X' for X)."""
+    lines = title_block(ft)
+    block = "\n".join(lines)
+    if doi:
+        named = re.compile(re.escape(doi) + r"(?![\w/-]|\.\w)", re.I)
+        front = " ".join(ft.whole().split()[:FRONT_WORDS])
+        if named.search(block) or len(named.findall(front)) >= 2:
+            return True
+    whole, main = _words(title), "".join(_words(_main(title)))
+    surnames = {f for a in authors if a.split() and len(f := fold(a.split()[-1])) > 1}
+    authored = bool(surnames & set(_words(block)))
+    if not whole or (len([w for w in whole if w not in STOP]) < CONTENT_WORDS and not authored):
+        return False
+    words = [_words(line) for line in lines]
+    for i in range(len(lines)):
+        got: list[str] = []
+        for j in range(i, min(len(lines), i + TITLE_LINES)):
+            got += words[j]
+            if "".join(got) == "".join(whole) or _same_words(whole, got):
+                return True
+            page_main = "".join(_words(_main(" ".join(lines[i : j + 1]))))
+            if authored and (main in ("".join(got), page_main) or page_main == "".join(whole)):
                 return True
     return False
 
 
+def _same_words(want: list[str], got: list[str]) -> bool:
+    """`got` is `want` in other words: TITLE_SHARE of the words of both alike and in order, every other word of
+    `got` standing for one of `want`'s ('AI' for 'Artificial Intelligence'), never one added before, inside or
+    after it ('Commentary: X' for X)."""
+    if not want or not TITLE_SHARE * len(want) <= len(got) <= len(want) / TITLE_SHARE:
+        return False
+    run = difflib.SequenceMatcher(None, want, got, autojunk=False)
+    same = sum(b.size for b in run.get_matching_blocks())
+    return same >= TITLE_SHARE * max(len(want), len(got)) and all(op != "insert" for op, *_ in run.get_opcodes())
+
+
 def checked(ident: str, ft: fulltext.FullText, lookup: Callable[[str], tuple[Any, list[str]]]) -> bool | None:
     """A copy of `ident` cached before names_paper prints its record's title or DOI, or need not (an arXiv copy, a
-    link read as the copy itself); None while no record (lit.Client.lookup's Paper) answers to check it against."""
+    link read as the copy itself); None while no record (lit.Client.lookup's Paper) answers to check it against. A
+    PDF or CORE text cached before from_text kept its front matter's lines fails (one line: no title line) and is
+    read again, once."""
     if arxiv_parts(ident) or from_doi(ident) or web_link(ident) or text_source(ft.url)[0] == "arxiv":
         return True
     paper, _ = lookup(ident)
-    return None if paper is None else names_paper(ft, paper.title, paper.ids.get("doi", ""))
+    return None if paper is None else names_paper(ft, paper.title, paper.ids.get("doi", ""), paper.authors)
 
 
 def mismatch(url: str) -> str:
@@ -217,14 +290,14 @@ def read_copy(
     text: str,
     refused: Callable[[str], str | None],
     least: int = fulltext.MIN_WORDS,
-    named: tuple[str, str] | None = None,
+    named: tuple[str, str, tuple[str, ...]] | None = None,
 ) -> tuple[fulltext.FullText | None, str, list[Copy]]:
     """(the full text of one candidate copy, else None and why not, and for a landing page the copies its meta tags
     name, to try next). `text` already in hand is read as is; else `url` is fetched through `fetch(bucket, url)`
     (lit's shared buckets) unless `refused(url)` (netsafe.refused: its scheme, or a private host, #746) says why not;
     a host whose terms forbid automated access (netsafe.Forbidden, raised by the fetch, #857) is named so.
     A PDF, Europe PMC's XML or a page under `least` words (fulltext.MIN_WORDS) is not a paper, nor one that does not
-    print the (title, DOI) `named` gives (names_paper, #908)."""
+    print the (title, DOI, authors) `named` gives (names_paper, #908)."""
     links: list[Copy] = []
     if text:
         ft: fulltext.FullText | None = fulltext.from_text(text, url)

@@ -957,7 +957,7 @@ class Client:
         ax, oa_link, tried = m[0] if m else from_doi(ident), "", []
         doi = (d.group(1) if (d := DOI_ID.match(ident.strip())) else "") if not m else ""
         transient: list[str] = []
-        link, named = oa.web_link(ident), None  # (title, DOI) every copy found must print (#908)
+        link, named = oa.web_link(ident), None  # (title, DOI, authors) every copy found must print (#908)
         if link:  # the copy itself (a proceedings PDF, an author's page): read as one, no index asked (#857)
             oa_link = link
         elif not ax:
@@ -969,7 +969,7 @@ class Client:
             if not (doi or paper.ids.get("doi") or paper.ids.get("arxiv")) and paper.title:
                 paper = self._by_title(paper, transient)
             ax, oa_link, doi = paper.ids.get("arxiv", ""), paper.oa_url, doi or paper.ids.get("doi", "")
-            named = None if ax else (paper.title, doi)
+            named = None if ax else (paper.title, doi, tuple(paper.authors))
         urls = [("arxiv", f"https://arxiv.org/html/{ax}"), ("arxiv", f"https://arxiv.org/pdf/{ax}")] if ax else []
         if not ax and oa_link:
             urls.append(oa.text_source(oa_link))

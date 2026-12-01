@@ -64,6 +64,11 @@ LOCATOR = re.compile(
 SECTIONLESS = re.compile(r"^(?:Table|Tab\.|Figure|Figs?\.|Equation|Eqn?\.|Algorithm|Alg\.|pp?\.)", re.I)
 NUMBER = re.compile(rf"^\s*({SECTION_NUMBER})\.?(?:\s|$)")
 NUMBERED = rf"(?:\d+|{ROMAN})(?:-[A-Z]\d*)?(?:\.\d+)*(?=[\s.]|$)"  # a locator's number before its name
+# where a copy's body starts: a heading, or a line of its own ('Abstract', 'Abstract: We ...', '1. Introduction')
+BODY_HEAD = re.compile(
+    r"(?i)^\s*(?:[\dIVX]+\.?\s+)?(?:abstract|introduction|(?:table\s+of\s+)?contents|preface|foreword|summary|"
+    r"keywords|index\s+terms)\s*(?:[:.—–-].*)?$"
+)
 BACK_MATTER = re.compile(r"\b(references|bibliography|acknowledge?ments?)\b", re.I)
 
 
@@ -569,7 +574,8 @@ def lead(text: str, most: int = 2) -> str:
 
 def from_text(text: str, url: str, kind: str = "text") -> FullText:
     """Sections of plain text extracted from a PDF (a PDF's pages, or CORE's `fullText`), split at heading-looking
-    lines as from_pdf does: approximate (APPROXIMATE)."""
+    lines as from_pdf does: approximate (APPROXIMATE). The sections before the body (BODY_HEAD) keep their lines, so
+    a title is lines of its own (oa.names_paper, #908); each later section is one line."""
     sections: list[tuple[str, list[str]]] = [("", [])]
     for line in text.splitlines():
         s = line.strip()
@@ -577,7 +583,9 @@ def from_text(text: str, url: str, kind: str = "text") -> FullText:
             sections.append((s, []))
         else:
             sections[-1][1].append(s)
-    kept = [(h, " ".join(" ".join(t).split())) for h, t in sections if h or t]
+    body = next((i for i, (h, _) in enumerate(sections) if BODY_HEAD.match(h)), len(sections))
+    kept = [(h, ("\n" if i < body else " ").join(" ".join(ln.split()) for ln in t if ln))
+            for i, (h, t) in enumerate(sections) if h or t]  # fmt: skip
     return FullText(url, kind, kept, [_depth(h) if h else 0 for h, _ in kept])
 
 
