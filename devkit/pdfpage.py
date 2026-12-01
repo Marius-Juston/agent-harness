@@ -19,7 +19,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
@@ -31,7 +30,7 @@ RENDERER = "pdftoppm"
 LONG_EDGE = 1568  # pixels on the long side: the most Claude's vision reads before it scales an image down
 SECONDS = 60.0
 MEMORY = 2_000_000_000  # bytes of address space pdftoppm may map
-INSTALL = "install poppler (apt install poppler-utils, brew install poppler, or conda install poppler)"
+PACKAGE = "poppler: the package poppler-utils on Debian and Ubuntu, poppler on Homebrew and conda-forge"
 VERSION = re.compile(r"v\d+$")
 
 Run = Callable[..., subprocess.CompletedProcess]
@@ -105,15 +104,7 @@ def fetch(c: lit.Client, ident: str) -> tuple[Path | None, str, str]:
         return None, "", why
     path.parent.mkdir(parents=True, exist_ok=True)
     netsafe.atomic_write(url_path, url)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(tmp)
-        raise
+    netsafe.atomic_write(path, data)
     os.utime(path, (c.clock(), c.clock()))  # its age on the client's clock, as dev lit's other caches keep it
     return path, url, ""
 
@@ -125,7 +116,10 @@ def render(
     it was written, else why not (no pdftoppm, no such page, a broken PDF, over SECONDS or MEMORY)."""
     exe = which(RENDERER)
     if exe is None:
-        return f"{RENDERER} is not installed: {INSTALL}; Claude Code's Read of a PDF needs it too"
+        return (
+            f"{RENDERER} is not on PATH; it ships with {PACKAGE}. Ask the owner to add it (Claude Code's Read of a PDF "
+            "needs it too)"
+        )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)  # an earlier render of this page is never mistaken for this one
     cmd = [exe, "-f", str(page), "-l", str(page), "-png", "-singlefile", "-scale-to", str(LONG_EDGE)]

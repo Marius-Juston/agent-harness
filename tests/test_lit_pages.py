@@ -1,8 +1,7 @@
 """`dev lit read <id> --page N` renders one page of a paper's PDF as a PNG for the Read tool (#700). No network: every
-answer is scripted; the real pdftoppm runs where it is installed, a scripted one elsewhere."""
+answer is scripted, and pdftoppm is a script on PATH or a scripted subprocess.run."""
 
-import functools
-import shutil
+import os
 import subprocess
 from pathlib import Path
 
@@ -16,7 +15,13 @@ from tests.test_lit_reach import client, record
 PDF = pdf_bytes(["Figure 3: reward over training steps", "PPO reaches 0.62 after 1M steps"])
 AX = "https://arxiv.org/pdf/1707.06347"
 PNG = b"\x89PNG\r\n\x1a\n"
-needs_pdftoppm = pytest.mark.skipif(shutil.which("pdftoppm") is None, reason="poppler's pdftoppm is not installed")
+# pdftoppm as the gate sees it, run for real through subprocess: -singlefile writes <last argument>.png; a one-page
+# PDF has no page 2, which poppler refuses with exit 99 and this message.
+SCRIPT = """#!/bin/sh
+for last; do :; done
+if [ "$2" != 1 ]; then echo "Wrong page range given: the first page ($2) can not be after the last page (1)." >&2; exit 99; fi
+printf '\\211PNG\\r\\n\\032\\n' > "$last.png"
+"""
 
 
 def fake_pdftoppm(calls: list[list[str]], code: int = 0, stderr: bytes = b""):
@@ -35,8 +40,18 @@ def which(_name: str) -> str:
     return "/usr/bin/pdftoppm"
 
 
-@needs_pdftoppm
-def test_an_arxiv_page_is_written_as_a_png_and_its_path_printed(tmp_path):
+@pytest.fixture
+def on_path(tmp_path, monkeypatch) -> Path:
+    """An executable pdftoppm (SCRIPT) first on PATH."""
+    exe = tmp_path / "bin" / "pdftoppm"
+    exe.parent.mkdir()
+    exe.write_text(SCRIPT)
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{exe.parent}:{os.environ.get('PATH', '')}")
+    return exe
+
+
+def test_an_arxiv_page_is_written_as_a_png_and_its_path_printed(tmp_path, on_path):
     c, calls = client(tmp_path / "lit", {AX: (200, PDF)})
     code, text = pdfpage.read(c, "1707.06347", 1, tmp_path / "pages")
     path = Path(text.splitlines()[0])
@@ -46,11 +61,10 @@ def test_an_arxiv_page_is_written_as_a_png_and_its_path_printed(tmp_path):
     assert calls == [AX]
 
 
-@needs_pdftoppm
-def test_a_page_past_the_last_one_is_refused_with_pdftoppms_reason(tmp_path):
+def test_a_page_past_the_last_one_is_refused_with_pdftoppms_reason(tmp_path, on_path):
     c, _ = client(tmp_path / "lit", {AX: (200, PDF)})
     code, text = pdfpage.read(c, "1707.06347", 3, tmp_path / "pages")
-    assert code == 1 and "could not render page 3" in text and "last page (1)" in text
+    assert code == 1 and "could not render page 3 (exit 99)" in text and "the last page (1)" in text
     assert not list((tmp_path / "pages").glob("*.png"))
 
 
@@ -64,10 +78,10 @@ def test_the_page_is_rendered_alone_at_the_vision_long_edge_under_limits(tmp_pat
     assert "-singlefile" in cmd and cmd[cmd.index("-scale-to") + 1] == str(pdfpage.LONG_EDGE)
 
 
-def test_without_pdftoppm_the_message_says_how_to_install_it(tmp_path):
+def test_without_pdftoppm_the_message_names_its_package_for_the_owner(tmp_path):
     c, _ = client(tmp_path / "lit", {AX: (200, PDF)})
     code, text = pdfpage.read(c, "1707.06347", 1, tmp_path / "pages", fake_pdftoppm([]), lambda _n: None)
-    assert code == 1 and "pdftoppm is not installed" in text and "poppler-utils" in text
+    assert code == 1 and "pdftoppm is not on PATH" in text and "poppler-utils" in text and "Ask the owner" in text
 
 
 def test_a_failed_render_never_leaves_an_earlier_png_to_be_read(tmp_path):
@@ -108,6 +122,7 @@ def test_the_pdf_is_fetched_once_and_cached_and_a_named_version_is_kept(tmp_path
     for _ in range(2):
         assert pdfpage.read(c, "arXiv:1707.06347v2", 1, tmp_path / "pages", fake_pdftoppm([]), which)[0] == 0
     assert calls == [AX + "v2"]
+    assert [p.read_bytes() for p in (tmp_path / "lit" / "pdf").glob("*.pdf")] == [PDF]  # written whole, as bytes
     c.clock.t += lit.CACHE_DAYS * 86400  # a week on: fetched again
     pdfpage.read(c, "arXiv:1707.06347v2", 1, tmp_path / "pages", fake_pdftoppm([]), which)
     assert calls == [AX + "v2", AX + "v2"]
@@ -156,12 +171,15 @@ def test_an_arxiv_outage_is_transient(tmp_path):
     assert not (tmp_path / "lit" / "pdf").exists() or not list((tmp_path / "lit" / "pdf").glob("*.pdf"))
 
 
-def test_the_cli_renders_a_page_under_the_worktrees_scratch_and_takes_no_section(tmp_path, monkeypatch, capsys):
+def test_the_cli_renders_a_page_under_the_worktrees_scratch_and_takes_no_section(
+    tmp_path, monkeypatch, capsys, on_path
+):
     c, _ = client(tmp_path / "lit", {AX: (200, PDF)})
     monkeypatch.setattr(lit, "client", lambda: c)
     monkeypatch.setattr(cli, "root", lambda: tmp_path)
-    monkeypatch.setattr(pdfpage, "read", functools.partial(pdfpage.read, run=fake_pdftoppm([]), which=which))
-    assert cli.run_lit(cli.build().parse_args(["lit", "read", "1707.06347", "--page", "4"])) == 0
-    assert capsys.readouterr().out.startswith(str(tmp_path / ".scratch" / "lit-pages" / "1707.06347-p4.png"))
-    assert cli.run_lit(cli.build().parse_args(["lit", "read", "1707.06347", "--page", "4", "--section", "3"])) == 2
+    assert cli.run_lit(cli.build().parse_args(["lit", "read", "1707.06347", "--page", "1"])) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(str(tmp_path / ".scratch" / "lit-pages" / "1707.06347-p1.png"))
+    assert Path(out.splitlines()[0]).read_bytes().startswith(PNG)
+    assert cli.run_lit(cli.build().parse_args(["lit", "read", "1707.06347", "--page", "1", "--section", "3"])) == 2
     assert "takes no --section or --source" in capsys.readouterr().err
