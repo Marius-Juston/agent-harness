@@ -3,8 +3,8 @@
 A model can produce a fluent citation to a paper that does not exist, or a real arXiv id under the wrong title.
 This resolves every link and, where an authoritative record exists, compares the cited title with it:
 
-- arXiv ids (abs/, html/, pdf/ links): one batched query to the arXiv API; link text that looks like a title must
-  match the record's title. The entry names the latest version, so a link pinned to an older one is a note, a version
+- arXiv ids (abs/, html/, pdf/, e-print/ links; an old id such as math-ph/0609050 too, #850): one batched query to
+  the arXiv API; link text that looks like a title must match the record's title. The entry names the latest version, so a link pinned to an older one is a note, a version
   past it a problem, and a SOURCED claim's link that pins none a note (#701).
 - DOIs (doi.org links): the Crossref record, else DataCite's (same title comparison), else the doi.org handle.
   A Crossref record whose `updated-by` lists a retraction, withdrawal or removal (from the publisher or from
@@ -62,10 +62,11 @@ UA = "agent-harness-devkit-citecheck/0.1 (research verification; mailto:noreply@
 LINK = re.compile(r"\[([^\]]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)")  # a DOI may hold "(83)"
 BARE = re.compile(r"(?<![(\[])\bhttps?://(?:[^\s()<>\]`'\"]|\([^\s()]*\))+")
 # an id right after '.', '/', '-' or a word character is part of a DOI or a path, not an arXiv id
-BARE_ARXIV = re.compile(r"(?:\barXiv[: ]*|(?<![\w./-]))(\d{4}\.\d{4,5})(?:v\d+)?\b")
+BARE_ARXIV = re.compile(rf"(?:\barXiv[: ]*|(?<![\w./-]))({lit.ARXIV_BARE})(?:v\d+)?\b")
 CODE = re.compile(r"(```|~~~).*?\1|`[^`\n]*`", re.S)
 FENCE = re.compile(r"(```|~~~).*?\1", re.S)
-ARXIV = re.compile(r"arxiv\.org/(?:abs|html|pdf)/(\d{4}\.\d{4,5})(?:v(\d+))?")  # the id, the pinned version
+# the id (an old one in any spelling: arxiv_link), the pinned version
+ARXIV = re.compile(rf"arxiv\.org/(?:abs|html|pdf|e-print|src)/({lit.ARXIV_BARE})(?:v(\d+))?")
 DOI = re.compile(r"doi\.org/(10\.\d{4,9}/[^\s?#]+)")
 GITHUB = re.compile(r"^https?://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 BLOB = re.compile(r"^https?://github\.com/([\w.-]+)/([\w.-]+)/blob/([^?#]+)")  # a file view: its text is in JSON
@@ -131,7 +132,9 @@ def arxiv_entries(ids: list[str]) -> dict[str, tuple[str, int]]:
         if status != 200:
             raise RuntimeError(f"arXiv API answered {status or body}")
         for entry in netsafe.parse_xml(body).findall("a:entry", ns):
-            eid, _, version = (entry.findtext("a:id", "", ns) or "").rsplit("/", 1)[-1].partition("v")
+            # the entry's id is its abs URL, whose path an old id's archive is part of (math-ph/0609050v2, #850)
+            m = re.fullmatch(r"(.+?)(?:v(\d+))?", (entry.findtext("a:id", "", ns) or "").rpartition("/abs/")[2])
+            eid, version = (m.group(1), m.group(2) or "") if m else ("", "")
             title = " ".join((entry.findtext("a:title", "", ns) or "").split())
             if eid and title and title.lower() != "error":
                 found[eid] = (title, int(version) if version.isdigit() else 0)
@@ -154,17 +157,23 @@ UNPINNED = (
 UNPINNED_COUNT = "on an unversioned arXiv link (untouched lines)"
 
 
-def _version(m: re.Match, latest: int) -> tuple[bool, str] | None:
-    """(whether it is a problem, what to say) for an arXiv link (`m`, an ARXIV match) pinned to a version other than
-    the `latest` the arXiv API names, else None: an older version is a note, one past the latest a problem (#701)."""
-    pin = int(m.group(2) or 0)
+def arxiv_link(url: str) -> tuple[str, int] | None:
+    """(the paper's canonical arXiv id, the version the link pins or 0) for an arXiv abs, html, pdf or e-print link: an
+    old id's subject class is dropped (math.PR/0601001 is math/0601001, #850). None for any other URL."""
+    m = ARXIV.search(url)
+    return (lit.arxiv_canon(m.group(1)), int(m.group(2) or 0)) if m else None
+
+
+def _version(aid: str, pin: int, latest: int) -> tuple[bool, str] | None:
+    """(whether it is a problem, what to say) for an arXiv link to `aid` pinned to a version other than the `latest`
+    the arXiv API names, else None: an older version is a note, one past the latest a problem (#701)."""
     if not pin or not latest or pin == latest:
         return None
     if pin > latest:
-        return True, f"arXiv id {m.group(1)} has no v{pin} (the latest is v{latest})"
+        return True, f"arXiv id {aid} has no v{pin} (the latest is v{latest})"
     return False, (
         f"v{pin} is pinned, but arXiv has v{latest}: a revision can change or withdraw what v{pin} says, so check the "
-        f"claim against v{latest} (`uv run dev lit read {m.group(1)}v{latest}`), then pin it"
+        f"claim against v{latest} (`uv run dev lit read {aid}v{latest}`), then pin it"
     )
 
 
@@ -330,17 +339,18 @@ def check_notes(
         cites += [(p, label, url.rstrip(".,;")) for label, url in found]
         linked = {u for _, u in found}
         cites += [(p, "", u.rstrip(".,;")) for u in BARE.findall(text) if u not in linked]
-        linked_ids = {m.group(1) for u in linked if (m := ARXIV.search(u))}
+        linked_ids = {ax[0] for u in linked if (ax := arxiv_link(u))}
         cites += [
             (p, "", f"https://arxiv.org/abs/{i}")
-            for i in sorted(set(BARE_ARXIV.findall(LINK.sub("", text))))
+            for i in sorted({lit.arxiv_canon(i) for i in BARE_ARXIV.findall(LINK.sub("", text))})
             if i not in linked_ids
         ]
     problems, notes = [], []
-    ids = sorted({m.group(1) for _, _, u in cites if (m := ARXIV.search(u))})
+    links = [ax for _, _, u in cites if (ax := arxiv_link(u))]
+    ids = sorted({aid for aid, _ in links})
     pins: dict[str, int] = {}  # id -> the highest version a link pins
-    for m in (m for _, _, u in cites if (m := ARXIV.search(u)) and m.group(2)):
-        pins[m.group(1)] = max(pins.get(m.group(1), 0), int(m.group(2)))
+    for aid, pin in links:
+        pins[aid] = max(pins.get(aid, 0), pin)
     fresh_ids = [i for i in ids if _stale(cache.get(f"arxiv:{i}", {}), now, pins.get(i, 0))]
     if fresh_ids:
         try:
@@ -350,7 +360,7 @@ def check_notes(
                 new[f"arxiv:{i}"] = {"t": now, "title": title, "version": version}
         except (RuntimeError, ET.ParseError) as exc:
             (notes if offline_ok else problems).append(f"arXiv API unreachable ({exc}): arXiv ids unchecked")
-    urls = sorted({u for _, _, u in cites if not ARXIV.search(u)})
+    urls = sorted({u for _, _, u in cites if not arxiv_link(u)})
     todo = [u for u in urls if now - cache.get(u, {}).get("t", 0) > CACHE_DAYS * 86400]
     fetched: dict[str, dict] = {}
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
@@ -364,16 +374,16 @@ def check_notes(
     versioned: set[str] = set()  # each link's version is reported once, however often the note repeats it
     for p, label, url in cites:
         where = f"{p.name}: [{label[:60]}]({url})" if label else f"{p.name}: {url}"
-        if m := ARXIV.search(url):
-            rec = cache.get(f"arxiv:{m.group(1)}")
+        if ax := arxiv_link(url):
+            rec = cache.get(f"arxiv:{ax[0]}")
             if rec is None:
                 continue
             if not rec.get("title"):
-                problems.append(f"{where}: arXiv id {m.group(1)} does not exist")
+                problems.append(f"{where}: arXiv id {ax[0]} does not exist")
                 continue
             if label and looks_like_title(label) and similar(label, rec["title"]) < MATCH_FLOOR:
                 problems.append(f"{where}: link text does not match arXiv title {rec['title']!r}")
-            if where not in versioned and (said := _version(m, rec.get("version") or 0)):
+            if where not in versioned and (said := _version(*ax, rec.get("version") or 0)):
                 versioned.add(where)
                 (problems if said[0] else notes).append(f"{where}: {said[1]}")
             continue
@@ -450,10 +460,10 @@ def check_notes(
                 notes.append(f"{bad} {UNTOUCHED}")
         notes += receipts.notes(found, texts, strict, log) if log else []
         for c in found:  # a claim on a touched line names its unpinned link; the note's count holds the rest
-            if (ax := ARXIV.search(c.url)) and not ax.group(2):
+            if (ax := arxiv_link(c.url)) and not ax[1]:
                 if strict(c):
-                    latest = cache.get(f"arxiv:{ax.group(1)}", {}).get("version") or "N"
-                    notes.append(f"{c.where()}: {UNPINNED} https://arxiv.org/abs/{ax.group(1)}v{latest}")
+                    latest = cache.get(f"arxiv:{ax[0]}", {}).get("version") or "N"
+                    notes.append(f"{c.where()}: {UNPINNED} https://arxiv.org/abs/{ax[0]}v{latest}")
                 else:
                     n = counts[str(c.path)]
                     n[UNPINNED_COUNT] = n.get(UNPINNED_COUNT, 0) + 1
@@ -489,7 +499,8 @@ QUOTED = re.compile(r"[\"“][^\"“”\n]*[\"”]")
 QUOTE_MIN_WORDS = 3
 NUMERIC = re.compile(r"\d")
 YEAR = re.compile(r"\b(?:19|20)\d\d\b")
-NOT_A_FINDING = re.compile(rf"{YEAR.pattern}|#\d+|{fulltext.LOCATOR.pattern}", re.I)  # years, issues, locators
+# years, issues, locators, and a bare arXiv id (it names a paper, as the link beside it does)
+NOT_A_FINDING = re.compile(rf"{YEAR.pattern}|#\d+|{fulltext.LOCATOR.pattern}|{BARE_ARXIV.pattern}", re.I)
 # a sentence's end, on a block whose link texts and quotes are masked; a table row is one claim, its number in another
 # cell (#725)
 SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[\"“(*_])")
@@ -729,9 +740,9 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
             continue
         seg = CARD.sub(" ", LINK.sub(" ", x.part))
         url = x.link.group(2).rstrip(".,;")
-        ax, doi = ARXIV.search(url), DOI.search(url)
+        ax, doi = arxiv_link(url), DOI.search(url)
         # an arXiv id keeps its pinned version, so the quote is checked in that version's text (#701)
-        ident = ax.group(0).rsplit("/", 1)[-1] if ax else urllib.parse.unquote(doi.group(1)) if doi else url
+        ident = ax[0] + (f"v{ax[1]}" if ax[1] else "") if ax else urllib.parse.unquote(doi.group(1)) if doi else url
         inside = [q for q in QUOTE.findall(seg) if _quote_sized(q)]
         outside = [q for q in QUOTE.findall(x.before) if _quote_sized(q)]
         quote = inside[0] if inside else outside[-1] if outside else ""

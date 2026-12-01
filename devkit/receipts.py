@@ -54,12 +54,12 @@ class Log:
 
 
 def key(ident: str) -> str:
-    """One spelling per paper: an arXiv id without its version (a DOI 10.48550/arXiv.<id> as that id), a DOI in lower
-    case."""
+    """One spelling per paper: an arXiv id without its version or an old id's subject class (a DOI
+    10.48550/arXiv.<id> as that id), a DOI in lower case."""
     s = urllib.parse.unquote(ident).strip().rstrip(".")
     if m := re.search(r"10\.48550/arxiv\.(\S+)", s, re.I):
         s = m.group(1)
-    return re.sub(r"^((?:\d{4}\.\d{4,5})|(?:[a-z-]+(?:\.[A-Z]{2})?/\d{7}))v\d+$", r"\1", s).lower()
+    return ax[1] if (ax := lit.arxiv_parts(s)) else s.lower()
 
 
 def log_file(branch: str) -> Path:

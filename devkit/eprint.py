@@ -527,8 +527,8 @@ def parse(doc: str, url: str, main: str = "main.tex", nfiles: int = 1) -> Source
 
 
 def arxiv_id(ident: str) -> str:
-    m = lit.ARXIV_ID.match(ident.strip())
-    return m.group(1) if m else lit._arxiv_from_doi(ident.strip())
+    ax = lit.arxiv_parts(ident)
+    return ax[0] if ax else lit._arxiv_from_doi(ident.strip())
 
 
 def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:
