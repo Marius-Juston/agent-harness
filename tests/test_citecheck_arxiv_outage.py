@@ -76,3 +76,30 @@ def test_a_verified_id_passes_and_names_no_id_unchecked(tmp_path, monkeypatch):
     assert problems == []
     assert not any("unchecked" in n for n in notes)
     assert any("arXiv API unreachable" in n for n in notes)
+
+
+@pytest.mark.parametrize("value", ["false", "FALSE", "0", "no", "", " "])
+def test_a_falsy_ci_value_keeps_an_outage_a_problem(tmp_path, monkeypatch, value):
+    """CI=false is not CI: only a truthy value turns the leniency on (#873)."""
+    monkeypatch.setenv("CI", value)
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+    monkeypatch.setattr(citecheck, "SLEEP", lambda s: None)
+    monkeypatch.setattr(citecheck, "_get", ANSWERS["403"])
+    path = tmp_path / "n.md"
+    path.write_text(NOTE)
+    _, problems, notes = citecheck.check_notes([path], texts=lambda ident: (None, "HTTP 404"))
+    assert any("arXiv API unreachable" in p for p in problems)
+    assert not any("arXiv API unreachable" in n for n in notes)
+
+
+@pytest.mark.parametrize("value", ["true", "True", "1", "yes", "YES"])
+def test_a_truthy_ci_value_makes_an_outage_a_note(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("CI", value)
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+    monkeypatch.setattr(citecheck, "SLEEP", lambda s: None)
+    monkeypatch.setattr(citecheck, "_get", ANSWERS["403"])
+    path = tmp_path / "n.md"
+    path.write_text(NOTE)
+    _, problems, notes = citecheck.check_notes([path], texts=lambda ident: (None, "HTTP 404"))
+    assert not any("arXiv API unreachable" in p for p in problems)
+    assert any("arXiv API unreachable" in n for n in notes)

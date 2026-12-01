@@ -153,6 +153,12 @@ def _stale(rec: dict, now: float, pinned: int = 0) -> bool:
     return old or (bool(rec.get("title")) and rec["version"] < pinned)
 
 
+def in_ci() -> bool:
+    """Whether CI is set to a truthy value (true, 1 or yes, any case; GitHub Actions sets CI=true): CI=false, 0, no or
+    empty keeps cite-check strict (#873)."""
+    return os.environ.get("CI", "").strip().lower() in {"true", "1", "yes"}
+
+
 def arxiv_outage(why: str, ids: list[str], cache: dict) -> str:
     """What to say when the arXiv API did not answer for `ids`: an id with a record in the cite cache (its title, or
     that it does not exist) is still checked against that record; each id without one is named as unchecked, so an
@@ -337,7 +343,7 @@ def check_notes(
     the branch added or changed); a claim on an untouched line gets notes, so editing one line of an old note does
     not fail its old claims. None: all strict. `log`: the branch's read receipts, notes only (default: this branch's log
     when `texts` is the default, outside CI; devkit.receipts, #729)."""
-    lenient = offline_ok or bool(os.environ.get("CI"))
+    lenient = offline_ok or in_ci()
     cache_file = state_dir() / "cite-cache.json"
     cache = _read_cache(cache_file)
     new: dict[str, dict] = {}
@@ -449,7 +455,7 @@ def check_notes(
         client = lit.client()
         texts, sources = client.full_text, sources or functools.partial(printed.source, client)
         pages = pages or functools.partial(page_text, client)
-        log = log or (None if os.environ.get("CI") else receipts.load({receipts.key(c.ident) for c in found}))
+        log = log or (None if in_ci() else receipts.load({receipts.key(c.ident) for c in found}))
     if on_pages and pages is not None:
         more, said = check_pages(on_pages, pages, lenient, strict)
         problems += more
