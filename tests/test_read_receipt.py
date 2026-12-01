@@ -313,12 +313,13 @@ def test_outside_a_repository_nothing_is_written_and_nothing_fails(tmp_path):
 # Load raises both: a busy hyperthread sibling the CPU time, a run queue the wall time. A fixed 50 ms CPU budget and a
 # 0.5 s wall guard failed at load 66-90 on 32 cores (median CPU 50.7 ms), where the hook's quiet cost is ~18 ms.
 CALIBRATION = ["python3", "-c", "pass"]
-# The hook's CPU time over the calibration's (the median of 31 pairs). Measured at load 57-84 on 32 cores: the hook
-# 2.7-3.1, the #870 regressions (36 ms more CPU on every call, 40 ms more on 4 calls in 5) 4.2-5.2. Their extra CPU is
-# fixed while load inflates the rest, so they come nearest the bound under load; quiet they are ~3x the hook.
-CPU_TIMES = 3.6
+# The hook's CPU time over the calibration's (the median of 31 pairs). Measured at load 57-132 on 32 cores (with 32 busy
+# loops pinned to 16 of them): the hook 2.6-3.2, the #870 regressions (36 ms more CPU on every call, 40 ms more on 4
+# calls in 5) 4.2-6.3. Their extra CPU is fixed while load inflates the rest, so they come nearest the bound under
+# load; quiet they are ~3x the hook. 3.7 sits midway (geometric mean) between 3.2 and 4.2.
+CPU_TIMES = 3.7
 # The hook's wall time over the calibration's: not a budget but a guard against a call that waits (a sleep, a lock, a
-# hung git), which CPU time cannot see (#866). Measured 2.5-3.1 at the same loads; a 1 s wait is ~50, so this is
+# hung git), which CPU time cannot see (#866). Measured 2.3-3.4 at the same loads; a 1 s wait is 16-45, so this is
 # loose, yet tighter than the old 0.5 s until the calibration's own wall exceeds 62 ms.
 WALL_TIMES = 8.0
 
@@ -402,7 +403,7 @@ def test_a_hook_three_times_as_costly_fails_the_budget(tmp_path):
 def test_a_hook_that_waits_a_second_fails_the_wall_guard(tmp_path):
     """#870 round 1: a call that sleeps uses no CPU, so only the wall-time guard sees it."""
     script = _variant(tmp_path, "time.sleep(1.0)")
-    cpu, wall = _timed(bash("ls -la"), repo(tmp_path), n=5, script=script)
+    cpu, wall = _timed(bash("ls -la"), repo(tmp_path), n=11, script=script)
     assert cpu < CPU_TIMES
     assert wall >= WALL_TIMES
 
