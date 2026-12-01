@@ -132,7 +132,7 @@ limitation or effect size the paper states (45 % [21, 72]). 4 are not fully supp
   against: "AI assistant code maintainability controlled experiment downstream evolution" → only the same study's journal version (Empirical Software Engineering 2026); no replication
 - **Different conditional** (decision-records-and-drift.md:186, "97% same-revision comment changes"): the note needs P(doc fixed given code invalidated it), but the paper measures P(same revision given a comment changed), "97% of comment changes are done in the same revision as the associated source code change" (SOURCED, [Do Code and Comments Co-Evolve? On the Relation between Source Code and Comment Changes](https://doi.org/10.1109/wcre.2007.21), Fluri et al. 2007, p. 1) `single-source`
   against: "code comment inconsistency co-evolution empirical" → a line of comment-inconsistency detectors (titles only, not read); none reports the note's conditional
-- **Abstract generalisation reversed in the results** (semantic-code-search.md:113, grep "generally more accurate"): grep wins only with inline results, "Programmatic delivery reshuffles the comparison: programmatic vector exceeds programmatic grep on five of ten harness" (SOURCED, [Is Grep All You Need? How Agent Harnesses Reshape Agentic Search](https://arxiv.org/abs/2605.15184), Sen et al. 2026, §4.1.3) `single-source`
+- **Abstract generalisation reversed in the results** ([semantic-code-search.md](semantic-code-search.md) §3.6, grep "generally more accurate" before #732 corrected it): grep wins only with inline results, "Programmatic delivery reshuffles the comparison: programmatic vector exceeds programmatic grep on five of ten harness" (SOURCED, [Is Grep All You Need? How Agent Harnesses Reshape Agentic Search](https://arxiv.org/abs/2605.15184), Sen et al. 2026, §4.1.3) `single-source`
   against: "programmatic" → in the paper's full text, the 5-of-10 reversal above; inline grep 83.6-93.1 % against vector 62.9-83.6 % supports the inline half
   This verdict is arguable: grep wins 15 of the 20 pairs (10 of 10 inline, 5 of 10 programmatic), and the merged line
   already says the tool-result style mattered as much as the retriever. Counted as supported, the sample gives 3 of 15
@@ -492,6 +492,44 @@ objection stands: the writer fills the card, possibly after the claim (§3.5); o
 and locators but no values, tests the population and conditional. `dev lit read <id>v1` silently serves the current
 copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-cards.md §3.4; posted on #701).
 
+#### 4.4.1 What #728 shipped, and the pilot still to run
+
+- **Cards and checks.** A card lives in `[tool.devkit] papers_dir` (default `docs/research/papers`), one per paper,
+  in the schema of §4.4 ([devkit/cards.py](../../devkit/cards.py)). A claim cites fields inside its citation, as
+  `card [e1, lim1]` linked to the card file, and then needs no quote of its own. cite-check runs three checks
+  on it:
+  - A: each field's quote, through the same check a note's own quotes get, in the pinned arXiv version (#701). A
+    field located at the abstract is refused when the full text is reachable, by its kind, not its wording: a
+    digit-free effect is still an effect. A conflict is exempt, since the abstract disagreeing with the body is its
+    point.
+  - C: each number in a field's value, interval, `given` or outcome is in that field's quotes. The prototype checked
+    the value alone; a number in `given` would otherwise reach a claim unquoted. A sign written on both sides must
+    agree.
+  - B: each number in the claim is in what the cited fields and their effects' populations state, never in their
+    quotes. The prototype also searched the quotes, and a quote holds a sibling group's N or a control arm's value
+    too (#789 review). A sign written on both sides must agree. "Fell 12.5 %" against -12.5 passes, and so does a
+    wrong direction in words, a number from `given` used as the effect, or an interval bound used as the value: these
+    are left to the blind reader and the auditor.
+  - A branch that edits a card checks every note citing it, strictly, and the gate runs the schema and check C on
+    every card.
+- **Test results.** The 7 prototype cards, rewritten into the shipped schema, and r1's 10 claims give the prototype's
+  result (VERIFIED, `tests/test_cards.py` and `tests/test_cards_citecheck.py`):
+  - C flags the same 4 fields;
+  - B flags both wrong-N claims and the superseded version, and passes the 6 supported claims;
+  - B still passes C8, the over-generalisation.
+- **The blind reader's tools.** `uv run dev research card <card> --blind` prints the paper and the version. Each
+  field appears under a blind id of six letters drawn from the paper and the writer's id, with its kind, its
+  locators, the table its cell sits in and an effect's outcome, and an open question. It prints no value, quote,
+  `given`, population, writer's id, or a cell's row and column. An outcome that repeats a number of the value or a
+  word of `given` is a schema problem. `--diff <answers.toml>` compares the reader's answers with the card by signed
+  number, population and the numbers of `given`, and prints both conditions beside each agreed effect. It draws one
+  agreed field to re-read in full; the draw is seeded by the answers.
+- **The pilot is not run yet.** It needs spawned agents in a history-free repository, the §4.3.1 protocol.
+- **One adoption branch cannot fire.** The auditor alone now catches 17 of 18 plants at Blocking (§4.3.1), so cards
+  cannot add the 2 Blocking catches that branch asks for. Adoption therefore rests on the other branch: at least 17
+  of 18 at Blocking, with at most 2 primary false alarms, in at most 88 auditor tool calls over the two runs. That is
+  a 30 % cut from runs C and D's 127 (68 + 59) (VERIFIED arithmetic).
+
 ### 4.5 Parsers and vision reads
 
 No parser joins devkit's core (r3 §A5, BELIEVED from VERIFIED licence and install data): every candidate that reads
@@ -586,7 +624,8 @@ prompt changes with no new reading cost.
    card plus $0.015-0.04 a blind read (ASSUMED parameters); the prototype flagged 2 of r1's 4 wrong claims with 0 of 6
    false flags, but its cards were written by a rater who knew the errors, so this is not a rate. Adopt for
    recommendation-driving claims only if, on #726's 18 plants, they add at least 2 Blocking catches or cut the
-   auditor's tool calls by at least 30 % at equal catches.
+   auditor's tool calls by at least 30 % at equal catches. The mechanism has shipped and the pilot is pending. After
+   §4.3.1's 17 of 18, only the tool-call branch can still fire (§4.4.1).
 7. **Read receipts as a note (#729, P3).** Value: checkable text for 21 of 58 received quotes on papers `dev lit`
    cannot fetch, and section-read evidence; expected direct catches of r1's errors 0 of 4. Promote to a local FAIL only
    if at most 1 in 10 refusals over 10 researcher runs is false (ASSUMED threshold).

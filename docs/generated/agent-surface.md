@@ -20,7 +20,7 @@
 |---|---|---|---|
 | harness-ops:harness | model + /harness-ops:harness | 598 | How to change a project's agent surface safely — CLAUDE.md, .claude/ settings and agents, skills, hooks, the [tool.devkit] config, CI — without drift or bloa... |
 | harness-ops:lead | model + /harness-ops:lead | 718 | The lead session's routine in a repository run with agent-harness — orient, integrate finished PRs, file and rank issues, dispatch workers with one-line prom... |
-| harness-ops:research | model + /harness-ops:research | 637 | Recursive deep research in a repository run with agent-harness — decompose a question, fan out researcher subagents in rounds, chase the gaps each round reve... |
+| harness-ops:research | model + /harness-ops:research | 650 | Recursive deep research in a repository run with agent-harness — decompose a question, fan out researcher subagents in rounds, chase the gaps each round reve... |
 
 ## Hooks
 
@@ -110,9 +110,10 @@
 | `lit cited-by` | citation chasing through OpenAlex: the works citing it (forward), most cited first, compact lines like search |
 | `lit snowball` | expand accepted papers by references, citations, co-citation, coupling and related works (OpenAlex): one line per candidate, ranked, naming the signals that surfaced it |
 | `reuse` | reuse before build: `check NAME...` verifies packages you name (exists, gates G1-G6, maintenance); `"<need>"` searches for more (GitHub, ecosyste.ms, deps.dev; shares dev lit's cache and rate limits) |
-| `research` | research notes: new, search |
+| `research` | research notes: new, search, card |
 | `research search` | what earlier notes, their labelled claims and cached full texts already say (BM25), one line each |
 | `research new` | create <research_dir>/<slug>.md from the house template |
+| `research card` | check a per-paper extraction card, or print its blind view (#728) |
 | `gotcha` | append a one-line lesson to the .claude/rules file scoped to a path |
 | `setup` | once per machine/clone: uv sync, git config, plugin install, then doctor |
 | `doctor` | read-only: what this machine still needs |
@@ -145,4 +146,4 @@
 | plugins/harness-ops/commands/gotcha.md | 177 | 650 |
 | plugins/harness-ops/skills/harness/SKILL.md | 598 | 650 |
 | plugins/harness-ops/skills/lead/SKILL.md | 718 | 720 |
-| plugins/harness-ops/skills/research/SKILL.md | 637 | 650 |
+| plugins/harness-ops/skills/research/SKILL.md | 650 | 650 |
