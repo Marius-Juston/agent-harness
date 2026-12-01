@@ -62,6 +62,21 @@ def main() -> None:
     print(f"  {calls} tool calls, {turns} API turns, {out_tok} output tokens, {secs} s for 21 scored claims")
     print(f"  {calls / 21:.1f} tool calls and {secs / 21:.0f} s per scored claim")
 
+    print("\n## #726 rerun (runs C and D, auditor after #742; counts from the hand-backs scored against the keys)")
+    show("C (pilot 1) caught, any tag", 9, 9)
+    show("C strict (the reason is the planted error)", 8, 9)
+    show("C caught at Blocking", 8, 9)
+    show("D (pilot 2) caught at Blocking (all strict)", 9, 9)
+    show("pooled caught at Blocking", 17, 18)
+    show("pooled strict", 17, 18)
+    show("pooled body-only plants caught at Blocking", 9, 10)
+    show("pooled primary false alarms on controls", 0, 24)
+    show("pooled secondary false alarms on controls", 1, 24)
+    show("controls held after a body-section read", 6, 24)
+    blocking, false_alarms = 17, 0
+    met = blocking >= k_min and false_alarms <= 2
+    print(f"  bar: pooled Blocking >= {k_min} of 18 and <= 2 of >= 24 controls; met: {met}")
+
 
 if __name__ == "__main__":
     main()
