@@ -700,6 +700,9 @@ def test_the_title_is_asked_of_arxiv_for_the_pinned_version_and_only_for_latex(t
     assert eprint.source(c, f"{ID}v2")[0] is not None
     assert asked == [f"https://export.arxiv.org/api/query?id_list={ID}v2"]
     assert eprint.source(c, ID)[0] is None and len(asked) == 1  # a PDF e-print: no title to check
+    for path in (tmp_path / "eprint").glob("*.json"):
+        path.unlink()
+    assert eprint.source(c, f"{ID}v2")[0] is not None and len(asked) == 1  # a title in the shared cache: not asked
 
 
 def test_a_title_arxiv_cannot_give_now_is_transient_and_not_cached(tmp_path):
@@ -786,6 +789,7 @@ def test_a_title_set_by_another_macro_or_a_papers_own_macro_is_read():
     ours = "\\newcommand{\\ours}{SWE-agent}\\title{\\ours: Agent-Computer Interfaces}" + body
     assert eprint.named(ours, "SWE-agent: Agent-Computer Interfaces")
     assert eprint.titles("\\newcommand{\\title}{x}\\titlerunning{Short}\\title [A [b] {c}] {Long}") == ["Long"]
+    assert titlematch.key("On \\textbf{bold") == "onbold"  # an unclosed group is read leniently, its macro dropped
 
 
 WORDS = st.lists(st.text("abcdefghij0123456789", min_size=1, max_size=8), min_size=1, max_size=10)
