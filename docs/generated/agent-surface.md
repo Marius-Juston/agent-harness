@@ -43,6 +43,7 @@
 | plugins/harness-ops/hooks/hooks.json | SubagentStart | * | `scripts/spawn_guard.sh` |
 | plugins/harness-ops/hooks/hooks.json | SubagentStop | builder$ | `scripts/completion_gate.py` |
 | plugins/harness-ops/hooks/hooks.json | PostToolUse | Edit/Write | `scripts/lint_after_edit.py` |
+| plugins/harness-ops/hooks/hooks.json | PostToolUse | Bash/WebFetch/mcp__arxiv__.* | `scripts/read_receipt.py` |
 | plugins/harness-ops/hooks/hooks.json | WorktreeCreate | * | `scripts/worktree_create.sh` |
 | plugins/harness-ops/hooks/hooks.json | (mod) | - | `./register.tsx` |
 

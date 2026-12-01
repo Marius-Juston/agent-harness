@@ -28,7 +28,9 @@ SOURCED quote on a docs or web page is checked against the page's raw HTML, not 
 #703). An arXiv or DOI link in body text whose citation carries no label, in a sentence holding a number, is a claim
 no rule above sees: it is reported too (unlabelled, #725). A claim citing fields of a per-paper extraction card
 (`card [e1, lim1](papers/<paper>.toml)` in its citation) needs no quote of its own: the card's quotes are checked in
-the paper instead, and the claim's numbers against the fields it cites (check_cards, devkit.cards, #728).
+the paper instead, and the claim's numbers against the fields it cites (check_cards, devkit.cards, #728). Read
+receipts, the paper reads a hook logged on the branch, add notes only: a quote on a paper `dev lit` cannot fetch
+against the text a read served, and a claim at a section no read served (devkit.receipts, #729).
 """
 
 import concurrent.futures
@@ -51,7 +53,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 
-from devkit import backoff, cards, config, diffparse, eprint, fulltext, lit, netsafe
+from devkit import backoff, cards, config, diffparse, eprint, fulltext, lit, netsafe, receipts
 from devkit.paths import root, state_dir
 
 CACHE_DAYS = 14
@@ -294,6 +296,7 @@ def check_notes(
     pages: "PageSource | None" = None,
     papers: Path | None = None,
     cards_changed: Collection[Path] = (),
+    log: receipts.Log | None = None,
 ) -> tuple[int, list[str], list[str]]:
     """(links checked, problems, notes) for the given markdown files, then each SOURCED paper claim's quote against
     the full text from `texts` (default: dev lit's cached reader), and a claim at a table, equation or algorithm
@@ -303,7 +306,8 @@ def check_notes(
     or offline_ok, a link or full text that stayed unreachable after its retry is a note, so one rate-limited site
     cannot fail the run. The quote rules are strict only for claims on the lines in `changed` (path -> line numbers
     the branch added or changed); a claim on an untouched line gets notes, so editing one line of an old note does
-    not fail its old claims. None: all strict."""
+    not fail its old claims. None: all strict. `log`: the branch's read receipts, notes only (default: this branch's log
+    when `texts` is the default, outside CI; devkit.receipts, #729)."""
     lenient = offline_ok or bool(os.environ.get("CI"))
     cache_file = state_dir() / "cite-cache.json"
     cache = _read_cache(cache_file)
@@ -415,6 +419,7 @@ def check_notes(
         client = lit.client()
         texts, sources = client.full_text, sources or functools.partial(eprint.source, client)
         pages = pages or functools.partial(page_text, client)
+        log = log or (None if os.environ.get("CI") else receipts.load({receipts.key(c.ident) for c in found}))
     if on_pages and pages is not None:
         more, said = check_pages(on_pages, pages, lenient, strict)
         problems += more
@@ -433,6 +438,7 @@ def check_notes(
                 problems.append(bad)
             else:
                 notes.append(f"{bad} {UNTOUCHED}")
+        notes += receipts.notes(found, texts, strict, log) if log else []
         for c in found:  # a claim on a touched line names its unpinned link; the note's count holds the rest
             if (ax := ARXIV.search(c.url)) and not ax.group(2):
                 if strict(c):

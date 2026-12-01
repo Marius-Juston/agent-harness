@@ -79,6 +79,11 @@ HOOK_PAYLOADS = {
     "edit_guard.py": {"tool_name": "Edit", "tool_input": {"file_path": "a.py", "old_string": "x", "new_string": "y"}},
     "lint_after_edit.py": {"tool_name": "Edit", "tool_input": {"file_path": "a.py"}},
     "completion_gate.py": {"hook_event_name": "SubagentStop", "agent_type": "harness-ops:builder"},
+    "read_receipt.py": {
+        "tool_name": "Bash",
+        "tool_input": {"command": "uv run dev lit read 2607.00001 --section 3.2"},
+        "tool_response": {"stdout": "3.2 Results\nwords", "stderr": ""},
+    },
 }
 
 

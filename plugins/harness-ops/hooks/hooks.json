@@ -1,5 +1,5 @@
 {
-  "description": "agent-harness guards (fail closed): uv only, reuse gates on uv add, no pushes to main, no destructive git or rm, no secrets, outlines for long reads, ruff at edit time, resource gates before spawns, a completion gate on builders, worktrees beside the repository, orientation at session start",
+  "description": "agent-harness guards (fail closed): uv only, reuse gates on uv add, no pushes to main, no destructive git or rm, no secrets, outlines for long reads, ruff at edit time, resource gates before spawns, a completion gate on builders, worktrees beside the repository, orientation at session start, and a fail-open read-receipt log of paper reads",
   "hooks": {
     "SessionStart": [
       {
@@ -100,6 +100,12 @@
         "matcher": "Edit|Write",
         "hooks": [
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/lint_after_edit.py", "timeout": 30 }
+        ]
+      },
+      {
+        "matcher": "Bash|WebFetch|mcp__arxiv__.*",
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/read_receipt.py", "timeout": 10 }
         ]
       }
     ],

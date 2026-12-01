@@ -319,6 +319,42 @@ The backfill of all 135 parsed claims under the strict rule needs about 98 secti
 section of 685 words), 94 outlines (66 k) and 131 `against:` searches (124 k): about 280 k tokens of tool output, 1-5
 researcher runs (VERIFIED sizes, ASSUMED 4 characters a token, [backfill.py](_scratch/reading-due-diligence/scripts/backfill.py)).
 
+#### 4.2.1 What #729 shipped, and the measurement still to run
+
+- **The hook.** `plugins/harness-ops/scripts/read_receipt.py` runs on `PostToolUse` for `Bash|WebFetch|mcp__arxiv__.*`.
+  For each paper read it appends one line to `<git-common-dir>/devkit/receipts/<branch>.jsonl`. The line holds the
+  paper id as the call named it, the channel, the section asked for, the heading served (the text's first line), the
+  characters served and their SHA-256, and the text up to 1 M characters with its own SHA-256. The hook logs three
+  kinds of read:
+  - a Bash line that is one `dev lit read` and nothing else (section, outline or LaTeX). A line with `;`, `&`, `|`,
+    `$(`, a backtick, a redirection or a newline is refused whole, because its output may hold another command's
+    text: a secret, a private file, or a grep that fakes a held quote (#810 review);
+  - WebFetch of an arXiv or DOI URL;
+  - the arxiv MCP's read, search and abstract tools.
+
+  Nothing else is logged, and the hook prints nothing. Past 16 MB a branch's log rotates to `<branch>.1.jsonl`, so a
+  branch keeps two generations at most. cite-check streams the log and parses only the cited papers' lines.
+- **Its cost.** The hook takes 17 ms for a plain command and 18 ms for a section read of 4.7 k characters, measured as
+  the median of 21 fresh `python3` processes, against 7 ms for a bare `python3 -c pass` (VERIFIED on this machine,
+  2026-11-30; `tests/test_read_receipt.py` holds it under 50 ms).
+- **What cite-check does with it** ([devkit/receipts.py](../../devkit/receipts.py)). Each result is a note, never a
+  problem, and it covers only claims on touched lines (every claim under `--all`):
+  - A quote on a paper `dev lit` cannot fetch is looked up in the text the branch's reads of that paper served. A
+    quote no read served is named.
+  - A claim located at a section is named when no read served that section. A read serves it when its heading, or
+    the section it asked for, is the locator or a parent (§3 covers §3.2, `III` reads as 3). It must also hold the
+    quote and serve at least 80 % of that section's characters in `dev lit`'s full text, so a `| head` read does not
+    count (ASSUMED floor, r2 §1.3). A whole-text read meets the same floor against the whole text. A table, figure or
+    page locator needs a whole-text read, or a section read that holds the quote.
+  - Abstract, card and `read-from-plot` claims are not checked. A branch with no log gets one note, and CI reads no
+    log.
+  - The run ends with a count line: quotes on unfetchable papers held by a read's text, and located claims with a read
+    that served their section.
+- **The measurement (not run yet).** Over the next 10 researcher runs, take each run's section notes. Then look in the
+  run's transcripts, the lead's included, for a read that served the noted section. A note with such a read is a
+  false note: the read happened, but the log missed it. Record the false share here. Promote section notes to a local
+  FAIL only if at most 1 in 10 is false (ASSUMED threshold, r2 §6).
+
 ### 4.3 Does the auditor catch errors? The blind pilot (G2)
 
 Protocol pre-registered before the run ([r2-audit-pilot.md](_scratch/reading-due-diligence/r2-audit-pilot.md) §4): a
@@ -628,7 +664,8 @@ prompt changes with no new reading cost.
    §4.3.1's 17 of 18, only the tool-call branch can still fire (§4.4.1).
 7. **Read receipts as a note (#729, P3).** Value: checkable text for 21 of 58 received quotes on papers `dev lit`
    cannot fetch, and section-read evidence; expected direct catches of r1's errors 0 of 4. Promote to a local FAIL only
-   if at most 1 in 10 refusals over 10 researcher runs is false (ASSUMED threshold).
+   if at most 1 in 10 refusals over 10 researcher runs is false (ASSUMED threshold). The hook and the notes have
+   shipped; the 10-run measurement is pending (§4.2.1).
 8. **Tables, math and PDF-only papers: finish the in-flight work, add no parser.** #718 (agent docs name `dev lit read
    --source`), #719, #720, #723 and #731 (precision of #699's source check), #700 (rendered page for PDF-only papers),
    #706 (full-text reach: 16 % of sampled papers read with tables and math intact today), #712 (refused copies), #703
