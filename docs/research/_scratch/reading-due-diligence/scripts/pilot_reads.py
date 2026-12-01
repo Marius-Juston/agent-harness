@@ -4,7 +4,7 @@ Prints, for each arXiv id given, the tool calls that fetched it (`dev lit read -
 an MCP section read), the calls that touched paths outside the audited checkout (void check), and turns, tokens and wall
 time. A loop such as `for id in A B; do dev lit read $id --section abstract` is credited to every id it lists.
 
-Usage: python -I pilot_reads.py <transcript.jsonl> <checkout-path> <arxiv-id>...
+Usage: uv run python pilot_reads.py <transcript.jsonl> <checkout-path> <arxiv-id>...
 """
 
 import json
@@ -24,7 +24,7 @@ def main() -> None:
             continue
         m = r["message"]
         if m.get("usage"):
-            usage[m.get("id")] = m["usage"]
+            usage[m.get("id")] = {**m["usage"], "_model": m.get("model", "")}
         for c in m.get("content", []):
             if c.get("type") == "tool_use" and c["id"] not in seen:
                 seen.add(c["id"])
@@ -60,6 +60,31 @@ def main() -> None:
     }
     print(f"tool calls {len(calls)}, API turns {len(usage)}, tokens {tok}")
     print(f"first {min(stamps)} last {max(stamps)}")
+    print(f"priced at devkit's list prices (config.PRICES, by model, cache writes by TTL): ${price(usage):.2f}")
+
+
+def price(usage: dict) -> float:
+    """List-price $ of the run's API turns; a model devkit does not price counts $0."""
+    try:
+        from devkit.config import PRICES
+    except ImportError:  # run outside the project's environment
+        return float("nan")
+    total = 0.0
+    for u in usage.values():
+        p = PRICES.get(u.get("_model", ""), {})
+        if not p:
+            continue
+        cc = u.get("cache_creation") or {}
+        w5 = cc.get("ephemeral_5m_input_tokens", u.get("cache_creation_input_tokens") or 0)
+        w1 = cc.get("ephemeral_1h_input_tokens", 0)
+        total += (
+            (u.get("input_tokens") or 0) * p["input"]
+            + w5 * p["cache_write_5m"]
+            + w1 * p["cache_write_1h"]
+            + (u.get("cache_read_input_tokens") or 0) * p["cache_read"]
+            + (u.get("output_tokens") or 0) * p["output"]
+        ) / 1e6
+    return total
 
 
 if __name__ == "__main__":
