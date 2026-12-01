@@ -166,6 +166,7 @@ WORDS, LEAD = "be a prime above two always", "Let x"
         ("Theorem 2 (see\nTheorem 1) Let x be a prime above two always.", []),  # a heading word in its title
         ("Theorem 2.\n" + "filler words here " * 40 + "Let x be a prime above two always.", []),  # past WINDOW
         ("Theorem. Let x be a prime above two always.", []),  # unnumbered
+        ("Theorem 2 Let x be a prime above two always.", []),  # no '.', ':' or '(' ends its number: a reference
         # #887 new-cycle round 2: a reference that ends a sentence, before a heading the text layer splits
         ("shown after\nTheorem 1. We now turn to graphs.\nTheorem\n2. Let x be a prime above two always.", []),
         ("Theorem 1. We now turn to graphs. Let x be a prime above two always.", []),  # opens with other words
