@@ -5,6 +5,7 @@ plugins` (agents, skills, hooks). What a clone still needs is a git repository, 
 generated references and the plugin installs; setup does those and doctor reports what is missing.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from devkit import config, lit
+from devkit import config, lit, strictjson
 from devkit.paths import git, root
 
 TOOLS = {
@@ -309,6 +310,100 @@ def key_lines(where: dict[str, str], problem: str) -> list[tuple[bool | None, st
     return out
 
 
+# The project's Claude Code JSON files. A key given twice is dropped without a word (JSON.parse keeps the last), and a
+# text merge can write one where both sides added it (#816).
+JSON_FILES = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
+
+
+def json_file_lines(base: Path) -> list[tuple[bool, str, str]]:
+    """Doctor lines (ok, what, fix) for each JSON file present: it parses, and no object in it repeats a key."""
+    out: list[tuple[bool, str, str]] = []
+    for name in JSON_FILES:
+        if not (path := base / name).is_file():
+            continue
+        text = path.read_text()
+        try:
+            strictjson.loads(text)
+        except json.JSONDecodeError as exc:
+            conflict = "<<<<<<<" in text
+            fix = "resolve the conflict `git status` lists (`copier update` left it)" if conflict else "fix the JSON"
+            out.append((False, f"{name}: invalid JSON: {exc}", fix))
+        except ValueError as exc:
+            out.append((False, f"{name}: {exc}", "one object holding both entries"))
+        else:
+            out.append((True, f"{name} parses with no key given twice", ""))
+    return out
+
+
+# `.claude/settings.json` is the project's own after its first render (copier.yml `_skip_if_exists`): a text merge
+# re-added keys a project had deleted, or wrote a second "hooks" (#816). What a later release needs there, setup adds.
+SETTINGS = ".claude/settings.json"
+PLUGIN_CHECK = ".claude/hooks/plugin_check.py"
+PLUGIN_CHECK_ENTRY = {
+    "matcher": "startup|resume",
+    "hooks": [{"type": "command", "command": f'python3 "$CLAUDE_PROJECT_DIR"/{PLUGIN_CHECK}', "timeout": 10}],
+}
+
+
+def harness_settings(data: dict, plugins: Mapping[str, str], hook_script: bool) -> list[str]:
+    """Add to a project's parsed settings what this harness release needs and they lack, and say each change: the
+    plugin_check SessionStart hook (when its script exists), merged into the "hooks" object there is; and the ref of a
+    marketplace entry naming a pinned plugin's repository, moved to the pin. Never adds or changes any other key."""
+    changes = []
+    hooks = data.get("hooks", {})
+    starts = hooks.get("SessionStart", []) if isinstance(hooks, dict) else None  # malformed: left to the gate
+    if hook_script and isinstance(starts, list) and PLUGIN_CHECK not in json.dumps(starts):
+        data["hooks"] = hooks | {"SessionStart": [*starts, json.loads(json.dumps(PLUGIN_CHECK_ENTRY))]}
+        changes.append(f"hooks.SessionStart: added the {PLUGIN_CHECK} entry")
+    markets = data.get("extraKnownMarketplaces")
+    for plugin, pin in plugins.items():
+        repo, _, ref = pin.partition("@")
+        name = plugin.partition("@")[2]
+        entry = markets.get(name) if isinstance(markets, dict) else None
+        source = entry.get("source") if isinstance(entry, dict) else None
+        if ref and isinstance(source, dict) and source.get("repo") == repo and source.get("ref") != ref:
+            changes.append(f"extraKnownMarketplaces.{name}.source.ref: {source.get('ref')} -> {ref}")
+            source["ref"] = ref
+    return changes
+
+
+def settings_changes(base: Path, plugins: Mapping[str, str]) -> tuple[dict, list[str]]:
+    """`base`'s settings with `harness_settings` applied, and its changes. Raises ValueError when the file does not
+    parse or repeats a key; no file is no change."""
+    path = base / SETTINGS
+    data = strictjson.loads(path.read_text()) if path.is_file() else None
+    if not isinstance(data, dict):
+        return {}, []
+    return data, harness_settings(data, plugins, (base / PLUGIN_CHECK).is_file())
+
+
+def sync_settings(base: Path, plugins: Mapping[str, str]) -> list[str]:
+    """Write `settings_changes` back to `base`'s settings file when there are any (two-space JSON, as Claude Code
+    writes it) and print each. A file that does not parse or repeats a key is left as it is."""
+    if not (base / SETTINGS).is_file():
+        return []
+    try:
+        data, changes = settings_changes(base, plugins)
+    except ValueError as exc:
+        print(f"FAIL {SETTINGS}: {exc}: nothing added")
+        return []
+    if not changes:
+        print(f"ok   {SETTINGS} holds what this release needs")
+        return []
+    (base / SETTINGS).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    for change in changes:
+        print(f"ok   {SETTINGS}: {change}")
+    return changes
+
+
+def _mcp_file_servers() -> dict:
+    """The servers the project's .mcp.json declares; none when it does not parse (doctor names that file above)."""
+    try:
+        return json.loads((root() / ".mcp.json").read_text()).get("mcpServers", {})
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 def doctor() -> int:
     problems = 0
 
@@ -334,10 +429,13 @@ def doctor() -> int:
     for plugin in config.get().plugins:
         here = _install_record(installed, plugin, projects) is not None
         report(here, f"Claude Code plugin {plugin} installed", "uv run dev setup")
+    for line in json_file_lines(root()):
+        report(*line)
+    with contextlib.suppress(ValueError):  # a file that does not parse is named above
+        if missing := settings_changes(root(), config.get().plugins)[1]:
+            report(False, f"{SETTINGS} lacks what this release needs ({'; '.join(missing)})", "uv run dev setup")
     ok, out = _ok(["claude", "mcp", "list"])
-    mcp_file = root() / ".mcp.json"
-    mcp = json.loads(mcp_file.read_text()).get("mcpServers", {}) if mcp_file.exists() else {}
-    for name in mcp:
+    for name in _mcp_file_servers():
         report(
             ok and any(line.startswith(f"{name}:") and "Connected" in line for line in out.splitlines()),
             f"MCP server {name} connected",
@@ -559,6 +657,7 @@ def setup(repin_all: bool = False) -> int:
         PREK_HOOK,
     ]
     run_steps(steps)
+    sync_settings(root(), config.get().plugins)
     run_steps(plugin_steps(), cwd=_main_checkout())
     if still := repin_skewed(everywhere=repin_all):
         print("FAIL the plugin is still not the pinned build after a re-pin: " + "; ".join(still))

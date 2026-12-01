@@ -12,6 +12,12 @@ _skip_if_exists:
   - CHANGELOG.md   # the project's own release notes
   - .devkit/decisions.toml   # the project's own decision rows; a template header edit must never conflict with them
   - .claude/settings.local.json   # git-ignored, per machine: the default subagent cap, each machine's to change
+  # The project's after its first render: copier's text merge re-added keys a project deleted, or wrote a second
+  # "hooks" (#816). `uv run dev setup` adds what a later release needs there (devkit/setup.py `harness_settings`).
+  - .claude/settings.json
+_message_after_update: >-
+  Now run `uv sync && uv run dev setup`: copier leaves .claude/settings.json as it is, and setup adds the entries
+  this release needs there and prints each. Resolve any conflict `git status` lists, then `uv run dev doctor`.
 
 project_name:
   type: str

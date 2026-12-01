@@ -181,6 +181,21 @@ def _tree(tmp_path, files: dict[str, str]) -> None:
         (tmp_path / rel).write_text(text)
 
 
+def test_check_settings_fails_a_settings_file_that_repeats_a_key(monkeypatch, tmp_path):
+    """#816: a `copier update` wrote a second top-level "hooks"; JSON.parse keeps the last, dropping the project's."""
+    own = '"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}'
+    template = '"hooks": {"SessionStart": [{"matcher": "startup", "hooks": []}]}'
+    _tree(tmp_path, {".claude/settings.json": "{" + own + ', "model": "x", ' + template + "}", ".mcp.json": "{}"})
+    monkeypatch.setattr(checks, "root", lambda: tmp_path)
+    ran = checks.check_settings()
+    assert ran.checked == 2 and ran.problems == [
+        ".claude/settings.json: invalid JSON: duplicate key hooks: JSON keeps only the last, dropping the other; "
+        "merge them into one"
+    ]
+    _tree(tmp_path, {".claude/settings.json": '{"hooks": {"PreToolUse": [], "SessionStart": []}, "model": "x"}'})
+    assert not checks.check_settings().problems
+
+
 def test_measured_words_counts_initial_prompt(monkeypatch, tmp_path):
     _tree(tmp_path, {AGENT: "---\nname: builder\ninitialPrompt: one two three\n---\nbody words\n"})
     monkeypatch.setattr(checks, "root", lambda: tmp_path)

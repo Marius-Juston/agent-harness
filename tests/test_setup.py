@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from devkit import lit, paths, quota, setup
@@ -300,6 +300,95 @@ def test_doctor_warns_without_failing_when_pdftoppm_is_missing_and_names_the_ins
     assert setup.doctor() == 0
     out = capsys.readouterr().out
     assert "ok   pdftoppm on PATH" in out and "WARN pdftoppm" not in out
+
+
+def test_doctor_fails_a_settings_or_mcp_file_that_repeats_a_key_or_does_not_parse(stub_project, capsys):
+    """#816: `copier update` wrote a second top-level "hooks" into settings.json; JSON.parse keeps only the last. A
+    conflict left in settings.local.json or .mcp.json is named too, and doctor still runs to its end."""
+    stub_project.install(stub_project.pinned)
+    claude = stub_project.project / ".claude"
+    claude.mkdir()
+    (claude / "settings.json").write_text(
+        '{"hooks": {"PreToolUse": []},\n "model": "x",\n "hooks": {"SessionStart": []}}'
+    )
+    (claude / "settings.local.json").write_text('{"env": {}}\n')
+    (stub_project.project / ".mcp.json").write_text('{\n<<<<<<< before updating\n"mcpServers": {}\n}')
+    assert setup.doctor() == 1
+    out = capsys.readouterr().out
+    assert "FIX  .claude/settings.json: duplicate key hooks" in out and "merge them into one" in out
+    assert "FIX  .mcp.json: invalid JSON: Expecting property name" in out and "resolve the conflict" in out
+    assert "ok   .claude/settings.local.json parses with no key given twice" in out
+    assert out.rstrip().endswith("2 thing(s) to fix")
+    (claude / "settings.json").write_text('{"hooks": {"PreToolUse": [], "SessionStart": []}, "model": "x"}')
+    (claude / "settings.local.json").unlink()  # git-ignored, so usually absent: the files after it are still read
+    (stub_project.project / ".mcp.json").write_text('{"mcpServers": {}, "mcpServers": {}}')
+    assert setup.doctor() == 1
+    out = capsys.readouterr().out
+    assert "FIX  .mcp.json: duplicate key mcpServers" in out and "settings.local.json" not in out
+    (stub_project.project / ".mcp.json").write_text('{"mcpServers": {}}')
+    assert setup.doctor() == 0
+    assert "ok   .claude/settings.json parses with no key given twice" in capsys.readouterr().out
+
+
+def test_doctor_names_what_setup_would_add_to_the_settings_and_setup_adds_it(stub_project, capsys):
+    """#816: settings.json is the project's after its first render; a later release's entries come from setup."""
+    stub_project.install(stub_project.pinned)
+    project = stub_project.project
+    (project / ".claude/hooks").mkdir(parents=True)
+    (project / setup.PLUGIN_CHECK).write_text("")
+    source = {"source": "github", "repo": str(stub_project.remote), "ref": "v0.1.0"}
+    own = {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}
+    (project / setup.SETTINGS).write_text(
+        json.dumps({"hooks": own, "extraKnownMarketplaces": {"agent-harness": {"source": source}}})
+    )
+    assert setup.doctor() == 1
+    out = capsys.readouterr().out
+    assert f"FIX  {setup.SETTINGS} lacks what this release needs (hooks.SessionStart: added the" in out
+    assert "source.ref: v0.1.0 -> v0.1.1)  ->  uv run dev setup" in out
+    assert len(setup.sync_settings(project, stub_project.plugins)) == 2
+    assert setup.doctor() == 0
+    data = json.loads((project / setup.SETTINGS).read_text())
+    assert data["hooks"] == own | {"SessionStart": [setup.PLUGIN_CHECK_ENTRY]}
+
+
+settings_values = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.text(max_size=4),
+    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(max_size=6), inner, max_size=3),
+    max_leaves=10,
+)
+SETTINGS_PIN = {"harness-ops@agent-harness": "owner/harness@v2"}
+
+
+@settings(deadline=None)  # one loaded gate run failed it; 3000 examples alone did not
+@given(
+    st.dictionaries(st.sampled_from(["hooks", "env", "model", "enabledPlugins", "x"]), settings_values, max_size=4),
+    st.sampled_from([None, {}, {"PreToolUse": []}, {"SessionStart": [{"hooks": []}]}, {"SessionStart": "bad"}]),
+    st.sampled_from([None, "v1", "v2"]),
+    st.booleans(),
+)
+def test_harness_settings_only_adds_the_hook_and_moves_the_pinned_ref(settings, hooks, ref, script):
+    data = json.loads(json.dumps(settings))
+    if hooks is not None:
+        data["hooks"] = json.loads(json.dumps(hooks))
+    if ref is not None:
+        data["extraKnownMarketplaces"] = {"agent-harness": {"source": {"repo": "owner/harness", "ref": ref}}}
+    before = json.loads(json.dumps(data))
+    changes = setup.harness_settings(data, SETTINGS_PIN, script)
+    assert {k: v for k, v in data.items() if k not in ("hooks", "extraKnownMarketplaces")} == {
+        k: v for k, v in before.items() if k not in ("hooks", "extraKnownMarketplaces")
+    }
+    assert set(before) <= set(data) <= set(before) | {"hooks"}
+    old_hooks = before.get("hooks", {})
+    starts = old_hooks.get("SessionStart", []) if isinstance(old_hooks, dict) else None
+    added = script and isinstance(starts, list) and setup.PLUGIN_CHECK not in json.dumps(starts)
+    if added:
+        assert data["hooks"] == old_hooks | {"SessionStart": [*starts, setup.PLUGIN_CHECK_ENTRY]}
+    else:
+        assert data.get("hooks") == before.get("hooks")
+    if ref is not None:
+        assert data["extraKnownMarketplaces"]["agent-harness"]["source"]["ref"] == "v2"
+    assert len(changes) == added + (ref == "v1")
+    assert setup.harness_settings(data, SETTINGS_PIN, script) == []
 
 
 def test_doctor_fails_on_another_version_string(stub_project, tmp_path, capsys):

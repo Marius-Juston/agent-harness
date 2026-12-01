@@ -20,7 +20,7 @@ import warnings
 from collections.abc import Callable
 from pathlib import Path
 
-from devkit import arch, cards, config, frontmatter
+from devkit import arch, cards, config, frontmatter, strictjson
 from devkit.diffparse import parse
 from devkit.paths import git, root
 from devkit.ran import Ran
@@ -241,8 +241,8 @@ def check_settings() -> Ran:
     for name, base in _hook_files():
         ran.checked += 1
         try:
-            data = json.loads((root() / name).read_text())
-        except json.JSONDecodeError as exc:
+            data = strictjson.loads((root() / name).read_text())
+        except ValueError as exc:  # json.JSONDecodeError, or a key given twice (#816)
             ran.problems.append(f"{name}: invalid JSON: {exc}")
             continue
         for module in data.get("modules", []) if name.endswith("hooks/hooks.json") else []:
