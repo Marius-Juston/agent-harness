@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from devkit import cli, config, quota
@@ -90,10 +90,25 @@ def test_every_percent_round_trips(n):
 
 
 @given(st.text())
+@example("00")
+@example("007")
+@example(" 0 ")
 def test_parse_cap_accepts_exactly_the_decimal_integers_0_to_100(text):
     ok = text.strip() in {str(n) for n in range(101)}
     try:
         assert config.parse_cap(text) == int(text.strip()) and ok
+    except ValueError:
+        assert not ok
+
+
+@given(st.text())
+@example("00")
+@example("007")
+@example(" 8 ")
+def test_parse_slots_accepts_exactly_the_decimal_integers_1_to_256(text):
+    ok = text.strip() in {str(n) for n in range(1, 257)}
+    try:
+        assert config.parse_slots(text) == int(text.strip()) and ok
     except ValueError:
         assert not ok
 
