@@ -16,7 +16,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from devkit import lit, paths, quota, setup
+from devkit import checks, lit, paths, quota, setup
 
 SRC = "https://github.com/Marius-Juston/agent-harness"
 PIN = {"harness-ops@agent-harness": "Marius-Juston/agent-harness@v0.1.1", "astral@astral-sh": "astral-sh/x"}
@@ -512,6 +512,53 @@ def test_doctor_names_a_settings_file_that_does_not_parse_once_and_runs_to_its_e
     out = capsys.readouterr().out
     assert f"FIX  {setup.SETTINGS}: invalid JSON" in out and out.count(setup.SETTINGS) == 1
     assert out.rstrip().endswith("1 thing(s) to fix")
+
+
+def _marketplace_ref(ref) -> bytes:
+    source = {"source": "github", "repo": "owner/harness", "ref": ref}
+    return json.dumps(
+        {"permissions": {"deny": []}, "extraKnownMarketplaces": {"agent-harness": {"source": source}}}
+    ).encode()
+
+
+# Files a project could hold that once made setup, doctor or the gate raise instead of naming them (#833 review).
+HOSTILE = {
+    "latin-1": '{"n": "\xe9t\xe9"}'.encode("latin-1"),
+    "nested-3000": ('{"x": ' + "[" * 3000 + "]" * 3000 + "}").encode(),
+    "nested-100000": ("[" * 100_000 + "]" * 100_000).encode(),
+    "nan": b'{"a": NaN}',
+    "bom": b"\xef\xbb\xbf{}",
+    "empty": b"",
+    "ref-object": _marketplace_ref({"x": 1}),
+    "ref-array": _marketplace_ref(["v1"]),
+}
+REF_ONLY = ("ref-object", "ref-array")  # well-formed JSON: wrong only where setup moves the ref
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+@pytest.mark.parametrize("where", [setup.SETTINGS, ".claude/settings.local.json", ".mcp.json"])
+def test_setup_doctor_and_the_gate_name_a_hostile_file_and_never_raise(stub_project, capsys, name, where):
+    """Every path that reads the file: setup's settings step, doctor and the gate's settings check. Each names the
+    file (or, for a ref, the place) and leaves it byte for byte."""
+    stub_project.install(stub_project.pinned)
+    project, plugins = stub_project.project, stub_project.plugins
+    (project / ".claude").mkdir()
+    (project / where).write_bytes(HOSTILE[name])
+    assert setup.sync_settings(project, plugins) == []
+    assert setup.doctor() == (where == setup.SETTINGS or name not in REF_ONLY)
+    out = capsys.readouterr().out
+    assert (project / where).read_bytes() == HOSTILE[name]
+    if name in REF_ONLY:
+        assert ("extraKnownMarketplaces.agent-harness.source.ref is an" in out) == (where == setup.SETTINGS)
+    else:
+        assert f"FIX  {where}" in out
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(checks, "root", lambda: project)
+        mp.setattr(checks.config, "get", lambda: checks.config.Config())
+        problems = checks.check_settings().problems
+    assert any(p.startswith(where) for p in problems) == (
+        where != ".claude/settings.local.json" and name not in REF_ONLY
+    )
 
 
 @pytest.mark.parametrize(

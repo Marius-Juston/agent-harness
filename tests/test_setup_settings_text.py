@@ -80,6 +80,43 @@ def test_a_change_other_than_an_addition_or_a_scalar_is_refused(old, new):
         jsontext.edited(json.dumps(old), new)
 
 
+def test_nesting_deeper_than_python_reads_is_a_value_error_not_a_recursion_error():
+    """#833 review: json.loads reads 3000 nested arrays; the span parser recurses in Python and did not."""
+    text = "[" * 3000 + "]" * 3000
+    with pytest.raises(ValueError, match="nested deeper than Python's recursion limit"):
+        jsontext.edited(text, [*json.loads(text), 1])
+
+
+def test_an_edit_that_does_not_parse_back_to_the_change_is_refused_and_setup_writes_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    """The last guard in jsontext.edited: no input reaches it today, so an inserter that loses the change stands in."""
+    monkeypatch.setattr(jsontext, "_edits", lambda *args: [])
+    with pytest.raises(ValueError, match="does not parse back to the change"):
+        jsontext.edited("{}", {"a": 1})
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / setup.SETTINGS).write_text("{}")
+    assert setup.sync_settings(tmp_path, PIN) == []
+    assert (tmp_path / setup.SETTINGS).read_text() == "{}"
+    out = capsys.readouterr().out
+    assert out == f"FAIL {setup.SETTINGS}: the edited text does not parse back to the change: nothing added\n"
+
+
+@pytest.mark.parametrize("ref", [{"x": 1}, ["v1"], 2, None])
+def test_setup_refuses_a_pinned_marketplace_ref_that_is_not_a_string_and_never_raises(tmp_path, capsys, ref):
+    """#833 review, round 2: setup moved an object ref to the pin, jsontext refused the type change, and `dev setup`
+    died with a traceback. Claude Code reads a string there; setup now names the place and writes nothing."""
+    source = {"repo": "owner/harness", "ref": ref}
+    text = json.dumps({"permissions": {"deny": []}, "extraKnownMarketplaces": {"agent-harness": {"source": source}}})
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / setup.SETTINGS).write_text(text)
+    assert setup.sync_settings(tmp_path, PIN) == []
+    assert (tmp_path / setup.SETTINGS).read_text() == text
+    what = {dict: "an object", list: "an array", int: "a number", type(None): "null"}[type(ref)]
+    named = f"extraKnownMarketplaces.agent-harness.source.ref is {what}, not a string: nothing added"
+    assert capsys.readouterr().out == f"FAIL {setup.SETTINGS}: {named}\n"
+
+
 def test_a_scalar_python_holds_equal_but_json_writes_differently_is_still_replaced():
     """Found by the property above: False == 0 in Python, so a `!=` diff skipped the change."""
     assert jsontext.edited('{"a": [false, 1.5]}', {"a": [0, 1.5]}) == '{"a": [0, 1.5]}'
@@ -172,3 +209,42 @@ def test_setup_adds_the_hook_entry_as_its_own_block_after_the_projects_hooks(tmp
     assert setup.sync_settings(tmp_path, PIN) == [f"hooks.SessionStart: added the {setup.PLUGIN_CHECK} entry"]
     own["hooks"]["SessionStart"] = [setup.PLUGIN_CHECK_ENTRY]
     assert (tmp_path / setup.SETTINGS).read_text() == json.dumps(own, indent=2) + "\n"
+
+
+pinned_source = st.fixed_dictionaries({"repo": st.just("owner/harness"), "ref": values})
+markets = st.dictionaries(
+    st.sampled_from(["agent-harness", "other"]), values | st.fixed_dictionaries({"source": values | pinned_source})
+)
+
+
+@settings(deadline=None, max_examples=300)
+@given(
+    st.fixed_dictionaries(
+        {},
+        optional={
+            "hooks": values | st.dictionaries(st.sampled_from(["SessionStart", "Stop"]), values, max_size=2),
+            "permissions": values | st.fixed_dictionaries({}, optional={"deny": values, "allow": values}),
+            "extraKnownMarketplaces": values | markets,
+            "x": values,
+        },
+    ),
+    st.sampled_from(LAYOUTS),
+    st.booleans(),
+)
+def test_setup_never_raises_on_any_settings_and_a_file_it_writes_needs_nothing_more(
+    tmp_path_factory, data, layout, script
+):
+    """#833 review: setup either names the file (nothing written) or writes it; a written file then holds every
+    template deny rule and needs no further change."""
+    base = tmp_path_factory.mktemp("p")
+    (base / ".claude/hooks").mkdir(parents=True)
+    if script:
+        (base / setup.PLUGIN_CHECK).write_text("")
+    text = json.dumps(data, **layout)
+    (base / setup.SETTINGS).write_text(text)
+    if not setup.sync_settings(base, PIN):
+        assert (base / setup.SETTINGS).read_text() == text
+        return
+    assert setup.settings_changes(base, PIN)[1] == []
+    deny = json.loads((base / setup.SETTINGS).read_text())["permissions"]["deny"]  # entries may be unhashable
+    assert all(rule in deny for rule in setup.SETTINGS_DENY)

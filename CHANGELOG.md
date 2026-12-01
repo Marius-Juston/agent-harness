@@ -25,7 +25,9 @@ reads is refused by setup and named by doctor and the gate. (#829, #830)
   doctor names a file left with conflict markers instead of crashing on `.mcp.json`. (#816)
 - The gate's settings check raised AttributeError on a `hooks` that was not an object of matcher-group arrays (or on
   a plugin manifest whose `hooks` names hook files), and `dev setup` said ok on one. Both now name the place. Doctor
-  no longer raises on a `.mcp.json` that is not an object. (#830)
+  no longer raises on a `.mcp.json` that is not an object. Setup, doctor and the gate also name, instead of raising
+  on, a settings or MCP file that is not UTF-8, nests deeper than Python reads, or holds NaN or Infinity, and setup
+  names a marketplace `source.ref` that is not a string. (#830)
 
 ## v0.1.21 (2026-11-30)
 

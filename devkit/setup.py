@@ -278,7 +278,7 @@ def _mcp_servers() -> dict:
     def servers_in(path: Path) -> tuple[dict, dict]:
         try:
             data = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):  # not there, not JSON, not UTF-8, nested too deep
             return {}, {}
         if not isinstance(data, dict):
             return {}, {}
@@ -321,9 +321,9 @@ def json_file_lines(base: Path) -> list[tuple[bool, str, str]]:
     for name in JSON_FILES:
         if not (path := base / name).is_file():
             continue
-        text = path.read_text()
+        text = path.read_bytes().decode(errors="replace")  # a file that is not UTF-8 is named, below
         try:
-            strictjson.loads(text)
+            strictjson.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             conflict = "<<<<<<<" in text
             fix = "resolve the conflict `git status` lists (`copier update` left it)" if conflict else "fix the JSON"
@@ -363,13 +363,19 @@ class MalformedSettings(ValueError):
 
 
 def settings_shape(data: object) -> list[str]:
-    """Each place the parsed settings are not the shape setup adds to: "hooks" (hookshape) and permissions.deny."""
+    """Each place the parsed settings are not the shape setup adds to: "hooks" (hookshape), permissions.deny, and a
+    marketplace source's ref (setup moves a pinned one; Claude Code reads a string)."""
     problems = hook_shape(data)
     perms = data.get("permissions", {}) if isinstance(data, dict) else {}
     if not isinstance(perms, dict):
         problems.append(f"permissions is {kind(perms)}, not an object")
     elif not isinstance(deny := perms.get("deny", []), list):
         problems.append(f"permissions.deny is {kind(deny)}, not an array")
+    markets = data.get("extraKnownMarketplaces") if isinstance(data, dict) else None
+    for name, entry in markets.items() if isinstance(markets, dict) else []:
+        source = entry.get("source") if isinstance(entry, dict) else None
+        if isinstance(source, dict) and not isinstance(ref := source.get("ref", ""), str):
+            problems.append(f"extraKnownMarketplaces.{name}.source.ref is {kind(ref)}, not a string")
     return problems
 
 
@@ -422,16 +428,17 @@ def sync_settings(base: Path, plugins: Mapping[str, str], skip: Collection[str] 
     repeats a key or is malformed is left as it is."""
     if not (base / SETTINGS).is_file():
         return []
+    path = base / SETTINGS
     try:
         data, changes = settings_changes(base, plugins, skip)
-    except ValueError as exc:
+        text = jsontext.edited(path.read_bytes().decode(), data) if changes else ""  # bytes: "\r\n" kept as it was
+    except ValueError as exc:  # does not parse or decode, a repeated key, a malformed shape, or a failed edit
         print(f"FAIL {SETTINGS}: {exc}: nothing added")
         return []
     if not changes:
         print(f"ok   {SETTINGS} holds what this release needs")
         return []
-    path = base / SETTINGS  # harness_settings only appends and moves a ref, which jsontext.edited always writes
-    path.write_bytes(jsontext.edited(path.read_bytes().decode(), data).encode())  # bytes: "\r\n" kept as it was
+    path.write_bytes(text.encode())
     for change in changes:
         print(f"ok   {SETTINGS}: {change}")
     return changes
@@ -442,7 +449,7 @@ def _mcp_file_servers() -> dict:
     not an object of servers."""
     try:
         data = json.loads((root() / ".mcp.json").read_text())
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):  # not there, not JSON, not UTF-8, nested too deep
         return {}
     servers = data.get("mcpServers", {}) if isinstance(data, dict) else {}
     return servers if isinstance(servers, dict) else {}

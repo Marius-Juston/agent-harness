@@ -152,11 +152,15 @@ def _edits(old: Any, new: Any, node: Node, text: str, st: Style) -> list[tuple[i
 
 def edited(text: str, new: Any) -> str:
     """`text` with `new` written into it: `new` is the parsed text with keys and array items only appended and
-    scalars only changed. Raises Unsupported for any other change, and ValueError when the result would not parse
-    back to `new` with its keys in the same order."""
-    out = text
-    for start, end, insert in sorted(_edits(json.loads(text), new, parse(text), text, style(text)), reverse=True):
-        out = out[:start] + insert + out[end:]
-    if json.dumps(json.loads(out)) != json.dumps(new):
+    scalars only changed. Raises Unsupported for any other change, and ValueError when the text is nested deeper than
+    Python's recursion limit or the result would not parse back to `new` with its keys in the same order."""
+    try:
+        out = text
+        for start, end, insert in sorted(_edits(json.loads(text), new, parse(text), text, style(text)), reverse=True):
+            out = out[:start] + insert + out[end:]
+        same = json.dumps(json.loads(out)) == json.dumps(new)
+    except RecursionError:
+        raise ValueError("nested deeper than Python's recursion limit reads") from None
+    if not same:
         raise ValueError("the edited text does not parse back to the change")
     return out
