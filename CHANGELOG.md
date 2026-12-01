@@ -4,6 +4,24 @@ Notable changes of each release (a `vX.Y.Z` tag), newest first. A project moves 
 `uvx copier update`; read the entries between its pinned tag and the new one first. v0.1.0 to v0.1.4 predate this
 file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness/releases).
 
+## v0.1.24 (2026-12-01)
+
+A CI fix release. Since about 22:00 UTC on 2026-12-01 the arXiv API answers GitHub-hosted runners with HTTP 403, and
+cite-check failed every CI run that touched a research note with "arXiv API unreachable".
+
+### Upgrading a project
+Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. Nothing else
+needs attention.
+- **An arXiv API outage under CI is now a note, never a silent pass.** When the API cannot be reached, cite-check
+  still checks each arXiv id against its cite cache (`cite-cache.json`), so a cached title mismatch or a missing
+  version stays a problem. The note names every id it could not check, for example `arXiv API unreachable (arXiv
+  API answered 403): 1 of 2 ids checked against the cite cache; unchecked: 2607.00002`. A fresh CI runner has no
+  cite cache unless the workflow restores one, so expect every arXiv id in the changed notes to be listed there.
+  Outside CI the outage is still a problem: run `uv run dev cite-check` locally, where arXiv answers, before a PR.
+  (#929, #930)
+- **CI counts as set only when `CI` is `true`, `1` or `yes`** (any case). `CI=false`, `0`, `no` or empty keeps
+  cite-check strict; before, any non-empty value, including `false`, made it lenient. (#873, #930)
+
 ## v0.1.23 (2026-12-01)
 
 A right-paper release. `dev lit read` and cite-check could read the wrong paper and check quotes against it. They now
