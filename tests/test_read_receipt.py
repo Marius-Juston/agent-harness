@@ -306,7 +306,7 @@ def test_outside_a_repository_nothing_is_written_and_nothing_fails(tmp_path):
 
 def _cpu_seconds(data: str) -> float:
     """The CPU time (user and system) of one hook call and of the git it runs, from the kernel's account of the
-    reaped child: a run queue's wait on a loaded machine is not in it."""
+    reaped process (os.wait4): a run queue's wait on a loaded machine is not in it."""
     proc = subprocess.Popen(
         ["python3", str(SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
