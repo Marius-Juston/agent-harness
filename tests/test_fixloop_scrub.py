@@ -1,7 +1,8 @@
 """fixloop.scrubbed() on the gitleaks-ported vendor rules: a token ends where its own characters do, so any
 following character outside them leaves it cut (#778). gitleaks' trailing delimiter allowlist missed a token followed
 by `,` `)` `]` `}` `&` `/` `>` `?` or `:` (arXiv:2609.02983 §X); docs/research/_scratch/devkit-reuse-survey/scripts/
-c_scrub_terminators.py measured 44 of 80 such tokens leaking. Tokens are built from split literals so this file holds
+c_scrub_terminators.py measured 44 of 80 such tokens leaking. What comes before a token (an ANSI code, a JSON escape,
+`%3D`, `_`, a letter) and an ANSI escape inside one no longer keep it whole either (#788). Tokens are built from split literals so this file holds
 no secret-shaped string for the gitleaks pre-commit hook to flag."""
 
 from string import ascii_letters, digits
@@ -94,3 +95,100 @@ def test_no_basic_plane_character_above_ascii_keeps_a_token_whole():
     for rule, (tok, _) in RULES.items():
         leaks = [hex(i) for i in range(0x80, 0x10000) if tok in fixloop.scrubbed(f"x={tok}{chr(i)}")]
         assert not leaks, (rule, len(leaks), leaks[:5])
+
+
+# #788: what comes *before* a token. Every SECRET rule -> (a full-length synthetic token as a log line shows it, the part
+# that must not survive). The `(?<=...)` rules (URL userinfo, bearer, token) are checked through their whole line.
+_MIX = "Ab1" * 40  # a mixed-case alphanumeric run, as a random token is
+EVERY_RULE = {
+    "github-classic": ("gh" + "p_" + _MIX[:36],) * 2,
+    "github-app": ("gh" + "s_" + _MIX[:36],) * 2,
+    "github-fine-grained": ("github" + "_pat_" + _MIX[:22] + "_" + _MIX[:59],) * 2,
+    "openai-api-key": ("sk" + "-proj-" + _MIX[:48],) * 2,
+    "aws-access-key-id": ("AK" + "IA" + "Q7" * 8,) * 2,
+    "slack-bot-token": ("xo" + "xb-" + "1" * 12 + "-" + "2" * 13 + "-" + _MIX[:24],) * 2,
+    "pypi-upload-token": ("py" + "pi-AgEIcHlwaS5vcmc" + _MIX[:70],) * 2,
+    "gitlab-pat": ("gl" + "pat-" + _MIX[:20],) * 2,
+    **{rule: (tok, tok) for rule, (tok, _) in RULES.items()},
+    "private-key": (
+        "-----BEGIN RSA " + "PRIVATE KEY-----\\n" + _MIX[:64] + "\\n-----END RSA PRIVATE KEY-----",
+        _MIX[:64],
+    ),
+    "url-userinfo": ("postgres://admin:" + "pw" + _MIX[:14] + "@db.example.com/app", "pw" + _MIX[:14]),
+    "bearer": ("Authorization: Bearer " + "be" + _MIX[:38], "be" + _MIX[:38]),
+    "token": ("Authorization: token " + "to" + _MIX[:38], "to" + _MIX[:38]),
+}
+# what `gh run view --log-failed` can put right before a token: an ANSI colour code (ends in `m`), a JSON-escaped
+# newline, quote or `"`, a URL-encoded `=`, `_`, a letter and a digit; the first six are the reviewer's probe on #784
+PREFIXES = ["\x1b[31m", "\\n", "\\u0022", "%3D", "_", "a", '\\"', "0", "\x1b[1;36m\x1b[0m"]
+ANSI = ["\x1b[0m", "\x1b[31m", "\x1b[38;5;196m", "\x1b[1;4m", "\x1b[K", "\x1b]8;;https://x.example\x07", "\x1b(B"]
+
+
+def _plain(text: str) -> str:
+    for esc in ("\x1b[31m", "\x1b[1;36m", "\x1b[0m"):
+        text = text.replace(esc, "")
+    return text
+
+
+def test_the_reviewers_probe_cuts_every_rule_after_every_prefix():
+    leaks = {
+        rule: [p for p in PREFIXES if secret in fixloop.scrubbed(p + shown)]
+        for rule, (shown, secret) in EVERY_RULE.items()
+    }
+    assert leaks == {rule: [] for rule in EVERY_RULE}
+
+
+@pytest.mark.parametrize("prefix", PREFIXES, ids=ascii)
+@pytest.mark.parametrize("rule", sorted(EVERY_RULE))
+def test_a_token_after_a_word_character_or_escape_is_cut(rule, prefix):
+    shown, secret = EVERY_RULE[rule]
+    out = fixloop.scrubbed(f"x {prefix}{shown} y")
+    assert secret not in out and out == "x " + _plain(prefix) + fixloop.scrubbed(shown) + " y"
+    assert fixloop.REDACTED in out and "\x1b" not in out
+
+
+@pytest.mark.parametrize("esc", ANSI, ids=ascii)
+@pytest.mark.parametrize("rule", sorted(EVERY_RULE))
+def test_a_token_split_by_an_ansi_escape_is_cut_and_the_escape_is_not_posted(rule, esc):
+    shown, secret = EVERY_RULE[rule]
+    half = len(secret) // 2
+    line = shown.replace(secret, secret[:half] + esc + secret[half:])
+    out = fixloop.scrubbed(f"{esc}step 3: {line} done{esc}")
+    assert secret[:half] not in out and secret[half:] not in out and fixloop.REDACTED in out and "\x1b" not in out
+    assert out == fixloop.scrubbed(f"step 3: {shown} done")  # as if the escape had never been there
+
+
+def test_a_session_trailer_split_by_an_ansi_escape_is_cut():
+    line = "Claude-\x1b[1mSession\x1b[0m: " + "https://claude.ai/code/" + "session" + "_0abc"
+    assert fixloop.scrubbed(f"ok\n{line}\nok") == f"ok\n{fixloop.REDACTED}\nok"
+
+
+def test_an_unterminated_osc_escape_ends_at_its_line():
+    assert fixloop.scrubbed("FAIL \x1b]8;;https://x.example\nnext line") == "FAIL \nnext line"
+
+
+def test_ansi_escapes_are_stripped_from_ordinary_lines():
+    assert (
+        fixloop.scrubbed("\x1b[31mFAIL\x1b[0m ruff \x1b]8;;https://x.example\x07link\x1b]8;;\x07") == "FAIL ruff link"
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [  # the short forms of the three loose rules (gh*, sk-, Stripe's) keep needing a word boundary before them
+        "laughs_at_it; weighs_more; highs_and_lows",
+        "risk-assessment-review-of-the-gate-and-its-ci-checks-in-detail",
+        "flask-sqlalchemy-utils and dask-kubernetes; task-runner-v2",
+        "test_disk_test_aggregation and task_prod_deployment_steps",
+        "read_github_pat_from_env and the_github_pat_is_unset",
+        "monkeypatch.setattr(fixloop, 'scrubbed', keyerror)",
+    ],
+)
+def test_a_loose_rule_inside_an_identifier_is_not_cut(line):
+    assert fixloop.scrubbed(line) == line
+
+
+@given(st.sampled_from(sorted(EVERY_RULE)), st.characters(codec="ascii"), st.text(max_size=8))
+def test_any_ascii_character_before_a_token_leaves_it_cut(rule, before, head):
+    shown, secret = EVERY_RULE[rule]
+    assert secret not in fixloop.scrubbed(f"{head}{before}{shown} done")

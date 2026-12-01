@@ -8,7 +8,8 @@ time. Arms:
   V1       SECRET as it was when this note was written (devkit/workflow.py at 7f2ba80, copied below);
   PROPOSED V1 with a 20-character minimum after `Bearer `, plus EXTRA (the nine vendor-prefix forms and URL
            userinfo that gitleaks caught and V1 did not), self-contained so its benign count is its own;
-  HEAD     workflow.scrubbed() of the checkout this runs in (after #422 merged as PR #428, the shipped version);
+  HEAD     scrubbed() of the checkout this runs in (after #422 merged as PR #428, the shipped version; it moved
+           from devkit/workflow.py to devkit/fixloop.py later);
   gitleaks default rules.
 """
 
@@ -20,7 +21,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from devkit import workflow
+from devkit import fixloop
 
 R = random.Random(416)  # noqa: S311 - fake probe tokens, not secrets
 AN = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -99,7 +100,7 @@ def arms(binary, line):
     return {
         "V1": bool(V1.search(line)),
         "PROPOSED": bool(V1_BEARER20.search(line) or EXTRA.search(line)),
-        "HEAD": workflow.scrubbed(line) != line,
+        "HEAD": fixloop.scrubbed(line) != line,
         "gitleaks": bool(gitleaks(binary, line)),
     }
 

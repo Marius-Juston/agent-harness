@@ -31,18 +31,29 @@ NEXT_STEP = "fix each item above, run `uv run dev check`, push, and hand back"
 # `}` `&` `/` `>` `?` or `:`, as in `f(key)` or `?key=...&` (arXiv:2609.02983 §X, #778); here each ends at the first
 # character outside its own alphabet, so only the token is cut and any character after it ends it. re.ASCII: every
 # alphabet here is ASCII, and a Unicode `\w` would let a following `中` or `é` keep a token whole (and uncut).
+# No rule needs a word boundary before it (#788): `gh run view --log-failed` puts a word character right before a
+# token after an ANSI colour code (`ESC[31m`), a JSON escape (`\n`, `"`), a URL-encoded `=` (`%3D`) or `_`, and a
+# vendor prefix with its fixed length is rare enough inside prose. The three loose rules match any length, so they keep
+# the boundary for that (`laughs_at`, `risk-assessment-review`, `disk_test_aggregation` stay) and cut a token of the
+# vendor's full length after anything: GitHub's 36 (classic) or 22+59 (fine-grained) characters, an OpenAI or
+# Anthropic `sk-` key's 40+ with a capital letter (a kebab-case slug has none), Stripe's 24 to 99.
 SECRET = re.compile(
-    r"\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}|AKIA[A-Z0-9]{12,}"
+    r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}"
+    r"|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}(?![a-zA-Z0-9]))"
+    r"|(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9]{22}_)[A-Za-z0-9_]*|sk-(?=[a-z0-9_-]*[A-Z])[A-Za-z0-9_-]{40,}"
+    r"|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{24,99}(?![a-zA-Z0-9])|AKIA[A-Z0-9]{12,}"
     r"|xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*|pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}|glpat-[\w-]{20}"
     r"|AIza[\w-]{35}(?![\w-])|hf_(?i:[a-z]{34})(?![a-zA-Z])|(?i:npm_[a-z0-9]{36})(?![a-zA-Z0-9])"
-    r"|(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}(?![a-zA-Z0-9])"
-    r"|ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?(?![\w/\\=-]))"
+    r"|ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?(?![\w/\\=-])"
     r"|(?i:-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S]{64,}?KEY(?: BLOCK)?-----)"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
     r"|(?<=[Bb]earer )[A-Za-z0-9._~+/=-]{20,}|(?<=[Tt]oken )[A-Za-z0-9_]{20,}",
     re.ASCII,
 )
 REDACTED = "[redacted]"
+# An ECMA-48 escape sequence (a CSI colour or cursor code, an OSC hyperlink or title, a two-byte escape): Actions logs
+# carry them, one inside a token splits it past every SECRET rule (#788), and a PR comment cannot render them anyway.
+ANSI_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[ -/]*[0-~])")
 # A session link or trailer anywhere in a log line, looser than SESSION_LEAK (which judges a PR body): any scheme or
 # none, a subdomain, URL-encoded slashes, and a trailer behind `gh run view --log-failed`'s job/step/time prefix.
 SESSION_SCRUB = re.compile(r"claude\.ai(?:/|%2F)code(?:/|%2F)" + "session" + r"|Claude-Session[ \t]*:", re.I)
@@ -53,8 +64,9 @@ STAGE_SECONDS = re.compile(r"^(FAIL )\s*\d+(?:\.\d+)?s ")  # a stage line's seco
 def scrubbed(text: str) -> str:
     """`text` with each SECRET cut, and each line carrying a session link or a Claude-Session trailer (SESSION_SCRUB)
     replaced, before integrate posts it: a log line is not the worker's to edit once it is on a PR. Session lines go
-    whatever the repository's visibility (`repo_public` fails closed to public anyway)."""
-    lines = [REDACTED if SESSION_SCRUB.search(ln) else ln for ln in text.split("\n")]
+    whatever the repository's visibility (`repo_public` fails closed to public anyway). ANSI escapes go first, so
+    none hides a token or a trailer from either pattern."""
+    lines = [REDACTED if SESSION_SCRUB.search(ln) else ln for ln in ANSI_ESCAPE.sub("", text).split("\n")]
     return SECRET.sub(REDACTED, "\n".join(lines))
 
 
