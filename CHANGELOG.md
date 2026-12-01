@@ -4,30 +4,110 @@ Notable changes of each release (a `vX.Y.Z` tag), newest first. A project moves 
 `uvx copier update`; read the entries between its pinned tag and the new one first. v0.1.0 to v0.1.4 predate this
 file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness/releases).
 
-## Unreleased
+## v0.1.22 (2026-12-01)
+
+A settings-safety and reading-accuracy release. `copier update` no longer touches a project's
+`.claude/settings.json`: `dev setup` merges in what a release needs, including any template security deny rule the
+project lacks. A theorem's, table's or equation's number is the paper's only when its PDF prints it, and
+`dev lit read --find` checks a quote with cite-check's own matcher. `dev eval` trials run without the caller's
+GitHub and cloud credentials. `dev worktree remove` replaces `git worktree remove --force`. Section locators,
+inline math and read receipts got accuracy fixes.
 
 ### Upgrading a project
-`.claude/settings.json` is now the project's after its first render: `copier update` leaves it byte for byte. Run
-`uv run dev setup` after the update. It adds what a release needs there and prints each change, inserting only the
-new entries into the file's text: its indentation, compact arrays and `\u` escapes stay as they were. Today that is the plugin_check SessionStart entry, merged into the project's one `hooks` object, and the
-harness marketplace ref moved to the pin, and each template `permissions.deny` rule the project lacks (a project
-rendered before v0.1.3 lacks `Read(~/.config/api-keys.env)`), appended after the project's own rules, none removed or
-moved. A deny rule the project removed on purpose goes in `[tool.devkit] settings_deny_skip`: setup never re-adds it
-and doctor does not flag it ([docs/SETUP.md](docs/SETUP.md#project-settings-after-an-update)). Setup adds or changes
-nothing else, so other template changes to that file (a new allow rule, say) no longer reach an existing project.
-`uv run dev doctor` names anything setup would add. A `hooks` or `permissions` that is not the shape Claude Code
-reads is refused by setup and named by doctor and the gate. (#829, #830)
+Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. These can need
+attention:
+- **Run `uv run dev setup` after every `copier update` from now on.** `.claude/settings.json` is now the project's
+  after its first render (`_skip_if_exists`): `copier update` leaves it byte for byte, so it can no longer write a
+  second `hooks` key (#816). Setup adds what a release needs there and prints each change, inserting only the new
+  entries into the file's text: its indentation, compact arrays and `\u` escapes stay as they were. Today that is
+  the plugin_check SessionStart entry, merged into the project's one `hooks` object; the harness marketplace ref,
+  moved to the pin (so the harness-ops plugin follows to 0.1.22); and each template `permissions.deny` security rule
+  the project lacks, appended after the project's own rules, none removed or moved. A project rendered before v0.1.3
+  lacks `Read(~/.config/api-keys.env)`, for example. A deny rule the project removed on purpose goes in
+  `[tool.devkit] settings_deny_skip`: setup never re-adds it and doctor does not flag it
+  ([docs/SETUP.md](docs/SETUP.md#project-settings-after-an-update)). Setup adds or changes nothing else, so other
+  template changes to that file (a new allow rule, say) no longer reach an existing project. `uv run dev doctor`
+  names anything setup would add. A `hooks` or `permissions` that is not the shape Claude Code reads is refused by
+  setup and named by doctor and the gate. (#816, #824; #829, #830, #833)
+- **A project that updated to v0.1.21 with its own `hooks` should check `.claude/settings.json` now.** If copier
+  wrote a second top-level `hooks` key, the gate's settings check and `dev doctor` fail it: keep one `hooks` object
+  holding both the project's entries and plugin_check's (or delete the copy and let `dev setup` re-add plugin_check).
+  (#816, #824)
+- **`.claude/hooks/plugin_check.py` ships executable (mode 100755)**, as it did in v0.1.21. A project whose CI or
+  pre-commit hook allowlists executable files must add it. (#820)
+- **Theorem, table and equation numbers are now the PDF's.** `dev lit read <id> --section 'Theorem 1'` (also Thm,
+  Lemma, Proposition, Corollary, Definition, Conjecture, Assumption, Remark) resolves a statement by the number the
+  paper's PDF prints, and says which numbering it used: arXiv's HTML can number one differently (it printed Theorem
+  4.1 for a paper's Theorem 1, and a thesis copied it). Without the PDF, or when the match is not unique, the HTML's
+  number stands with a note to read `--page N` and cite the number printed there. cite-check notes a theorem
+  locator whose number differs between the HTML and the paper, and holds a Table, Eq. or Algorithm quote to the
+  LaTeX cells only when the PDF confirms the source's number; otherwise it falls back to the full-text check with a
+  note. cite-check now downloads the PDF of each paper with such a claim (its text layer is cached beside it), so
+  the first run after the update is slower and, where the PDF is unreachable (CI), prints such notes. An `Eq. N`
+  claim is rarely confirmed and usually gets the note (#889). A thesis that cites theorem numbers from arXiv HTML
+  should re-run `uv run dev cite-check` on its notes. (#851, #887)
+- **Check a quote with `dev lit read <id> --find '<quote>'`, never grep.** It matches with cite-check's own
+  normaliser (whitespace, line breaks, hyphenation, quote and dash styles, LaTeX escapes), prints the section and
+  about 200 characters of context per quote, and exits 1 when any is missing. It works with `--section`, `--source`
+  (a quote with ` | ` or ` & ` is matched against table, equation and algorithm cells) and `--page N`; repeat
+  `--find` for several quotes. The researcher and research-auditor agents now use it. (#862, #882)
+- **`dev eval` trials are isolated from the caller's credentials.** A trial runs under an allowlisted environment
+  (locale, terminal, proxies, `CLAUDE_CONFIG_DIR`, `ANTHROPIC_*`, `CLAUDE_CODE_*`) with an empty `HOME` that links
+  only `~/.claude` and `~/.claude.json`, an empty `GH_CONFIG_DIR`, a fixed git identity, and no `GH_TOKEN`,
+  `GITHUB_TOKEN`, AWS, Google, OpenAI, Hugging Face, npm, PyPI, Slack or Jira token or `SSH_AUTH_SOCK`. Its clone is
+  `--no-local`, sharing no file with the grader's repository. A scenario that needed `gh` or a cloud login inside a
+  trial no longer gets one; a Bedrock or Vertex user's trials no longer authenticate. A trial can still read or
+  write the caller's files by absolute path (#860). (#840, #863)
+- **Read receipts now log the forms agents write.** `cd <dir> && uv run dev lit read ... 2>&1 | head -60` (one
+  optional `cd`, `2>&1` and `head`/`tail`/`sed -n`/`grep` filter) logs a receipt to the `cd` target's branch; any
+  other compound line still logs nothing. (#836, #838)
+- **cite-check under CI is lenient on a paper the runner cannot read.** When every copy answers 401, 403, 451 or 202,
+  or serves under the minimum word count, a quote is a note naming each host, not a problem; outside CI it stays a
+  problem. A 429 or 5xx on a link check, after its retry, is a note naming the source in every mode. (#867, #872;
+  #817, #818, #823)
+- **Cached HTML full texts are parsed again** on first read (format 3), so the first `dev lit read` or cite-check run
+  after the update refetches them. (#849, #861)
+
+### Added
+- `dev worktree remove <path> [--dry-run]` removes a worktree whose only leftovers are ignored or untracked build
+  files (`.venv`, `.scratch`, caches). It refuses the main worktree, the caller's, a locked or mid-rebase one, one
+  another process works in, and one with a tracked change, an unignored untracked file or a commit no remote branch
+  or merged PR holds. guard_bash's `--force` and `rm` refusals name it, and integrate removes a merged branch's
+  worktree through it. (#876, #877)
+- `dev lit read <id> --find '<quote>'` (above). (#862, #882)
+- cite-check reads a quote cited to a `github.com/<o>/<r>/blob/<ref>/<path>` URL from the raw file. (#817, #823)
+- The gate prints the end of each failed test's traceback first and keeps the full log's path within the lines it
+  prints. (#753, #814)
 
 ### Fixed
 - A project that kept its own `hooks` in `.claude/settings.json` and updated to v0.1.21 could get a second top-level
   `hooks` key, not a conflict. Claude Code keeps only one of them, so either the project's hooks or the plugin_check
   hook were dropped silently. The gate's settings check and `dev doctor` now fail a JSON file that repeats a key, and
-  doctor names a file left with conflict markers instead of crashing on `.mcp.json`. (#816)
+  doctor names a file left with conflict markers instead of crashing on `.mcp.json`. (#816, #824)
 - The gate's settings check raised AttributeError on a `hooks` that was not an object of matcher-group arrays (or on
   a plugin manifest whose `hooks` names hook files), and `dev setup` said ok on one. Both now name the place. Doctor
   no longer raises on a `.mcp.json` that is not an object. Setup, doctor and the gate also name, instead of raising
   on, a settings or MCP file that is not UTF-8, nests deeper than Python reads, or holds NaN or Infinity, and setup
-  names a marketplace `source.ref` that is not a string. (#830)
+  names a marketplace `source.ref` that is not a string. (#830, #833)
+- `dev lit read --section X-A` returned IX-A: a numbered locator (3.2, A.1, IX, X-A, V-E2) now matches a heading's
+  number exactly and a name matches from the start of a word ('References' gave '2 Preferences'). Plural locators
+  ('Tables 2 and 4', 'Figs. 2-3') and `§V-E2` are read; an unnumbered heading in an old cache record belongs to the
+  numbered section before it; '5 .5' no longer merges into one number. cite-check had dropped a claim's earlier
+  quotes when a later quote held a parenthesis. (#800, #759, #743, #736, #780, #828)
+- `dev lit read`'s HTML lost the prose inside an unclosed `<math>` until its parent closed; a `<math>` now drops only
+  its MathML tokens. (#849, #861)
+- Under CI, cite-check failed a quote whose full text the runner was refused (403) or got empty. (#867, #872)
+- `[tool.devkit]` caps and slots accepted `'00'` and `'007'`; only canonical decimals are read now. (#871, #872)
+- A property test of plugin_check failed in a fresh clone's cold Hypothesis cache; `missing()` is now pure and the
+  test suite warms Hypothesis's Unicode tables first. (#753, #814)
+- Wall-clock tests failed the gate when the machine's load average passed its core count; they time CPU now, with
+  the same bounds. (#848, #870)
+
+### Research
+- `reading-due-diligence.md` §4.4.2 scores the per-paper extraction card pilot: it met the bar by its letter (17 of
+  18 plants at Blocking) at 7.0x the cost, with both false alarms from card omissions, so cards are not adopted for
+  recommendation-driving claims. (#728, #815)
+- `agent-harness.md` §7 "Theorem numbers" records the PDF-confirmed numbering design. (#851, #887)
 
 ## v0.1.21 (2026-11-30)
 
