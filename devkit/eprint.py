@@ -12,7 +12,8 @@ MAX_MEMBERS members, MAX_TEX bytes per .tex file, MAX_TEXT bytes in all). Commen
 counters as LaTeX sets them: one per float `\\caption` (a subfloat's does not count), one per numbered line of an
 equation environment, `\\numberwithin` a section; a class that numbers otherwise can be off, so cite-check takes a
 locator the source lacks as a note, never a problem. Nor is that numbering taken on trust (#851): an environment is
-the paper's Table 2 or Eq. 3 only when the paper's PDF prints it so (unprinted), else cite-check falls back alike.
+the paper's Table 2 or Eq. 3 only when the paper's PDF prints it so (unprinted; an equation's label in devkit.printed),
+else cite-check falls back alike.
 """
 
 import contextlib
@@ -222,10 +223,43 @@ class Env:
     latex: str  # as written, comments dropped
     rows: list[list[str]]  # each row's cells as plain text (the caption is a row of one cell); equations: a line each
     section: int  # index of the section it sits in
+    # an equation's: per number, the index of the row that carries it; [] when its rows are not its own (subequations)
+    at: list[int] = dataclasses.field(default_factory=list)
 
     def name(self) -> str:
         nums = ", ".join(self.numbers) or "unnumbered"
         return f"{self.kind} {nums}" + (f" [{', '.join(self.labels)}]" if self.labels else "")
+
+    def numbered(self, locator: str) -> "Env | None":
+        """An equation narrowed to the one row carrying the number `locator` names ('Eq. 2', or the \\label key of a
+        one-number equation); None when no one row carries it. Any other environment is itself. Which number a
+        \\nonumber row belongs to is not guessed (#889: layouts differ), so it is in no number's rows."""
+        if self.kind != "Eq.":
+            return self
+        k = self._index(locator)
+        return None if k is None else dataclasses.replace(self, numbers=[self.numbers[k]], rows=[self.rows[self.at[k]]],
+                                                          at=[0])  # fmt: skip
+
+    def around(self, locator: str) -> "Env | None":
+        """An equation's row carrying the number `locator` names, with the unnumbered rows next to it on either side,
+        as one row: what a quote of a display that a \\nonumber row continues can fit (#889). None as numbered."""
+        k = self._index(locator) if self.kind == "Eq." else None
+        if k is None:
+            return None
+        lo = hi = self.at[k]
+        while lo > 0 and lo - 1 not in self.at:
+            lo -= 1
+        while hi + 1 < len(self.rows) and hi + 1 not in self.at:
+            hi += 1
+        row = [" ".join(r[0] for r in self.rows[lo : hi + 1] if r)]
+        return dataclasses.replace(self, numbers=[self.numbers[k]], rows=[row], at=[0])
+
+    def _index(self, locator: str) -> int | None:
+        m = ENV_LOCATOR.match(locator.strip())
+        number = m.group(2) if m else self.numbers[0] if len(self.numbers) == 1 else ""
+        if self.numbers.count(number) != 1 or len(self.at) != len(self.numbers):
+            return None
+        return self.numbers.index(number)
 
 
 @dataclasses.dataclass
@@ -434,7 +468,7 @@ class _Walk:
 
     def equation(self, n, per_line: bool) -> None:
         lines = _split(n.nodelist, lambda x: _is_macro(x, "\\")) if per_line else [n.nodelist]
-        numbers, labels, rows = [], [], []
+        numbers, labels, rows, at = [], [], [], []
         for line in lines:
             text = self.text([x for x in line if not _is_special(x, "&")])
             if not text:
@@ -445,9 +479,10 @@ class _Walk:
                 numbers.append(self.text(tag.nodeargd.argnlist[-1:]).strip("()"))
             elif not any(_is_macro(x, "nonumber") or _is_macro(x, "notag") for x in line):
                 numbers.append(self.equation_number())
+            at += [len(rows) - 1] * (len(numbers) - len(at))
             labels += self.labels(line)
         if numbers:
-            self.envs.append(Env("Eq.", numbers, labels, "", self.latex(n), rows, len(self.heads)))
+            self.envs.append(Env("Eq.", numbers, labels, "", self.latex(n), rows, len(self.heads), at))
 
     def table_rows(self, nodes: list) -> list[list[str]]:
         rows: list[list[str]] = []
@@ -661,20 +696,16 @@ def _escape(s: str) -> str:
 def unprinted(src: Source, env: Env, locator: str) -> str:
     """Why the paper's PDF does not confirm that `env` is what `locator` names, '' when it does (#851). A float: its
     printed heading ('Table 2', 'Fig. 2') before its caption's opening words, which no other caption of its kind
-    shares, and no other caption printed under that number; an equation: its label '(3)' ending the one printed line
-    that holds its whole text and no other equation's. The source's own numbering is a reading of LaTeX that a
-    class, a .sty or a conditional can change, so it never decides alone."""
+    shares, and no other caption printed under that number. An equation's printed label line is matched symbol by
+    symbol in devkit.printed.unprinted (#889), which cite-check calls; here it is never confirmed. The source's own
+    numbering is a reading of LaTeX that a class, a .sty or a conditional can change, so it never decides alone."""
     if src.printed is None:
         return src.no_pdf
+    if env.kind == "Eq.":
+        return "an equation's label is confirmed only by devkit.printed.unprinted"
     m = ENV_LOCATOR.match(locator.strip())
     number = (m.group(2) if m else env.numbers[0] if len(env.numbers) == 1 else "").upper()
     alike = [e for e in src.envs if e.kind == env.kind and e is not env]
-    if env.kind == "Eq.":
-        rows = [r[0] for r in env.rows if r]
-        others = [r[0] for e in alike for r in e.rows if r]
-        if number and any(src.printed.labelled(number, r, others + [x for x in rows if x != r]) for r in rows):
-            return ""
-        return f"{src.printed.url} prints no one line labelled ({number}) that holds this equation whole"
     printed = _printed_as(src, env, alike)
     if printed == {number} and not any(number in _printed_as(src, e, [x for x in alike if x is not e] + [env])
                                        for e in alike):  # fmt: skip
