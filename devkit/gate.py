@@ -9,7 +9,8 @@
   recorded_pass is the one test of a recorded pass, for this cache and for `dev pr` alike.
 - The first line names the worktree, interpreter and devkit the gate runs; a devkit from elsewhere is a warning.
 - Each stage prints one line with its wall time; a failing stage prints at most FAIL_LINES of its output and saves the rest in a log of
-  its own: worktrees share the state dir, so nothing a run writes there is named by stage and time alone.
+  its own: worktrees share the state dir, so nothing a run writes there is named by stage and time alone. A failing
+  test stage's lines start with the end of each failed test's traceback (#753), since its output ends in summaries.
 - A pytest run that passed nothing fails (nothing collected, everything skipped or deselected): it is not a pass.
 - The [tests] floors of ratchets.toml hold the run to a passed-test count and a line coverage; diff coverage is
   printed, never gated (docs/research/test-floors-and-coverage.md).
@@ -118,6 +119,29 @@ def junit_tests(junit: Path) -> dict[str, list] | None:
     return tests
 
 
+TRACEBACK_LINES = 20  # of one failed test's traceback, at most its last this many: the exception and where it rose
+
+
+def failed_tracebacks(junit: Path, budget: int) -> list[str]:
+    """The end of each failed or errored test's traceback in a JUnit report, in at most `budget` lines (shared among
+    the failures). A failing stage keeps only its output's last lines, which pytest fills with the warnings summary
+    and the coverage report: integrate's log of a flaky failure held neither the exception nor its test (#753)."""
+    try:
+        cases = ElementTree.parse(junit).getroot().iter("testcase")  # noqa: S314 - the gate's own pytest wrote it
+        bad = [(c, x) for c in cases for x in c if x.tag in ("failure", "error")]
+    except (OSError, ElementTree.ParseError):
+        return []
+    each = max(3, min(TRACEBACK_LINES, budget // max(len(bad), 1) - 1))
+    out: list[str] = []
+    for case, x in bad:
+        lines = (x.text or x.get("message") or "").rstrip().splitlines()[-each:]
+        block = [f"{case.get('classname', '')}::{case.get('name', '')} ({x.tag}), its traceback's end:".lstrip(":")]
+        if len(out) + len(block) + len(lines) > budget:
+            break
+        out += block + [f"  {line}" for line in lines]
+    return out
+
+
 def record_history(junit: Path, history: Path, at: int, keep: int = HISTORY_RUNS) -> None:
     """Append one run (`at`, and per test id its outcome and seconds) from a JUnit report to a JSON-lines history,
     keeping the last `keep` runs. An unreadable report records nothing: the history is evidence, never a gate."""
@@ -198,6 +222,7 @@ def _run(
     history: Path | None = None,
 ) -> Ran:
     ran = PytestRan(name, allow_empty=allow_empty) if "pytest" in cmd else Ran(name, allow_empty=allow_empty)
+    tracebacks: list[str] = []
     with tempfile.TemporaryDirectory(prefix="gate-junit-") as tmp:
         junit = Path(tmp) / "junit.xml"
         full = [*cmd, f"--junitxml={junit}"] if "pytest" in cmd else cmd
@@ -208,6 +233,8 @@ def _run(
             ran.tests = junit_tests(junit)
             if history is not None and ran.tests is not None:
                 append_run(history, {"at": int(HISTORY_CLOCK()), "tests": ran.tests})
+            if out.returncode != 0:
+                tracebacks = failed_tracebacks(junit, FAIL_LINES - 11)
         else:
             ran.checked = len(checks.tracked("*.py")) if checked is None else checked
     text = (out.stdout + out.stderr).strip()
@@ -218,7 +245,10 @@ def _run(
     elif out.returncode != 0:
         log = save_log(name.split()[0], text)
         lines = text.splitlines()
-        ran.problems += lines[-FAIL_LINES:] + ([f"(full output: {log})"] if len(lines) > FAIL_LINES else [])
+        if len(lines) <= FAIL_LINES:
+            ran.problems += lines
+        else:  # the failed tests' tracebacks, the output's end and the full log's path: FAIL_LINES lines, all printed
+            ran.problems += [*tracebacks, *lines[-(FAIL_LINES - 1 - len(tracebacks)) :], f"(full output: {log})"]
     return ran
 
 

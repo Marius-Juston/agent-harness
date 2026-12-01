@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from unittest import mock
 
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -137,24 +136,55 @@ JSON = st.recursive(
 RECORD = (
     st.fixed_dictionaries(
         {},
-        optional={"scope": st.sampled_from(["user", "project", "local"]) | JSON, "projectPath": st.just("/p") | JSON},
+        optional={
+            "scope": st.sampled_from(["user", "project", "local"]) | JSON,
+            "projectPath": st.sampled_from(["/p", "/wt"]) | JSON,
+        },
     )
     | JSON
 )
 RECORDS = st.dictionaries(st.sampled_from([PLUGIN, "x@y"]), st.lists(RECORD, max_size=3) | JSON, max_size=2)
+PROPERTY = "test_missing_never_raises_and_names_exactly_the_enabled_plugins_without_a_loading_record"
 
 
-@example(installed={"plugins": {PLUGIN: [{"projectPath": [1]}]}})  # these two once raised
-@example(installed={"plugins": {PLUGIN: True}})
-@given(installed=st.dictionaries(st.sampled_from(["plugins", "version"]), RECORDS | JSON, max_size=2))
-def test_missing_never_raises_and_names_exactly_the_enabled_plugins_without_a_loading_record(installed):
-    with (
-        mock.patch.object(check, "enabled", return_value=[PLUGIN, "x@y"]),
-        mock.patch.object(check, "checkouts", return_value={"/p"}),
-    ):
-        found = check.missing(Path("/p"), installed)
+@example(installed={"plugins": {PLUGIN: [{"projectPath": [1]}]}}, here={"/p"})  # these two once raised
+@example(installed={"plugins": {PLUGIN: True}}, here={"/p"})
+@given(
+    installed=st.dictionaries(st.sampled_from(["plugins", "version"]), RECORDS | JSON, max_size=2),
+    here=st.sets(st.sampled_from(["/p", "/wt"])),
+)
+def test_missing_never_raises_and_names_exactly_the_enabled_plugins_without_a_loading_record(installed, here):
+    """missing() is pure (#753): the enabled plugins and the checkouts are arguments, so neither this machine's
+    settings nor its live worktree list is an input of the property."""
+    found = check.missing(installed, [PLUGIN, "x@y"], here)
     records = installed.get("plugins") if isinstance(installed.get("plugins"), dict) else {}
     for plugin in (PLUGIN, "x@y"):
         listed = records.get(plugin) if isinstance(records.get(plugin), list) else []
-        loads = any(isinstance(r, dict) and (r.get("scope") == "user" or r.get("projectPath") == "/p") for r in listed)
+        loads = any(
+            isinstance(r, dict)
+            and (r.get("scope") == "user" or (isinstance(p := r.get("projectPath"), str) and p in here))
+            for r in listed
+        )
         assert (plugin in found) is not loads
+
+
+def test_the_property_passes_in_a_fresh_clone_whose_hypothesis_cache_is_cold(tmp_path):
+    """#753: integrate gates a fresh clone, which has no .hypothesis/. Hypothesis then builds its Unicode tables (the
+    utf-8 codec's and the category map, 0.5-0.8 s) inside a process's first text() draw, and HealthCheck.too_slow
+    counted that against the property above (1 s for its first draws): it failed when it was the first test on its
+    xdist worker to draw text. This run starts cold, and a plugin makes the first build of the codec table take 1.5 s
+    (a loaded machine under coverage) so the outcome does not hang on this machine's speed: tests/conftest.py must
+    build the tables before any test draws."""
+    cold = tmp_path / "cold"
+    (tmp_path / "slow_tables.py").write_text(
+        "import functools\nimport time\n\nfrom hypothesis.internal import charmap\n\nbuild = charmap.intervals_from_codec"
+        "\n\n\n@functools.cache\ndef slow(codec):\n    time.sleep(1.5)\n    return build(codec)\n\n\n"
+        "charmap.intervals_from_codec = slow\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COV_CORE", "PYTEST_XDIST", "HYPOTHESIS"))}
+    env |= {"HYPOTHESIS_STORAGE_DIRECTORY": str(cold), "PYTHONPATH": str(tmp_path)}
+    node = f"{Path(__file__).relative_to(ROOT)}::{PROPERTY}"
+    cmd = [sys.executable, "-m", "pytest", node, "-p", "slow_tables", "-p", "no:xdist"]
+    done = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=180, check=False)
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-2000:]
+    assert (cold / "unicode_data").is_dir()  # it started without the tables and built them
