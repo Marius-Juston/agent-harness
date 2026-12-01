@@ -144,10 +144,13 @@ def build() -> Parser:
     s.add_argument(
         "--resume", action="store_true", help="per worktree with commits or edits: issue, PR, review, prompt"
     )
-    s = sub.add_parser("worktree", help="local branches: prune those of merged or superseded PRs")
+    s = sub.add_parser("worktree", help="remove a worktree safely; prune branches of merged or superseded PRs")
     ws = s.add_subparsers(dest="sub", required=True, metavar="<sub>")
-    x = ws.add_parser("prune", help="delete local branches whose merged or closed PR's head contains their tip")
+    x = ws.add_parser("prune", help="delete local branches (and clean worktrees) a merged or closed PR's head contains")
     x.add_argument("--dry-run", action="store_true", help="only list what would be deleted and what is kept, and why")
+    x = ws.add_parser("remove", help="remove a worktree whose only leftovers are gitignored; else name what is unsaved")
+    x.add_argument("path")
+    x.add_argument("--dry-run", action="store_true", help="only say whether it would be removed, and why not")
     s = sub.add_parser("check", help="the gate: drift checks, budgets, lint, tests (one per machine; cached per tree)")
     s.add_argument("--full", action="store_true", help="include slow tests")
     s.add_argument("--no-cache", action="store_true")
@@ -640,6 +643,10 @@ def run(a: argparse.Namespace) -> int:
             print(handoff.refresh())
         case "status":
             print(workflow.status(a.json, a.resume))
+        case "worktree" if a.sub == "remove":
+            removed, lines = branches.remove_worktree(a.path, a.dry_run)
+            print("\n".join(lines))
+            return 0 if removed else 1
         case "worktree":
             print("\n".join(branches.prune_branches(a.dry_run)) or "no local branches of merged or closed PRs")
         case "check":
