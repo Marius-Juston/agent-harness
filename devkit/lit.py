@@ -502,7 +502,8 @@ OA_GET_SELECT = (
     "authorships,open_access,best_oa_location"
 )
 OA_BATCH = 50  # ids per OpenAlex OR-filter call (its documented cap is 100 values)
-ARXIV_ID = re.compile(r"^(?:arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?$", re.I)
+# group 1: the id as given, with its version when pinned (a full text, an e-print: #701); group 2: the paper's bare id
+ARXIV_ID = re.compile(r"^(?:arxiv:)?((\d{4}\.\d{4,5})(?:v\d+)?)$", re.I)
 DOI_ID = re.compile(r"^(?:doi:|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/\S+)$", re.I)
 
 
@@ -512,7 +513,7 @@ def get_urls(ident: str) -> list[tuple[str, str]]:
     s2_fields = S2_GET_FIELDS
     oa_sel = OA_GET_SELECT
     if m := ARXIV_ID.match(ident):
-        aid = m.group(1)
+        aid = m.group(2)
         return [
             ("s2", f"https://api.semanticscholar.org/graph/v1/paper/ARXIV:{aid}?{s2_fields}"),
             ("arxiv", f"https://export.arxiv.org/api/query?id_list={aid}"),
@@ -657,7 +658,7 @@ def chase_target(ident: str) -> str:
     if re.fullmatch(r"W\d+", ident, flags=re.I):
         return ident.upper()
     if m := ARXIV_ID.match(ident):
-        return "10.48550/arXiv." + m.group(1)
+        return "10.48550/arXiv." + m.group(2)
     if m := DOI_ID.match(ident):
         return m.group(1)
     raise ValueError(f"refs and cited-by need a DOI, arXiv id or OpenAlex W-id, not {ident!r}")
@@ -672,6 +673,7 @@ class Client:
     sleep: Callable[[float], None] = time.sleep
     env: dict[str, str] = field(default_factory=lambda: dict(os.environ))
     rng: random.Random = field(default_factory=random.Random)
+    resolve: netsafe.Resolve = netsafe.addresses  # host -> addresses, to refuse a copy on a private host (#746)
     # Another tool's sources (dev reuse) share this cache, buckets and backoff with their own rates, keys and auth.
     rates: dict[str, tuple[float, float]] = field(default_factory=lambda: RATES)
     keys: dict[str, str] = field(default_factory=lambda: KEYS)
@@ -924,13 +926,14 @@ class Client:
         return papers, [f"{len(papers)} of {count} {CHASE[direction][1]} of {target}, most cited first"]
 
     def full_text(self, ident: str) -> tuple[fulltext.FullText | None, str]:
-        """(the paper's full text as sections, or None and why there is none) for an arXiv id, a DOI, or a W-id or S2 id
-        (whose record without either is matched by exact title to an OpenAlex work with one, #706): arXiv's HTML, else
-        its PDF; for another DOI Europe PMC's PMC copy (JATS XML), the open-access link `get` prints, then the other
-        locators' copies (_candidates); a short landing page's meta tags are followed once (oa.read_copy). The parsed
-        text, and a definite 'none' (no open-access copy, 404, 403), is cached CACHE_DAYS beside the responses, apart
-        for each set of locator keys (a 'none' found without one, or by an older oa.READER, is asked again). Raises
-        SourceError when the answer was transient (retry later)."""
+        """(the paper's full text as sections, or None and why there is none) for an arXiv id (one pinned to a version,
+        `<id>v3`, reads that version's copy and caches it apart: #701), a DOI, or a W-id or S2 id (whose record without
+        either is matched by exact title to an OpenAlex work with one, #706): arXiv's HTML, else its PDF; for another DOI
+        Europe PMC's PMC copy (JATS XML), the open-access link `get` prints, then the other locators' copies
+        (_candidates); a short landing page's meta tags are followed once (oa.read_copy). The parsed text, and a
+        definite 'none' (no open-access copy, 404, 403), is cached CACHE_DAYS beside the responses, apart for each set
+        of locator keys (a 'none' found without one, or by an older oa.READER, is asked again). Raises SourceError when
+        the answer was transient (retry later)."""
         key = (m.group(1) if (m := ARXIV_ID.match(ident)) else _arxiv_from_doi(ident)) or ident.lower()
         key += "".join(f"|{name}" for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if self.env.get(name))
         path = self.dir / "fulltext" / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".json")
@@ -973,7 +976,7 @@ class Client:
                 for src, url, text in links:
                     if url not in seen:
                         seen.add(url)
-                        ft, why, more = oa.read_copy(self._fetch_bytes, src, url, text)
+                        ft, why, more = oa.read_copy(self._fetch_bytes, src, url, text, self._refused)
                         if ft:
                             return ft, ""
                         tried.append(why)
@@ -982,6 +985,12 @@ class Client:
         if transient:  # a locator that may know a copy did not answer: retry later rather than cache 'none'
             raise SourceError("; ".join(tried + transient))
         return None, "; ".join(tried) or "no open-access copy"
+
+    def _refused(self, url: str) -> str | None:
+        """Why netsafe refuses `url`, but not for a name that resolves to nothing: it may resolve later, so it goes on
+        to the fetch, which refuses it too (status 0) and _fetch_bytes counts as transient: no 'none' is cached."""
+        why = netsafe.refused(url, self.resolve)
+        return None if why == netsafe.NO_ADDRESS else why
 
     def _by_title(self, paper: Paper, transient: list[str]) -> Paper:
         """`paper` filled from an OpenAlex work of exactly its title that has a DOI or an arXiv id, when one exists."""
