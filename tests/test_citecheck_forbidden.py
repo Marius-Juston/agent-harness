@@ -108,8 +108,8 @@ LABEL = st.from_regex(r"[a-z0-9]([a-z0-9-]{0,10}[a-z0-9])?", fullmatch=True)
 def test_forbidden_judges_the_host_urllib_connects_to(label, host, spelling):
     """Whatever the spelling, forbidden() is set exactly when the connection's host is listed or under one."""
     url = f"https://{spellings(f'{label}.{host}')[spelling]}/x"
-    canonical = netsafe._connect_host(url)
-    assume(canonical is not None)
+    canonical = netsafe._connect_host(url) or ""
+    assume(canonical)
     listed = any(canonical == h or canonical.endswith("." + h) for h in netsafe.NO_AUTOMATED)
     assert listed and netsafe.forbidden(url) is not None
     assert netsafe.forbidden(f"https://{host}.{label}.example/x") is None
