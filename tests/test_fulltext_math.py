@@ -131,7 +131,7 @@ TOKEN = st.builds(
     st.sampled_from(["mi", "mn", "mo", "mtext"]),
     st.text(alphabet="xyzQ019+=<&", min_size=1, max_size=3).map(lambda s: s.replace("&", "&amp;").replace("<", "&lt;")),
 )
-# MathML as LaTeXML writes it: tokens nested in mrow/msup/semantics, with self-closed and annotation children
+# MathML as LaTeXML writes it: tokens nested in mrow/msup/semantics, with self-closed and annotation elements inside
 MATHML = st.recursive(
     TOKEN
     | st.sampled_from(
