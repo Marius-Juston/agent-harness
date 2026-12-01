@@ -45,6 +45,17 @@ class Clock:
         self.t += s
 
 
+def public(host: str) -> list[str]:
+    """A resolver that puts every host at one public address, so a test with scripted answers does no DNS (#746)."""
+    return ["93.184.215.14"]
+
+
+@pytest.fixture
+def private_hosts_ok(monkeypatch):
+    """The opt-in for a test that serves on 127.0.0.1: netsafe refuses private hosts otherwise (#746)."""
+    monkeypatch.setattr(netsafe, "PRIVATE_HOSTS_OK", True)
+
+
 OA = "https://api.openalex.org/"
 S2 = "https://api.semanticscholar.org/"
 CR = "https://api.crossref.org/"
@@ -173,10 +184,11 @@ def _fetch_one(args):
         return new, wait
 
     lit.take = logged_take
+    netsafe.PRIVATE_HOSTS_OK = True  # the test's own server, on 127.0.0.1
     lit.Client(Path(d), env={}, clock=time.monotonic).fetch("test", url)
 
 
-def test_20_processes_against_a_fake_server_never_exceed_the_rate(tmp_path):
+def test_20_processes_against_a_fake_server_never_exceed_the_rate(tmp_path, private_hosts_ok):
     """20 separate processes, one call each, against a local fake server at 20/s burst 2: the tokens they are
     granted never exceed burst + rate x window in any window. The check is on the bucket's own grant times (a
     system-wide monotonic clock read under the lock), not on arrival times, so CPU scheduling cannot break it."""
@@ -592,7 +604,7 @@ def test_cli_search_passes_also(monkeypatch):
     assert seen == [("spaced repetition", ("distributed practice", "spacing effect"))]
 
 
-def test_fallback_against_a_local_fake_server(tmp_path):
+def test_fallback_against_a_local_fake_server(tmp_path, private_hosts_ok):
     """Over real HTTP: OpenAlex and S2 answer 429 with a day-long Retry-After, Crossref is down, Europe PMC and arXiv
     answer. The search returns Europe PMC's and arXiv's papers and says which sources answered."""
     atom = (
@@ -944,13 +956,13 @@ def test_a_group_readable_file_is_refused_by_read_secrets(tmp_path):
 
 
 @pytest.mark.parametrize("key", ["fake-\u043a\u043b\u044e\u0447-s2", "fake-s2\r\nX-Evil: 1"])
-def test_a_key_urllib_cannot_send_is_a_source_error_that_names_no_key(key):
+def test_a_key_urllib_cannot_send_is_a_source_error_that_names_no_key(key, private_hosts_ok):
     with pytest.raises(lit.SourceError) as exc:
         lit.http_get("http://127.0.0.1:9/x", {"x-api-key": key})
     assert "non-ASCII" in str(exc.value) and key not in str(exc.value) and exc.value.__cause__ is None
 
 
-def test_a_bad_key_is_a_note_naming_the_source_not_the_key(tmp_path):
+def test_a_bad_key_is_a_note_naming_the_source_not_the_key(tmp_path, private_hosts_ok):
     def get(url, headers):
         return lit.http_get("http://127.0.0.1:9/x", headers)
 
@@ -962,7 +974,7 @@ def test_a_bad_key_is_a_note_naming_the_source_not_the_key(tmp_path):
 
 def _redirect(src: str, dst: str):
     req = urllib.request.Request(src, headers={"x-api-key": "fake-s2", "User-Agent": "ua"})  # noqa: S310 - never opened
-    return lit.KeepKeysOnHost().redirect_request(req, None, 302, "Found", {}, dst)
+    return lit.KeepKeysOnHost(public).redirect_request(req, None, 302, "Found", {}, dst)
 
 
 def test_the_key_header_does_not_follow_a_redirect_to_another_host():
@@ -973,7 +985,7 @@ def test_the_key_header_does_not_follow_a_redirect_to_another_host():
     assert same.get_header("X-api-key") == "fake-s2"
 
 
-def test_the_key_header_is_dropped_on_a_live_cross_host_redirect():
+def test_the_key_header_is_dropped_on_a_live_cross_host_redirect(private_hosts_ok):
     """Two local servers: A redirects to B (another host:port); B records the headers it got."""
     seen: list[dict] = []
 
@@ -1047,7 +1059,7 @@ def test_no_key_leaks_on_error_paths(tmp_path, monkeypatch, capsys, answers):
 # ---- shared helpers in devkit.netsafe, used by lit and citecheck (#139) ----
 
 
-def test_http_get_caps_the_body_and_sends_ua_and_headers():
+def test_http_get_caps_the_body_and_sends_ua_and_headers(private_hosts_ok):
     seen: list[dict] = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -1354,7 +1366,7 @@ def test_refs_with_no_reference_list_says_why_and_where_else_to_look(tmp_path):
     assert "note: OpenAlex lists no references for W4399795583" in lit.render(papers, notes)
 
 
-def test_dev_lit_refs_and_cited_by_over_a_local_fake_server(tmp_path, monkeypatch, capsys):
+def test_dev_lit_refs_and_cited_by_over_a_local_fake_server(tmp_path, monkeypatch, capsys, private_hosts_ok):
     """Over real HTTP: `dev lit refs` and `dev lit cited-by` print the compact lines `lit search` prints."""
     from devkit import cli
 
@@ -1425,7 +1437,9 @@ def locator_client(tmp_path, answers: dict, env: dict | None = None):
         return status, hdrs, body.encode()
 
     clock = Clock()
-    c = lit.Client(tmp_path, get=answer, get_bytes=answer_bytes, clock=clock, sleep=clock.sleep, env=env or {})
+    c = lit.Client(
+        tmp_path, get=answer, get_bytes=answer_bytes, clock=clock, sleep=clock.sleep, env=env or {}, resolve=public
+    )
     return c, calls, clock
 
 
@@ -1567,7 +1581,7 @@ def test_the_secrets_file_may_hold_the_core_key_and_contact_email(tmp_path):
     assert problem == "" and out[oa.CORE_KEY_ENV] == "fake-core" and out[oa.CONTACT_ENV] == "team@example.org"
 
 
-def test_unpaywall_through_a_local_http_server(tmp_path):
+def test_unpaywall_through_a_local_http_server(tmp_path, private_hosts_ok):
     """The chain over real HTTP: OpenAlex names no copy, Unpaywall names a PDF on a host of its own, it is read."""
     from tests.test_fulltext import PDF_LINES, pdf_bytes
 

@@ -1,0 +1,13 @@
+TICK - direct scoring: 5.8 points exact agreement
+checklist in the prompt but not answered item by item (check-then-score): 2.3 points, 40% of TICK's gain
+unpaired N per arm for |z| >= 1.96 at this difference: 569
+Command-R+ Overall      STICK +3.8  Self-Refine -8.3
+Command-R+ Reasoning    STICK +7.8  Self-Refine +0.8
+Command-R+ Instructions STICK +6.2  Self-Refine -9.1
+Command-R+ Language     STICK -0.5  Self-Refine -10.8
+GPT-4o     Overall      STICK +0.8  Self-Refine -8.3
+GPT-4o     Reasoning    STICK +0.0  Self-Refine -0.6
+GPT-4o     Instructions STICK +2.9  Self-Refine -10.5
+GPT-4o     Language     STICK -0.5  Self-Refine +0.5
+best-of-8 InFoBench STICK - greedy: +5.1 points DRFR
+best-of-8 WildBench STICK - greedy: +6.3 WB-Score
