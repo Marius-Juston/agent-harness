@@ -91,7 +91,6 @@ KEEP_ENV = (
     "LOGNAME",
     "SHELL",
     "CLAUDECODE",
-    "CLAUDE_CONFIG_DIR",
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "NO_PROXY",
@@ -103,7 +102,12 @@ KEEP_ENV = (
     "NODE_EXTRA_CA_CERTS",
 )
 KEEP_PREFIXES = ("LC_", "ANTHROPIC_", "CLAUDE_CODE_")
-CLAUDE_STATE = (".claude", ".claude.json")  # linked into a trial's empty HOME: Claude Code's login, settings, plugins
+# Copied (never linked) into a trial's own Claude Code config directory (_home): its user settings, instructions,
+# agents, skills, plugins and login. Not .claude.json, whose mcpServers carry their tokens.
+CLAUDE_COPY = ("settings.json", "CLAUDE.md", "rules", "agents", "skills", "commands", "plugins", ".credentials.json")
+LOGIN_KEYS = (
+    "oauthAccount",
+)  # of .claude.json; without it a trial's feature-gated built-in agents differ (live, #840)
 # --compare gives a verdict only from this size up (harness-efficiency.md §10).
 MIN_SCENARIOS, MIN_TRIALS = 10, 3
 
@@ -174,6 +178,7 @@ def command(sc: dict, repo: Path, model: str = "", effort: str = "") -> tuple[li
         str(sc.get("max_turns", 15)),
         "--permission-mode",
         "acceptEdits",
+        "--strict-mcp-config",  # no MCP server: user and project ones carry their own tokens (#840)
     ]
     if sc.get("plugin_dir"):
         cmd += ["--plugin-dir", str(repo / sc["plugin_dir"])]
@@ -189,7 +194,9 @@ def command(sc: dict, repo: Path, model: str = "", effort: str = "") -> tuple[li
 
 def trial_env(base: dict[str, str], arm_env: dict[str, str]) -> dict[str, str]:
     """`base` without the model and effort variables of ARM_ENV and the credentials of CREDENTIAL_ENV, plus the ones
-    the arm sets."""
+    the arm sets. The research auditor runs under it: CREDENTIAL_ENV is a list of exact names and HOME stays the
+    caller's, so other tokens (GITLAB_TOKEN, NETRC, ...) and gh's login under HOME still reach it. That holds because
+    its tools (WebFetch, `dev lit get`) run no code it writes; a `dev eval` trial gets isolated_env instead."""
     return {**{k: v for k, v in base.items() if k not in ARM_ENV + CREDENTIAL_ENV}, **arm_env}
 
 
@@ -218,6 +225,7 @@ def isolated_env(base: dict[str, str], arm_env: dict[str, str], home: Path, grad
         "PATH": os.pathsep.join(path),
         "HOME": str(home),
         "GH_CONFIG_DIR": str(home / ".config" / "gh"),
+        "CLAUDE_CONFIG_DIR": str(home / ".claude"),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
         "DISABLE_AUTOUPDATER": "1",
@@ -225,13 +233,31 @@ def isolated_env(base: dict[str, str], arm_env: dict[str, str], home: Path, grad
     }
 
 
-def _home(home: Path, caller: Path) -> Path:
-    """An empty HOME for a trial with an empty gh config directory, and only Claude Code's own state linked in from
-    the `caller`'s HOME, so the trial runs logged in and under the user settings fingerprint() hashes."""
+def _home(home: Path, claude_dir: Path) -> Path:
+    """An empty HOME for a trial: an empty gh config directory and the trial's own Claude Code config directory,
+    holding copies of CLAUDE_COPY from the caller's `claude_dir`, so the trial runs logged in under the user settings
+    fingerprint() hashes, and nothing it writes there reaches the caller's (#840). Symlinks are copied as their targets,
+    and the caller's path in settings.json and plugins/*.json (plugin install paths) becomes the copy's. Of the
+    caller's .claude.json (in `claude_dir`, else beside it) only LOGIN_KEYS are kept: not its mcpServers and tokens."""
     (home / ".config" / "gh").mkdir(parents=True)
-    for name in CLAUDE_STATE:
-        if (caller / name).exists():
-            (home / name).symlink_to(caller / name)
+    own = home / ".claude"
+    own.mkdir()
+    for name in CLAUDE_COPY:
+        src = claude_dir / name
+        if src.is_dir():
+            shutil.copytree(src, own / name, ignore_dangling_symlinks=True)
+        elif src.is_file():
+            shutil.copy2(src, own / name)
+    for f in [own / "settings.json", *(own / "plugins").glob("*.json")]:
+        if f.is_file():
+            f.write_text(f.read_text().replace(str(claude_dir), str(own)))
+    config = next((p for p in (claude_dir / ".claude.json", claude_dir.parent / ".claude.json") if p.is_file()), None)
+    try:
+        data = json.loads(config.read_text()) if config else {}
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    (own / ".claude.json").write_text(json.dumps({k: data[k] for k in LOGIN_KEYS if k in data}))
     return home
 
 
@@ -257,7 +283,7 @@ def _trial(sc: dict, model: str = "", effort: str = "", runner=subprocess.run, s
     cmd, env = command(sc, repo, model, effort)
     start = time.time()
     try:
-        home = _home(repo.parent / "home", Path.home())
+        home = _home(repo.parent / "home", Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
         out = runner(
             cmd,
             cwd=repo,

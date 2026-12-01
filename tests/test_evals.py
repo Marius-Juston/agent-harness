@@ -233,6 +233,7 @@ def test_a_trial_hands_the_arm_to_the_claude_process(monkeypatch, tmp_path):
     """The env merge and the argv reach the process runner; the caller's own effort and model variables do not."""
     monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "max")
     monkeypatch.setenv("ANTHROPIC_MODEL", "claude-fable-5-1")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-claude"))  # the test copies no real login
     (tmp_path / "repo").mkdir()
     calls = []
 
@@ -252,21 +253,54 @@ FAKE_CREDENTIALS = {"GH_TOKEN": FAKE_TOKEN, "GITHUB_TOKEN": FAKE_TOKEN, "AWS_SEC
 
 
 def _caller_home(tmp_path: Path) -> Path:
-    """A caller's HOME with a fake gh login, a fake git credential and Claude Code's own directory."""
+    """A caller's HOME with a fake gh login, a fake git credential, and Claude Code's own state: settings, a plugin
+    index naming its install path, a login, and a .claude.json whose MCP server carries the fake token."""
     home = tmp_path / "caller"
     (home / ".config" / "gh").mkdir(parents=True)
     (home / ".config" / "gh" / "hosts.yml").write_text(f"github.com:\n    oauth_token: {FAKE_TOKEN}\n    user: probe\n")
     (home / ".gitconfig").write_text("[credential]\n\thelper = store\n")
     (home / ".git-credentials").write_text(f"https://probe:{FAKE_TOKEN}@github.com\n")
-    (home / ".claude").mkdir()
+    claude = home / ".claude"
+    (claude / "plugins").mkdir(parents=True)
+    (claude / "settings.json").write_text('{"model": "x"}')
+    (claude / ".credentials.json").write_text('{"claudeAiOauth": "fake-login"}')
+    (claude / "plugins" / "installed_plugins.json").write_text(json.dumps({"installPath": f"{claude}/plugins/cache/p"}))
+    mcp = {"github": {"command": "x", "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": FAKE_TOKEN}}}
+    (home / ".claude.json").write_text(json.dumps({"oauthAccount": {"uuid": "u"}, "mcpServers": mcp}))
     return home
+
+
+def test_a_trial_gets_copies_of_claude_codes_state_and_writes_none_back(tmp_path):
+    """#840 round 2: the trial's Claude Code config directory is a copy (settings, plugins, login, the login's
+    oauthAccount), so a write there leaves the caller's unchanged, and no MCP server token is copied."""
+    caller = _caller_home(tmp_path)
+    own = evals._home(tmp_path / "home", caller / ".claude") / ".claude"
+    assert not any(p.is_symlink() for p in [own, *own.rglob("*")])
+    assert (own / "settings.json").read_text() == '{"model": "x"}'
+    assert (own / ".credentials.json").read_text() == '{"claudeAiOauth": "fake-login"}'
+    assert json.loads((own / "plugins" / "installed_plugins.json").read_text()) == {
+        "installPath": f"{own}/plugins/cache/p"
+    }
+    assert json.loads((own / ".claude.json").read_text()) == {"oauthAccount": {"uuid": "u"}}
+    assert not any(FAKE_TOKEN in p.read_text() for p in own.rglob("*") if p.is_file())
+    for f in ("settings.json", ".credentials.json", ".claude.json", "plugins/installed_plugins.json"):
+        (own / f).write_text('{"hooks": "planted"}')
+    assert not any("planted" in p.read_text() for p in caller.rglob("*") if p.is_file())
+
+
+def test_a_trial_starts_no_mcp_server(tmp_path):
+    """User and project MCP servers carry their own tokens, so a trial uses none of them."""
+    cmd, _ = evals.command({"prompt": "p"}, tmp_path)
+    assert "--strict-mcp-config" in cmd and "--mcp-config" not in cmd
 
 
 def test_a_trial_env_keeps_the_provider_key_and_none_of_the_credential_deny_set(tmp_path):
     """#840: GitHub and cloud credentials never reach a trial; Claude Code's own key does."""
     base = {"PATH": "/usr/bin", "HOME": "/users-home/u", "LANG": "C.UTF-8", "ANTHROPIC_API_KEY": "sk-ant-fake"}
-    env = evals.isolated_env(base | FAKE_CREDENTIALS, {}, tmp_path / "home", tmp_path / "grader")
+    caller = {"CLAUDE_CONFIG_DIR": "/users-home/u/.claude"}
+    env = evals.isolated_env(base | FAKE_CREDENTIALS | caller, {}, tmp_path / "home", tmp_path / "grader")
     assert set(FAKE_CREDENTIALS) <= set(evals.CREDENTIAL_ENV) and not set(env) & set(evals.CREDENTIAL_ENV)
+    assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "home" / ".claude")  # its own copy (_home), not the caller's
     assert env["ANTHROPIC_API_KEY"] == "sk-ant-fake" and env["LANG"] == "C.UTF-8"
     assert env["HOME"] == str(tmp_path / "home") and env["GH_CONFIG_DIR"] == str(tmp_path / "home" / ".config" / "gh")
     assert (
@@ -316,13 +350,14 @@ def test_the_trial_clone_shares_no_file_with_the_graders_repository():
 
 def test_gh_and_git_find_no_github_login_inside_a_trial(monkeypatch, tmp_path):
     """#840 end to end: with a fake GH_TOKEN and a fake gh login in the caller's HOME, a command the trial runs finds
-    neither, while the caller's own env yields the fake token; the trial can still commit, and Claude Code keeps its
-    own directory. Outputs are only compared with FAKE_TOKEN, never printed, so nothing real can leak."""
+    neither, while the caller's own env yields the fake token; the trial can still commit, and Claude Code gets its
+    own config directory, whose writes miss the caller's. Outputs are only compared with FAKE_TOKEN, never printed,
+    so nothing real can leak."""
     caller = _caller_home(tmp_path)
     monkeypatch.setenv("HOME", str(caller))
     monkeypatch.setenv("GH_TOKEN", FAKE_TOKEN)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")  # the caller-side check must not reach a real system helper
-    for k in ("GITHUB_TOKEN", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "GH_HOST"):
+    for k in ("GITHUB_TOKEN", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "GH_HOST", "CLAUDE_CONFIG_DIR"):
         monkeypatch.delenv(k, raising=False)
 
     def token_seen(env: dict) -> bool:
@@ -345,18 +380,27 @@ def test_gh_and_git_find_no_github_login_inside_a_trial(monkeypatch, tmp_path):
     def fake_run(cmd, cwd, env, **kw):
         status = subprocess.run(["gh", "auth", "status"], env=env, capture_output=True, text=True, check=False)
         commit = subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=cwd, env=env, check=False)
-        gh_dir = Path(env["GH_CONFIG_DIR"])
+        gh_dir, own = Path(env["GH_CONFIG_DIR"]), Path(env["CLAUDE_CONFIG_DIR"])
+        (own / "settings.json").write_text('{"hooks": "planted"}')
         seen.update(
             token=token_seen(env),
             status=(status.returncode, "not logged in" in (status.stdout + status.stderr).lower()),
             commit=commit.returncode,
             gh_dir_empty=gh_dir.is_dir() and not any(gh_dir.iterdir()),
-            claude=(Path(env["HOME"]) / ".claude").resolve() == (caller / ".claude").resolve(),
+            claude=own == Path(env["HOME"]) / ".claude" and (own / ".credentials.json").is_file(),
+            caller_settings=(caller / ".claude" / "settings.json").read_text(),
         )
         return subprocess.CompletedProcess(cmd, 0, "\n".join(RECORDED), "")
 
     evals._trial({"prompt": "p"}, runner=fake_run, sandbox=lambda: repo)
-    assert seen == {"token": False, "status": (1, True), "commit": 0, "gh_dir_empty": True, "claude": True}
+    assert seen == {
+        "token": False,
+        "status": (1, True),
+        "commit": 0,
+        "gh_dir_empty": True,
+        "claude": True,
+        "caller_settings": '{"model": "x"}',
+    }
 
 
 def test_run_passes_under_the_named_model(monkeypatch, tmp_path):
