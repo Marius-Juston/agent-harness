@@ -467,9 +467,7 @@ def test_a_pre_v0_1_3_project_gets_the_missing_deny_rule_after_its_own_and_docto
     assert setup.sync_settings(project, stub_project.plugins) == []
 
 
-def test_a_deny_rule_listed_in_settings_deny_skip_stays_deleted_and_an_unlisted_one_is_re_added(
-    stub_project, monkeypatch, capsys
-):
+def test_a_deny_rule_listed_in_settings_deny_skip_stays_deleted_and_an_unlisted_one_is_re_added(stub_project, capsys):
     """#829: a project that removed a template deny rule on purpose lists it in `[tool.devkit] settings_deny_skip`;
     setup never re-adds it and doctor is quiet about it. A deleted rule it does not list comes back."""
     stub_project.install(stub_project.pinned)
@@ -478,17 +476,15 @@ def test_a_deny_rule_listed_in_settings_deny_skip_stays_deleted_and_an_unlisted_
     (project / ".claude").mkdir()
     (project / setup.SETTINGS).write_text(json.dumps({"permissions": {"deny": own}}))
     skipping = setup.config.Config(plugins=stub_project.plugins, settings_deny_skip=[kept_out])
-    monkeypatch.setattr(setup.config, "get", lambda: skipping)
-    assert setup.doctor() == 1
+    assert setup.doctor(skipping) == 1
     out = capsys.readouterr().out
     assert f"FIX  {setup.SETTINGS} lacks what this release needs (permissions.deny: added {deleted})" in out
-    assert setup.setup() == 0  # setup's own settings step, then doctor: all good
+    assert setup.setup(cfg=skipping) == 0  # setup's own settings step, then doctor: all good
     out = capsys.readouterr().out
     assert f"ok   {setup.SETTINGS}: permissions.deny: added {deleted}" in out and kept_out not in out
     assert json.loads((project / setup.SETTINGS).read_text()) == {"permissions": {"deny": [*own, deleted]}}
     assert setup.sync_settings(project, stub_project.plugins, skipping.settings_deny_skip) == []
-    monkeypatch.setattr(setup.config, "get", lambda: setup.config.Config(plugins=stub_project.plugins))
-    assert setup.doctor() == 1  # unlisted again: the rule is missing, and doctor says so
+    assert setup.doctor() == 1  # [tool.devkit] without it: the rule is missing, and doctor says so
     assert f"permissions.deny: added {kept_out})" in capsys.readouterr().out
 
 

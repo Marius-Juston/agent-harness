@@ -25,6 +25,9 @@ def test_an_empty_table_gives_the_template_defaults():
     assert config.parse({"required_reviews": rules}).required_reviews == rules
     assert cfg.regenerate == []  # integrate runs `dev docs` alone unless the project declares more (#386)
     assert config.parse({"regenerate": [["uv", "run", "rehash"]]}).regenerate == [["uv", "run", "rehash"]]
+    assert cfg.settings_deny_skip == []  # setup appends every template deny rule a project lacks (#829)
+    kept_out = ["Bash(git push origin main*)"]
+    assert config.parse({"settings_deny_skip": kept_out}).settings_deny_skip == kept_out
 
 
 @pytest.mark.parametrize(

@@ -446,7 +446,9 @@ def _mcp_file_servers() -> dict:
     return servers if isinstance(servers, dict) else {}
 
 
-def doctor() -> int:
+def doctor(cfg: config.Config | None = None) -> int:
+    """Report what this machine and clone still need, one ok/FIX/WARN line each; `cfg` stands in for `[tool.devkit]`."""
+    cfg = cfg or config.get()
     problems = 0
 
     def report(ok: bool, what: str, fix: str = "") -> None:
@@ -468,13 +470,13 @@ def doctor() -> int:
     report(bool(git("remote", "get-url", "origin", check=False)), "origin remote", "see README: clone from GitHub")
     report(git("config", "--get", "rerere.enabled", check=False) == "true", "git rerere enabled", "uv run dev setup")
     installed, projects = _installed(), _projects()  # every install on the machine; only this project's loads (#3)
-    for plugin in config.get().plugins:
+    for plugin in cfg.plugins:
         here = _install_record(installed, plugin, projects) is not None
         report(here, f"Claude Code plugin {plugin} installed", "uv run dev setup")
     for line in json_file_lines(root()):
         report(*line)
     try:
-        if missing := settings_changes(root(), config.get().plugins, config.get().settings_deny_skip)[1]:
+        if missing := settings_changes(root(), cfg.plugins, cfg.settings_deny_skip)[1]:
             report(False, f"{SETTINGS} lacks what this release needs ({'; '.join(missing)})", "uv run dev setup")
     except MalformedSettings as exc:
         report(False, f"{SETTINGS}: {exc}", "fix it by hand: setup adds nothing to a malformed file")
@@ -487,7 +489,7 @@ def doctor() -> int:
             f"MCP server {name} connected",
             "approve project MCP servers in Claude Code (/mcp) or check the command",
         )
-    for line in mcp_prereqs(_mcp_servers(), config.get().mcp_prereqs, shutil.which):
+    for line in mcp_prereqs(_mcp_servers(), cfg.mcp_prereqs, shutil.which):
         report(*line)
     report((root() / ".venv").exists(), "uv environment", "uv sync")
     if leaks := host_leaks(os.environ):
@@ -505,12 +507,12 @@ def doctor() -> int:
     from devkit.quota import POLLER, quota_reading
 
     report(quota_reading()[0] is not None, "quota reading under 30 min old (spawn guard enforces the cap)", POLLER)
-    skew = build_skew(config.get().plugins, installed, projects, pinned_plugin_root())
+    skew = build_skew(cfg.plugins, installed, projects, pinned_plugin_root())
     detail = f" ({'; '.join(skew)})" if skew else ""
     report(not skew, f"installed plugin is the pinned release's build{detail}", "uv run dev setup")
     answers_file = root() / ".copier-answers.yml"
     answers = (yaml.safe_load(answers_file.read_text()) or {}) if answers_file.exists() else {}
-    for warning in staleness(answers, config.get().plugins, remote_tags):
+    for warning in staleness(answers, cfg.plugins, remote_tags):
         print(f"WARN {warning}")
     print(f"\n{problems} thing(s) to fix" if problems else "\nall good")
     return 1 if problems else 0
@@ -689,7 +691,7 @@ def git_steps() -> list[tuple[str, list[str]]]:
 PREK_HOOK = ("pre-commit hooks (prek, from the venv)", ["uv", "run", "--quiet", "prek", "install", "-f"])
 
 
-def setup(repin_all: bool = False) -> int:
+def setup(repin_all: bool = False, cfg: config.Config | None = None) -> int:
     inside = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
     if inside.returncode != 0:
         subprocess.run(["git", "init", "-q", "-b", "main"], check=True)
@@ -703,7 +705,8 @@ def setup(repin_all: bool = False) -> int:
         PREK_HOOK,
     ]
     run_steps(steps)
-    sync_settings(root(), config.get().plugins, config.get().settings_deny_skip)
+    cfg = cfg or config.get()
+    sync_settings(root(), cfg.plugins, cfg.settings_deny_skip)
     run_steps(plugin_steps(), cwd=_main_checkout())
     if still := repin_skewed(everywhere=repin_all):
         print("FAIL the plugin is still not the pinned build after a re-pin: " + "; ".join(still))
@@ -714,4 +717,4 @@ Still to do by hand:
 - run `claude` here once interactively and accept the trust dialog (headless agents need it)
 - once per clone and boot: start the quota poller: `{POLLER}`
 - once per repository: create it on GitHub (`gh repo create`), then `uv run dev board init`""")
-    return doctor()
+    return doctor(cfg)
