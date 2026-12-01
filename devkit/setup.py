@@ -28,6 +28,11 @@ TOOLS = {
     "npx": "Node.js 20+ (the Playwright MCP server runs through npx)",
     "flock": "util-linux (gate and hooks use it)",
 }
+# On PATH or a WARN, never a FIX: only some work needs them (#700).
+OPTIONAL_TOOLS = {
+    "pdftoppm": "apt install poppler-utils / brew install poppler (`dev lit read --page` and Claude Code's Read of a "
+    "PDF render pages with it)",
+}
 
 # The oldest python3 the plugin's hook scripts run on (they run as `#!/usr/bin/env python3`, the host's interpreter);
 # guard_bash.MIN_PYTHON in the plugin states the same (a test checks they agree).
@@ -314,6 +319,11 @@ def doctor() -> int:
 
     for tool, fix in TOOLS.items():
         report(shutil.which(tool) is not None, f"{tool} on PATH", fix)
+    for tool, fix in OPTIONAL_TOOLS.items():
+        if shutil.which(tool) is None:
+            print(f"WARN {tool} not on PATH  ->  {fix}")
+        else:
+            report(True, f"{tool} on PATH")
     ok, out = _ok(["python3", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"])
     report(*hook_python(out if ok else ""))
     ok, _ = _ok(["gh", "auth", "status"])

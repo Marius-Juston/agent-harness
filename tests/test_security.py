@@ -6,20 +6,26 @@ fixture. Semgrep covers what ruff S does not: shell scripts, workflow `run:` blo
 run time from a fixed seed, so this repository never holds a literal one for gitleaks to flag."""
 
 import http.client
+import http.server
 import os
 import random
 import re
 import shutil
+import socket
 import string
 import subprocess
+import threading
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from devkit import citecheck, lit, merging, netsafe, workflow
 from devkit.paths import root
@@ -31,6 +37,7 @@ from tests.test_gate import (  # noqa: F401 - actions, clock and fake_integrate 
     clock,
     fake_integrate,
 )
+from tests.test_lit import public
 
 ROOT = root()
 REAL_POPEN = subprocess.Popen  # fake_integrate replaces Popen and run; the stand-in command still runs for real
@@ -287,8 +294,223 @@ def test_fetchers_refuse_non_http_schemes(url):
 def test_redirects_to_non_http_schemes_are_refused(handler, target):
     req = urllib.request.Request("https://example.org/a", headers={"User-Agent": "ua"})
     with pytest.raises(urllib.error.URLError, match="scheme"):
-        handler().redirect_request(req, None, 302, "Found", {}, target)
-    assert handler().redirect_request(req, None, 302, "Found", {}, "https://example.org/b") is not None
+        handler(public).redirect_request(req, None, 302, "Found", {}, target)
+    assert handler(public).redirect_request(req, None, 302, "Found", {}, "https://example.org/b") is not None
+
+
+# Hosts, as a URL's authority names them, that a URL from a remote record or a page's meta tag must never reach (#746):
+# loopback by address, by name, in the numeric forms getaddrinfo reads, percent-encoded (urllib decodes the host
+# before it connects), fullwidth (IDNA folds it) and after userinfo; the private ranges; link-local and the cloud
+# metadata service; site-local; unspecified; multicast; shared (CGNAT); IPv4 inside IPv6 (mapped, compatible, 6to4,
+# NAT64). The first-request tests and the redirect tests all read this one table.
+PRIVATE_HOSTS = ["127.0.0.1", "localhost", "LOCALHOST.", "api.localhost", "2130706433", "0x7f.0.0.1", "127.1",
+                 "%31%32%37.0.0.1", "127.0.0.%31", "%6c%6f%63%61%6c%68%6f%73%74", "%6c%6fcalhost",
+                 "%31%36%39.254.169.254", "ｌｏｃａｌｈｏｓｔ",
+                 "１２７.0.0.1", "user:pw@127.0.0.1", "user@localhost", "10.0.0.1", "172.16.0.1",
+                 "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "[::1]", "[::]", "[fe80::1]",  # noqa: S104 - a host refused, no bind
+                 "[fe80::1%25eth0]", "[fc00::1]", "[fec0::1]", "[ff02::1]", "[::ffff:127.0.0.1]", "[::7f00:1]",
+                 "[2002:7f00:1::]", "[64:ff9b::a9fe:a9fe]", "[64:ff9b::a00:1]"]  # fmt: skip
+PUBLIC_HOSTS = ["8.8.8.8", "[2606:4700::1]", "[64:ff9b::808:808]", "[::ffff:8.8.8.8]", "example.org"]
+REFUSED = r"refused host \(private address\)"
+
+
+def unresolvable(host: str) -> list[str]:
+    raise AssertionError(f"{host} needs no resolver")
+
+
+@pytest.mark.parametrize("host", PRIVATE_HOSTS)
+def test_a_private_host_is_refused_without_asking_a_resolver(host):
+    for url in (f"http://{host}/x", f"https://{host}:8443/x?q=1"):
+        assert netsafe.bad_host(url, unresolvable) == "refused host (private address)", url
+        assert netsafe.refused(url, unresolvable) == "refused host (private address)", url
+
+
+@pytest.mark.parametrize("host", PUBLIC_HOSTS)
+def test_a_public_host_passes(host):
+    assert netsafe.refused(f"https://{host}/x", public) is None
+
+
+def test_a_name_is_refused_when_any_address_it_resolves_to_is_private_or_when_it_resolves_to_none():
+    seen: list[str] = []
+
+    def resolve(host: str) -> list[str]:
+        seen.append(host)
+        return {"meta.example.org": ["93.184.215.14", "169.254.169.254"], "pub.example.org": ["2606:4700::1"]}.get(
+            host, []
+        )
+
+    assert netsafe.bad_host("https://meta.example.org/x", resolve) == "refused host (private address)"
+    assert netsafe.bad_host("https://pub.example.org/x", resolve) is None
+    # the check must not pass what it could not read (the encoded hosts once failed open this way, #746 round 1)
+    assert netsafe.bad_host("https://gone.example.org/x", resolve) == "refused host (resolves to no address)"
+    assert netsafe.bad_host("http://8.8.8.8/x", resolve) is None and seen == [
+        f"{h}.example.org" for h in ("meta", "pub", "gone")
+    ]
+    assert netsafe.refused("ftp://127.0.0.1/x", resolve) == "refused URL scheme 'ftp': only http and https are fetched"
+    # an IPv6 zone is no part of the address; an answer ipaddress cannot read is refused rather than guessed at
+    assert netsafe.bad_host("https://zoned.example.org/x", lambda h: ["fe80::1%eth0"]) is not None
+    assert netsafe.bad_host("https://odd.example.org/x", lambda h: ["not an address"]) is not None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://[%3a%3a1]/x",
+        "http://a b/x",
+        "http://127.0.0.1:port/x",
+        "no-scheme",
+        "http:///x",
+        "http://",
+        "http:127.0.0.1/",
+        "http:/x",
+        "http:",
+        "https:?x",
+        "HTTP:/127.0.0.1/",
+        "http:\\\\127.0.0.1/",
+    ],
+)
+def test_a_url_urllib_cannot_read_is_refused(url):
+    """A URL with no authority (no //) has Request.host None: refused as unreadable, never an AttributeError (#746
+    round 2; main answered status 0 'no host given')."""
+    assert netsafe.bad_host(url, unresolvable) == "refused host (unreadable)"
+    why = netsafe.bad_scheme(url) or "refused host (unreadable)"  # no-scheme is refused for its scheme first
+    assert netsafe.refused(url, unresolvable) == why and netsafe.http_get(url, ua="ua") == (0, {}, why)
+
+
+SCHEME_FORMS = ["http:", "https:", "HTTP:", "http:/", "http:\\\\", "http://", "https://user@"]
+TAILS = ["", "x", "127.0.0.1/", "[::1", "a b", "%", ":", "@", "[", "]:80", "%zz", "127.0.0.1:99999/", "\x00"]
+
+
+def test_no_scheme_and_tail_combination_raises():
+    for url in (head + tail for head in SCHEME_FORMS for tail in TAILS):
+        assert netsafe.refused(url, public) in (None, *REASONS), url
+
+
+REASONS = ("refused host (unreadable)", "refused host (private address)", "refused host (resolves to no address)")
+
+
+@settings(max_examples=500, deadline=None)
+@given(head=st.sampled_from(["", *SCHEME_FORMS]), tail=st.text())
+def test_bad_host_never_raises_on_any_text(head, tail):
+    """The fail-closed path must not crash on what a remote record or a mistyped note may hold: any text, after
+    any scheme form, is a reason or None, never an exception."""
+    for resolve in (public, lambda host: []):
+        assert netsafe.bad_host(head + tail, resolve) in (None, *REASONS)
+        why = netsafe.refused(head + tail, resolve)
+        assert why is None or why in REASONS or why.startswith("refused URL scheme")
+
+
+def test_a_name_no_resolver_knows_resolves_to_nothing():
+    assert netsafe.addresses("") == [] and netsafe.addresses("a" * 300) == []  # a label over 63 bytes is no name
+
+
+@pytest.mark.parametrize("fetch", [netsafe.http_get, netsafe.http_get_bytes])
+@pytest.mark.parametrize("url", ["http://127.0.0.1:9/x", "http://localhost/x", "http://169.254.169.254/latest"])
+def test_http_get_refuses_a_private_host_before_any_request(monkeypatch, fetch, url):
+    monkeypatch.setattr(netsafe.OPENER, "open", lambda req, timeout: pytest.fail(f"opened {req.full_url}"))
+    status, _, body = fetch(url, ua="ua")
+    assert status == 0 and "refused host (private address)" in str(body)
+    status, _, body = lit.http_get(url, {})
+    assert status == 0 and body == "refused host (private address)"
+
+
+@pytest.mark.parametrize("handler", [netsafe.HttpOnlyRedirects, lit.KeepKeysOnHost])
+@pytest.mark.parametrize("host", [*PRIVATE_HOSTS, "intranet.example.org"])
+def test_a_redirect_to_a_private_host_is_refused(handler, host):
+    def resolve(name: str) -> list[str]:
+        assert name == "intranet.example.org", f"{name} needs no resolver"
+        return ["10.1.2.3"]
+
+    req = urllib.request.Request("https://example.org/a", headers={"User-Agent": "ua"})
+    with pytest.raises(urllib.error.URLError, match=f"redirect {REFUSED}"):
+        handler(resolve).redirect_request(req, None, 302, "Found", {}, f"http://{host}/x")
+
+
+@pytest.fixture(scope="module")
+def loopback_server():
+    """A server on 127.0.0.1 that records each path it is asked for and answers 302 to the Location named in the
+    query (`/start?to=<url>`), else 200: (port, the paths asked)."""
+    hits: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            to = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("to")
+            self.send_response(302 if to else 200)
+            if to:
+                self.send_header("Location", urllib.parse.quote(to[0], safe=":/?=@[]%"))  # UTF-8, as a server sends it
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_port, hits
+    server.shutdown()
+
+
+@pytest.mark.parametrize("host", PRIVATE_HOSTS)
+def test_a_live_request_to_a_private_host_is_refused_and_never_reaches_it(loopback_server, host):
+    """Over the real opener, nothing patched: every loopback form (port and all) is refused before a socket opens, so
+    the server, which they would all reach, is never asked."""
+    port, hits = loopback_server
+    hits.clear()
+    for fetch in (lambda u: netsafe.http_get(u, ua="ua"), lambda u: lit.http_get_bytes(u, {}, timeout=5)):
+        status, _, body = fetch(f"http://{host}:{port}/direct")
+        assert status == 0 and "refused host (private address)" in str(body)
+    assert hits == []
+
+
+@pytest.mark.parametrize("handler", [netsafe.HttpOnlyRedirects, lit.KeepKeysOnHost])
+@pytest.mark.parametrize("host", PRIVATE_HOSTS)
+def test_a_live_redirect_to_a_private_host_is_refused(loopback_server, handler, host):
+    """Over a real socket: the test's server (opened directly, past http_get's own check) answers 302 to the private
+    host on its own port; the redirect handler refuses it and the private target is never asked."""
+    port, hits = loopback_server
+    hits.clear()
+    start = f"/start?to={urllib.parse.quote(f'http://{host}:{port}/private', safe='')}"
+    with pytest.raises(urllib.error.URLError, match=f"redirect {REFUSED}"):
+        urllib.request.build_opener(handler).open(f"http://127.0.0.1:{port}{start}", timeout=5)
+    assert hits == [start]
+
+
+@pytest.mark.parametrize("handler", [netsafe.HttpOnlyRedirects, lit.KeepKeysOnHost])
+@pytest.mark.parametrize("location", ["http://[/x", "//[::1/x", "https://[::1/x", "http://[fe80::1%zz/x"])
+def test_a_live_redirect_to_an_unreadable_location_is_refused_not_a_crash(loopback_server, handler, location):
+    """urllib parses a Location before redirect_request sees it: a broken bracket raised ValueError out of the opener
+    (and so out of http_get and full_text): such a Location is refused as unreadable (#746 round 2). One with no //
+    (http:/x) is relative to the page that answered, which urljoin reads, so it is checked as that URL."""
+    port, hits = loopback_server
+    hits.clear()
+    start = f"/start?to={urllib.parse.quote(location, safe='')}"
+    with pytest.raises(urllib.error.URLError, match=r"redirect refused host \(unreadable\)"):
+        urllib.request.build_opener(handler).open(f"http://127.0.0.1:{port}{start}", timeout=5)
+    assert hits == [start]
+
+
+# an assignment or a setattr of the opt-in: production code may only define it
+OPT_IN = re.compile(r"""PRIVATE_HOSTS_OK\s*(:[^=]*)?=[^=]|["']PRIVATE_HOSTS_OK["']""")
+
+
+def test_production_code_never_opts_in_to_private_hosts():
+    """netsafe.PRIVATE_HOSTS_OK is the tests' opt-in for their own 127.0.0.1 servers (#746): devkit/ only defines it
+    (False), and the probe catches both ways a test sets it."""
+    sets = [
+        f"{p.relative_to(ROOT)}: {line.strip()}"
+        for p in sorted((ROOT / "devkit").rglob("*.py"))
+        for line in p.read_text().splitlines()
+        if OPT_IN.search(line)
+    ]
+    assert sets == ["devkit/netsafe.py: PRIVATE_HOSTS_OK: bool = False"]
+    assert OPT_IN.search('monkeypatch.setattr(netsafe, "PRIVATE_HOSTS_OK", True)')
+    assert OPT_IN.search("netsafe.PRIVATE_HOSTS_OK = True") and not OPT_IN.search("if PRIVATE_HOSTS_OK == x:")
+
+
+def public_dns(host, port, *args, **kwargs):
+    """getaddrinfo that puts every name at one public address: a test whose opener is faked does no DNS (#746)."""
+    return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.215.14", port or 0))]
 
 
 def test_citecheck_fetches_through_the_guarded_opener(monkeypatch):
@@ -298,6 +520,7 @@ def test_citecheck_fetches_through_the_guarded_opener(monkeypatch):
         seen.append(req.full_url)
         raise urllib.error.URLError("offline")
 
+    monkeypatch.setattr(socket, "getaddrinfo", public_dns)
     monkeypatch.setattr(netsafe.OPENER, "open", refuse)
     assert citecheck._get("https://example.org/x")[0] == 0 and seen == ["https://example.org/x"]
     assert any(isinstance(h, netsafe.HttpOnlyRedirects) for h in netsafe.OPENER.handlers)
@@ -319,6 +542,7 @@ def test_a_body_cut_short_is_a_network_failure_not_a_crash(monkeypatch):
         def read(self, cap):
             raise http.client.IncompleteRead(b"partial", 12)
 
+    monkeypatch.setattr(socket, "getaddrinfo", public_dns)
     monkeypatch.setattr(netsafe.OPENER, "open", lambda req, timeout: Cut())
     status, _, body = netsafe.http_get("https://example.org/x", ua="ua")
     assert status == 0 and "IncompleteRead" in body
