@@ -222,7 +222,7 @@ def choose(tex_files: dict[str, str], title: str) -> tuple[str, str, str]:
         if named(whole, title):
             return name, whole, ""
     _, name, whole = ranked[0]
-    said = next(reversed(titles(whole)), "")
+    said = printed_title(whole)
     has = f"\\title {' '.join(said.split())[:120]!r}" if said else "no \\title"
     return "", "", f"source title mismatch: the main file {name} has {has}, not arXiv's title {title!r}"
 
@@ -243,18 +243,26 @@ def titles(doc: str) -> list[str]:
     return found
 
 
+def printed_title(doc: str) -> str:
+    """The LaTeX of the title the paper prints: the last of its titles() set before the first `\\maketitle` of its
+    body (an appended supplement's `\\title{Supplementary Material for X}\\maketitle` is not it), '' when none. Both
+    branches of an `\\ifx ... \\else ... \\fi` are kept, so a dead branch's title set later refuses: never a guess."""
+    start = doc.find(BEGIN_DOC)
+    cut = doc.find("\\maketitle", max(start, 0)) if start >= 0 else -1
+    said = titles(doc[:cut] if cut >= 0 else doc)
+    return said[-1] if said else ""
+
+
 def named(doc: str, title: str) -> bool:
-    """`doc` sets `title` (arXiv's) as its own: the last of its titles(), the one LaTeX prints, reads as it, with the
-    paper's macros if need be. Both branches of an `\\ifx ... \\else ... \\fi` are kept, so a dead branch's title set
-    later refuses: never a guess."""
-    said = titles(doc)
+    """`doc` sets `title` (arXiv's) as its own: its printed_title() reads as it, with the paper's macros if need be."""
+    said = printed_title(doc)
     if not said:
         return False
     want = titlematch.key(title)
-    if titlematch.same(titlematch.key(said[-1]), want):
+    if titlematch.same(titlematch.key(said), want):
         return True
     _, conv = _contexts(_user_macros(doc))
-    return titlematch.same(titlematch.key(said[-1], lambda s: _text(conv, s)), want)
+    return titlematch.same(titlematch.key(said, lambda s: _text(conv, s)), want)
 
 
 def _past_option(text: str, at: int) -> int:

@@ -682,6 +682,21 @@ def test_the_title_latex_prints_is_the_last_one_set():
     assert not eprint.named("\\ifold\\title{Ours paper}\\else\\title{Other paper}\\fi" + body, "Ours paper")
 
 
+def test_an_appended_supplements_title_after_the_first_maketitle_is_not_the_papers():
+    """Review round 2, nit: `\\appendix\\title{Supplementary Material for X}\\maketitle` set after the paper's
+    \\maketitle is not the title it prints first; a title set before that \\maketitle still decides."""
+    paper = (
+        "\\documentclass{article}\\let\\oldmaketitle\\maketitle\\title{Ours paper}\\begin{document}\\maketitle"
+        "\\section{A}\\appendix\\title{Supplementary Material for Ours paper}\\maketitle\\section{B}\\end{document}"
+    )
+    assert eprint.named(paper, "Ours paper") and eprint.choose({"m.tex": paper}, "Ours paper")[0] == "m.tex"
+    late = "\\begin{document}\\title{Ours paper}\\maketitle x\\end{document}"  # set in the body, before \maketitle
+    assert eprint.named(late, "Ours paper")
+    dead = "\\ifold\\title{Ours paper}\\else\\title{Other paper}\\fi\\begin{document}\\maketitle\\end{document}"
+    assert not eprint.named(dead, "Ours paper")
+    assert not eprint.named(paper.replace("{Ours paper}\\begin", "{Other paper}\\begin"), "Ours paper")
+
+
 def test_a_source_cached_before_the_title_check_is_read_again(tmp_path):
     """A cached record of an older FORMAT may hold another paper's file: it is fetched again, then checked."""
     net = Net({URL: (200, tar_gz({"old_main_file.tex": THEIRS.encode()}))})
