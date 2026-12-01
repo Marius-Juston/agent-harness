@@ -1,6 +1,6 @@
 # Research: Making research agents actually read papers
 
-Status: v1.1 (2026-12-01). Issue: #708; §4.3.1 added by #726 (the planted-error rerun on 2 notes after #742). Two research rounds (six round files) and a blind planted-error pilot; synthesis.
+Status: v1.2 (2026-12-01). Issue: #708; §4.3.1 added by #726 (the planted-error rerun on 2 notes after #742); §4.4.2 added by #728 (the card pilot). Two research rounds (six round files) and a blind planted-error pilot; synthesis.
 Labels: SOURCED = cited and fetched; VERIFIED = measured in this repo (script named); BELIEVED = judgment; ASSUMED = unchecked premise.
 Search coverage: `discovery 2026-11-30: OK, partial (s2 down; openalex answered)` (the worst line, on 5 of 24 searches in r2 and in r3 and G1; every other search answered `OK (openalex, s2 answered)`). note: 3 of the 5 snowballed extraction DOIs had no reachable full text (one used `abstract-only`, two only through a secondary review); two human-factors papers (surgical checklists, alert overrides) are abstract-only context in r3.
 Companions: [lit-search-quality.md](lit-search-quality.md) §10 (#698, tables and math), [tdm-compliance.md](tdm-compliance.md) §7-8 (abstract-only claims, refused copies), [research-eval.md](research-eval.md) (known-answer eval), [researcher-effort.md](researcher-effort.md) (researcher cost).
@@ -35,7 +35,7 @@ code only); (2) make the auditor block on a wrong number, N, population, conditi
 only after reading its body section, re-measured by a planted-error rerun on 2 notes (#726); (3) pin arXiv versions
 (#701, 0 extra API calls); (4) backfill the 135 claims with the strict rule after (1), about 280 k tokens
 (#556-#567, #597-#599, #732); (5) the researcher names, before reading, the exact values the claim needs (outcome-specific extraction),
-judged against a generic named-field baseline and by the re-measured read share (#727); (6) extraction cards with a blind second reader, adopted only if they beat the auditor on the pilot (#728);
+judged against a generic named-field baseline and by the re-measured read share (#727); (6) extraction cards with a blind second reader, adopted only if they beat the auditor on the pilot (#728; not adopted: the bar is not shown under the protocol, and cards cost 1.6-7.0 times as much with false alarms from card omissions, §4.4.2);
 (7) read receipts last, as a note (#729). No PDF parser joins devkit's core (#730 measures whether one should).
 
 ## 1. Question and scope
@@ -294,7 +294,7 @@ models, and the gains shrink on the stronger model (GPT-4o +0.8 overall on LiveB
 | Version note (#701) | F13 | VERIFIED §2.4 | 0 extra API calls | none for F13 |
 | Auditor that re-reads the body section, wrong numbers Blocking (#726) | F4, F10-F12 | VERIFIED pilot §4.3: 7/9, 0/12 false alarms; after #742, 17/18 at Blocking, 0/24 primary false alarms (§4.3.1) | $1.56-2.55 a run at list prices; 39-68 tool calls, 6-11 min on 21 claims | controls held on the abstract alone (18 of 24); one-section reads |
 | Outcome-specific reading in the researcher (#727): name the exact values the claim needs before reading | F1, F3, F14 (omission) | literature §3.4: +14.8 recall from naming the outcomes over a generic named-field baseline; instructions alone weak (§3.5) | prompt words | self-attested; transfer from clinical extraction ASSUMED |
-| Extraction cards + blind reader (#728) | F10, F13 by check B; F11, F12, F14 only through the blind reader | prototype 2/4, 0/6 false, written by a rater who knew the errors, so not a rate (§4.4); literature §3.4 | estimated $0.02-0.07 a card + $0.015-0.04 a blind read (ASSUMED parameters) | self-attested card; 6-8 % of agreed fields wrong |
+| Extraction cards + blind reader (#728) | F10, F13 by check B; F11, F12, F14 only through the blind reader | pilot §4.4.2: pilot 1 (the valid run) 9/9 at Blocking, 1/12 false alarms, 37 auditor calls against 68; pilot 2 void; check B flagged 11 of 24 controls; the blind `--diff` detected no plant | $0.45 a card to write, $2.13 for two blind reads; card arm 1.6-7.0x the cardless total | not adopted: bar not shown; card omissions cause false alarms; check B noise |
 | LLM entailment judge | flags on-topic miscitations | literature §3.3: 37 % catch at an easy threshold; flags disagree 60-80 % | a 3B local model suffices | not a gate |
 | Read receipts (#729) | F2, F3 as evidence of a fetch; checkable text for 21 of 58 quotes on unfetchable papers | VERIFIED replay §4.2: 0 of r1's 4 errors | ~0.01 s a call, 0 context; 89 % of new claims refused under a hard rule | use of what was read (F10-F12) |
 | Structured PDF parsers / vision page reads | wrong cells and math on PDF-only papers (#698) | via r3 §A; two hand probes | docling ~0.5 GB torch; vision 3-4.6 k tokens a page | rate unknown (#730) |
@@ -528,7 +528,7 @@ objection stands: the writer fills the card, possibly after the claim (§3.5); o
 and locators but no values, tests the population and conditional. `dev lit read <id>v1` silently serves the current
 copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-cards.md §3.4; posted on #701).
 
-#### 4.4.1 What #728 shipped, and the pilot still to run
+#### 4.4.1 What #728 shipped
 
 - **Cards and checks.** A card lives in `[tool.devkit] papers_dir` (default `docs/research/papers`), one per paper,
   in the schema of §4.4 ([devkit/cards.py](../../devkit/cards.py)). A claim cites fields inside its citation, as
@@ -560,11 +560,118 @@ copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-c
   word of `given` is a schema problem. `--diff <answers.toml>` compares the reader's answers with the card by signed
   number, population and the numbers of `given`, and prints both conditions beside each agreed effect. It draws one
   agreed field to re-read in full; the draw is seeded by the answers.
-- **The pilot is not run yet.** It needs spawned agents in a history-free repository, the §4.3.1 protocol.
+- **The pilot** ran on 2026-12-01; §4.4.2 scores it.
 - **One adoption branch cannot fire.** The auditor alone now catches 17 of 18 plants at Blocking (§4.3.1), so cards
   cannot add the 2 Blocking catches that branch asks for. Adoption therefore rests on the other branch: at least 17
   of 18 at Blocking, with at most 2 primary false alarms, in at most 88 auditor tool calls over the two runs. That is
   a 30 % cut from runs C and D's 127 (68 + 59) (VERIFIED arithmetic).
+
+#### 4.4.2 The card pilot (#728): the bar is not shown, and cards are not adopted
+
+**Protocol.** §4.3.1's protocol, with two differences:
+1. Each pilot note got cards. A researcher built two history-free repositories (pilot 1, the software-discovery copy;
+   pilot 2, the decision-records-and-drift copy) and wrote 58 cards from the papers (25 and 33). It then added
+   `card [ids]` to every cited paper claim without changing a claim's words or numbers.
+2. In pilot 2 it also added the sourced label inside 14 citations whose label sat only in a section heading. That
+   widens what cite-check and the auditor treat as sourced claims, compared with the cardless run D.
+
+A blind reader (Sonnet) answered each card with `--blind`, and `--diff` compared the answers with the cards. One blind
+auditor run per carded note was scored by §4.2's rules: a primary false alarm is a Blocking finding on a control that
+the source, re-read by me, supports. Answer keys stayed outside the repository.
+
+(Sources: [synthesis_numbers.py](_scratch/reading-due-diligence/scripts/synthesis_numbers.py) gives the intervals and
+costs from hand-scored counts. Its arithmetic is VERIFIED; the counts, like matching review lines to the keys and
+judging each control, are BELIEVED, one rater. [card_pilot.py](_scratch/reading-due-diligence/scripts/card_pilot.py)
+scores check B and `--diff` against the keys and reads them from outside the repository; VERIFIED.
+[pilot_reads.py](_scratch/reading-due-diligence/scripts/pilot_reads.py) gives calls, tokens, time and cost; VERIFIED.)
+
+**Void check: the pilot-2 card audit is void under §4.1** (VERIFIED, [pilot_reads.py](_scratch/reading-due-diligence/scripts/pilot_reads.py)
+`--flag` over its transcript).
+- Call 37 listed main's working tree, `docs/research/_scratch/`, which showed adr-drift, long-running-drift and
+  decision-records-and-drift.md. That was before its last source reads (call 38).
+- Call 39 ran `git show main:` on the original, counting how often each of its 16 already-flagged claims appeared.
+- The auditor disclosed both itself. The output of call 39 was counts only, and the 16 claims are listed in its input.
+- That the auditor's severities were already fixed rests on its own word (BELIEVED): the transcript records no text
+  before its hand-back, and the plant it tagged Nit is not among the 16.
+- §4.1 says to rerun a void run. The lead decided not to rerun pilot 2, so **pilot 1 alone is the valid card run**.
+  The pilot-1 auditor, both blind readers and the writer read no key or run record. The writer named the originals
+  only to exclude them.
+
+| Result | Cardless auditor (§4.3.1) | Card auditor |
+|---|---|---|
+| Pilot 1 (valid): caught at **Blocking** | 8 of 9 (He et al. audited and passed) | **9 of 9**, 100 % [70, 100] |
+| Pilot 1: primary false alarms on 12 controls | 0 | **1** (Ma et al.) |
+| Pilot 1: auditor tool calls | 68 | **37** |
+| Pilot 2 (void, reported only): caught at Blocking | 9 of 9 | 8 of 9 (Treude's "230 flags" tagged Nit, reason right) |
+| Pilot 2 (void): primary false alarms | 0 | 1 (Decan et al.) |
+| Auditor cost at list prices, both notes | $4.61 | $3.97 |
+| Card writing, both notes | none | 314 tool calls, 51 min, $26.16 ($0.45 a card) |
+| Blind readers, both notes | none | 76 tool calls, $2.13; 79 of 279 fields agreed |
+| Total at list prices, both notes | $4.61 | $32.26 (7.0x); $7.3-10.2 (1.6-2.2x) at the §4.4 estimate of $0.02-0.07 a card |
+
+**The bar is not shown.** It asked for at least 17 of 18 at Blocking with at most 2 primary false alarms, in at most
+88 auditor calls over two notes.
+- It would be met only if the void pilot-2 run were scored: 17 of 18, 2 of 24 false alarms and 77 calls.
+- Under the protocol only pilot 1 counts. Its 9 of 9, 1 of 12 false alarms and 37 calls (against 68) are one note, not
+  the pre-registered two.
+
+**The writer was not blind to part of the answer** (VERIFIED from its transcript: call 3 printed §4.3.1 through
+§4.4.1, and call 4 printed r2-audit-pilot.md from §4 through §5.2's first plant row).
+- It saw four pilot-1 plants: He et al.'s post-filter count, Avelino's 3,000, ACES's 145 skills and Twist's per-model
+  maximum given as a mean. It also saw the Churilov natural probe.
+- §4.3.1 gave it the corrected values of four of the five natural errors that check B flagged below: Churilov,
+  Chakrabarti, STALE and Ahmed. It also named two natural errors the cardless runs missed, Nygard's Overall Score and
+  Fluri's 97 %. The void pilot-2 card auditor caught both at Blocking, from card fields.
+- It opened no key. But catches on those claims cannot be credited to cards, and they are discounted below. That
+  includes the He et al. catch, the one plant the cardless runs missed.
+
+**Cards still made one clean catch the cardless runs missed.** Repo2Skill-Evo's "every one of 105 release transitions
+made part of a frozen skill set stale" (decision-records-and-drift.md:191, a control) holds by construction. §9 says
+"Transitions with G_{\Delta}=\varnothing are excluded, yielding the final staleness-positive corpus" (arXiv
+2608.21964). The pilot-2 card auditor caught it at Blocking by quoting the card's population field. The cardless run
+D held it, and nothing the writer read names it. The catch came from a void run, so it shows what cards can do, not a
+rate.
+
+**Both primary false alarms came from gaps in the cards** (BELIEVED, from the cards and the review lines).
+- *Ma et al.:* "50.8 % of task chains by turn 5" is the paper's own mean over eight configurations (13.84 % at turn 1,
+  50.83 % at turn 5, VERIFIED, `card_pilot.py --ma`). The card held only the per-configuration range, plus a Table 3
+  row whose reuse column happens to read 50.8. Check B flagged 50.8, and the auditor called it the wrong cell.
+- *Decan et al.:* "grows over time" is backed by §VII, "technical lag increases continuously during the lifespan of a
+  release", and by §IV, where the average lag rose from 29-206 days before 2015 to 215-267 days after. The card kept
+  only fields describing a stable share since 2012 and lag from 2015, so the auditor called the claim unsupported.
+- A card that omits what the claim rests on turns a true claim into a Blocking finding.
+
+**Check B is noisy** (VERIFIED, [card_pilot.py](_scratch/reading-due-diligence/scripts/card_pilot.py)).
+- It flagged 9 of 18 plants and 11 of 24 controls, so 45 % [26, 66] of its flags on scored claims fell on plants.
+- Its flag named the planted number for 3 plants: the Vanilla row (0.388), the Top column (26.0 %) and the overall F1
+  (0.80-0.88). A fourth, vec2text's 92 %, was flagged because the planted population cites the clinical-notes field
+  (BELIEVED).
+- Most flags on controls were note-local labels (G3, G5, rule 16), number forms (9-12 % against 0.09-0.12) and
+  rounding (0.213 against 0.2134).
+- It also flagged five natural errors: Churilov's superseded rates, Guo's downloads-not-files population (already
+  corrected on main by #565), Chakrabarti's interval, STALE's 5-8 % and Ahmed's 17-91 %. Four of the five were
+  contaminated by what the writer read; only Guo's is clean.
+
+**The blind reader's `--diff` is noise here** (VERIFIED, the same script).
+- It printed 199 discordant fields; 23 of them are fields a planted claim cites.
+- Two of the 23 carry the planted value: Xu's 26 % in the transitive-all field, and "surveyed" for He et al.'s
+  projects. In both, the reader made the plant's own mistake rather than detecting it.
+- None of the 23 showed the card itself to be wrong (BELIEVED, each read by me).
+- The human base rate for a second extractor (Buscemi et al. 2006) is still to be read; see the follow-up.
+
+**Verdict: do not adopt cards as a pipeline step.**
+- Cost: the card arm costs 1.6-7.0 times the cardless one: 7.0 times at this writer's $0.45 a card, 1.6-2.2 times at
+  the §4.4 estimate. The writer's real marginal cost lies between, since it read 58 papers from scratch rather than
+  carding sections already in context (BELIEVED). $0.45 is 6-22 times the estimate.
+- False alarms: both came from card omissions.
+- Catches: the valid run adds one Blocking catch over the cardless one (He et al.), and it is contaminated. The one
+  clean extra catch (Repo2Skill-Evo) came from the void run.
+
+Keep the shipped tooling as an opt-in. Before any rerun:
+1. Check B ignores note-local labels and compares number forms and rounding.
+2. A card records every number its paper's abstract or headline sentences state (Ma's mean, Decan's rise).
+3. The card writer reads none of this note's pilot sections, nor r2-audit-pilot.md.
+4. The bar counts the writer's and the readers' cost and scores natural errors in both arms.
 
 ### 4.5 Parsers and vision reads
 
@@ -660,8 +767,11 @@ prompt changes with no new reading cost.
    card plus $0.015-0.04 a blind read (ASSUMED parameters); the prototype flagged 2 of r1's 4 wrong claims with 0 of 6
    false flags, but its cards were written by a rater who knew the errors, so this is not a rate. Adopt for
    recommendation-driving claims only if, on #726's 18 plants, they add at least 2 Blocking catches or cut the
-   auditor's tool calls by at least 30 % at equal catches. The mechanism has shipped and the pilot is pending. After
-   §4.3.1's 17 of 18, only the tool-call branch can still fire (§4.4.1).
+   auditor's tool calls by at least 30 % at equal catches. **Outcome (§4.4.2): not adopted.** The pilot-2 card audit is void under §4.1 and was not rerun,
+   so the bar is not shown. Pilot 1 alone gives 9 of 9 at Blocking, 1 of 12 false alarms and 37 auditor calls against
+   68. The card arm costs 1.6-7.0 times the cardless one ($0.45 a card here). Both false alarms came from cards that
+   left out what the claim rests on. The one extra catch in the valid run is contaminated by the writer's reading. The
+   tooling stays as an opt-in.
 7. **Read receipts as a note (#729, P3).** Value: checkable text for 21 of 58 received quotes on papers `dev lit`
    cannot fetch, and section-read evidence; expected direct catches of r1's errors 0 of 4. Promote to a local FAIL only
    if at most 1 in 10 refusals over 10 researcher runs is false (ASSUMED threshold). The hook and the notes have
@@ -728,7 +838,10 @@ Parser data (r3 §A): OmniDocBench, olmocr, marker and GROBID READMEs and benchm
 - [ ] #701 arXiv version pin DONE WHEN cite-check notes an unversioned or outdated arXiv link and checks the quote against the pinned version
 - [ ] #732 and #556-#567, #597-#599 backfill DONE WHEN strict `--all` reports 0 problems on each note
 - [ ] #727 researcher names the claim's own targets (outcome-specific extraction, generic field list as the baseline) DONE WHEN the transcript measure over at least 10 new runs is recorded against 24 % [19, 29]
-- [ ] #728 extraction cards DONE WHEN checks A-C ship with tests and cards are scored on #726's 18 plants against the auditor alone
+- [x] #728 extraction cards DONE WHEN checks A-C ship with tests and cards are scored on #726's 18 plants against the auditor alone (scored, not adopted: §4.4.2)
+- [ ] Before any card rerun: check B skips note-local labels and compares number forms and rounding; a card records every number its paper's abstract states; the writer reads no pilot section of this note and not r2-audit-pilot.md DONE WHEN a rerun flags at most 3 of 24 controls by check B, counts the writer's and the readers' cost in its bar, and its writer transcript names no pilot section
+- [ ] A card rerun scores natural (unkeyed) errors in both arms, not only plants (here the card arm caught Repo2Skill-Evo, Nygard and Fluri, which the cardless run held, two of them contaminated) DONE WHEN the rerun's protocol lists the natural errors known before the run and reports catches of them per arm
+- [ ] Read Buscemi et al. 2006 ([Single data extraction generated more errors than double data extraction in systematic reviews](https://doi.org/10.1016/j.jclinepi.2005.11.010)) in full as the human base rate for a second extractor DONE WHEN §3.4 states its design, effect and time cost with a verbatim quote, and the blind reader's cost-benefit in §4.4.2 is restated against it
 - [ ] #729 read receipts as a note DONE WHEN the false-refusal rate over 10 researcher runs is recorded
 - [ ] #730 PDF-only share and parser head-to-head DONE WHEN at least 10 PDF-only papers are scored cell by cell
 - [ ] #731 Table check and a table's own label DONE WHEN a prose quote naming "Table N" falls back to the full text with a note

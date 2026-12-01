@@ -77,6 +77,44 @@ def main() -> None:
     met = blocking >= k_min and false_alarms <= 2
     print(f"  bar: pooled Blocking >= {k_min} of 18 and <= 2 of >= 24 controls; met: {met}")
 
+    # The inputs below are hand-scored counts (BELIEVED, one rater); only the arithmetic is VERIFIED.
+    print("\n## #728 card pilot (card auditors C and D; counts from the hand-backs scored against the keys)")
+    print("  pilot-2 card audit is void under r2-audit-pilot.md 4.1 and was not rerun: pilot 1 alone is valid")
+    show("pilot 1 (valid) caught at Blocking", 9, 9)
+    show("pilot 1 (valid) primary false alarms on controls (Ma)", 1, 12)
+    print(f"  pilot 1 auditor tool calls 37 vs 68 without cards: {1 - 37 / 68:.0%} fewer")
+    est = [58 * c + 0.94 + 1.19 + 2.00 + 1.97 for c in (0.02, 0.07)]
+    print(
+        f"  card arm at the 4.4 estimate of $0.02-0.07 a card: ${est[0]:.2f}-{est[1]:.2f}, "
+        f"{est[0] / 4.61:.1f}-{est[1] / 4.61:.1f}x the cardless $4.61; writer's $0.45 is "
+        f"{0.45 / 0.07:.0f}-{0.45 / 0.02:.1f}x the estimate"
+    )
+    print("  the rows below pool the void pilot-2 run and are reported only")
+    show("card C caught at Blocking (all strict)", 9, 9)
+    show("card D caught at Blocking (all 9 strict; the ninth tagged Nit)", 8, 9)
+    show("pooled caught at Blocking", 17, 18)
+    show("pooled primary false alarms on controls (Ma, Decan)", 2, 24)
+    show("pooled secondary false alarms on controls", 10, 24)
+    show("check B: plants flagged at all", 9, 18)
+    show("check B: plants flagged on the planted number (3; 4 with vec2text's population)", 4, 18)
+    show("check B: controls flagged", 11, 24)
+    show("check B: flagged scored claims that are plants (precision, claim level)", 9, 20)
+    show("blind reader: plants whose cited field's discordance carries the planted value", 2, 18)
+    calls_cards, calls_rerun = 37 + 40, 68 + 59
+    print(
+        f"  auditor tool calls {calls_cards} vs {calls_rerun} without cards: {1 - calls_cards / calls_rerun:.0%} fewer; bar <= 88"
+    )
+    usd = {"card writer": 26.16, "blind readers": 0.94 + 1.19, "card auditors": 2.00 + 1.97}
+    total = sum(usd.values())
+    print(
+        f"  card arm $ at list prices: {usd} = {total:.2f}; without cards (#726 C+D) {2.06 + 2.55:.2f}; "
+        f"ratio {total / (2.06 + 2.55):.1f}x; writer per card (58 cards) {26.16 / 58:.2f}"
+    )
+    print(
+        "  #728 bar (>= 17 of 18 at Blocking, <= 2 primary false alarms, <= 88 auditor calls over two notes): not shown;"
+    )
+    print("  it would hold (17, 2, 77) only if the void pilot-2 run were scored")
+
 
 if __name__ == "__main__":
     main()
