@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from devkit import lit, paths, quota, setup
@@ -359,6 +359,7 @@ settings_values = st.recursive(
 SETTINGS_PIN = {"harness-ops@agent-harness": "owner/harness@v2"}
 
 
+@settings(deadline=None)  # one loaded gate run failed it; 3000 examples alone did not
 @given(
     st.dictionaries(st.sampled_from(["hooks", "env", "model", "enabledPlugins", "x"]), settings_values, max_size=4),
     st.sampled_from([None, {}, {"PreToolUse": []}, {"SessionStart": [{"hooks": []}]}, {"SessionStart": "bad"}]),

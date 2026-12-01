@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from devkit import strictjson
@@ -36,11 +36,13 @@ def test_invalid_json_raises_the_decoder_error():
         strictjson.loads('{\n<<<<<<< before updating\n"a": 1\n}')
 
 
+@settings(deadline=None)
 @given(values)
 def test_any_serialised_value_loads_back_unchanged(value):
     assert strictjson.loads(json.dumps(value)) == value
 
 
+@settings(deadline=None)
 @given(st.dictionaries(st.text(max_size=4), values, min_size=1, max_size=4), st.data())
 def test_repeating_any_key_of_any_object_is_found(obj, data):
     key = data.draw(st.sampled_from(sorted(obj)))
