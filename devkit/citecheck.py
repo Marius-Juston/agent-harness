@@ -18,12 +18,13 @@ Retry-After, through devkit.backoff) and again next run. A 401/403 (paywall, bot
 about the page, so it is reported as unverified, never as ok.
 
 Then each SOURCED claim resting on a paper must quote it verbatim with a locator, and the quote must be in that
-section of the paper's full text (check_quotes, #512), the pinned version's when an arXiv link pins one (#701); a note line per file counts its abstract-only claims. A quote
-located at a table, equation or algorithm is held to that environment's cells in the arXiv e-print's LaTeX, column by
-column, when the paper has one (devkit.eprint, #699). Each such claim also records one search for contrary findings
-or failed replications on an `against:` line (#592). A SOURCED quote on a docs or web page is checked against the
-page's raw HTML, not a model's extract of it (check_pages, #703). An arXiv or DOI link in body text whose citation
-carries no label, in a sentence holding a number, is a claim no rule above sees: it is reported too (unlabelled, #725).
+section of the paper's full text (check_quotes, #512), the pinned version's when an arXiv link pins one (#701); a
+note line per file counts its abstract-only claims. A quote located at a table, equation or algorithm is held to that
+environment's cells in the arXiv e-print's LaTeX, column by column, when the paper has one (devkit.eprint, #699).
+Each such claim also records one search for contrary findings or failed replications on an `against:` line (#592). A
+SOURCED quote on a docs or web page is checked against the page's raw HTML, not a model's extract of it (check_pages,
+#703). An arXiv or DOI link in body text whose citation carries no label, in a sentence holding a number, is a claim
+no rule above sees: it is reported too (unlabelled, #725).
 """
 
 import concurrent.futures
@@ -131,9 +132,11 @@ def arxiv_entries(ids: list[str]) -> dict[str, tuple[str, int]]:
     return found
 
 
-def _stale(rec: dict, now: float) -> bool:
-    """An arXiv record to ask for again: older than CACHE_DAYS, or cached before #701 without the latest version."""
-    return "version" not in rec or now - rec.get("t", 0) > CACHE_DAYS * 86400
+def _stale(rec: dict, now: float, pinned: int = 0) -> bool:
+    """An arXiv record to ask for again: older than CACHE_DAYS, cached before #701 without the latest version, or
+    naming a latest version below the highest one a link pins (`pinned`): a version released since it was cached."""
+    old = "version" not in rec or now - rec.get("t", 0) > CACHE_DAYS * 86400
+    return old or (bool(rec.get("title")) and rec["version"] < pinned)
 
 
 UNPINNED = (
@@ -315,7 +318,10 @@ def check_notes(
         ]
     problems, notes = [], []
     ids = sorted({m.group(1) for _, _, u in cites if (m := ARXIV.search(u))})
-    fresh_ids = [i for i in ids if _stale(cache.get(f"arxiv:{i}", {}), now)]
+    pins: dict[str, int] = {}  # id -> the highest version a link pins
+    for m in (m for _, _, u in cites if (m := ARXIV.search(u)) and m.group(2)):
+        pins[m.group(1)] = max(pins.get(m.group(1), 0), int(m.group(2)))
+    fresh_ids = [i for i in ids if _stale(cache.get(f"arxiv:{i}", {}), now, pins.get(i, 0))]
     if fresh_ids:
         try:
             entries = arxiv_entries(fresh_ids)

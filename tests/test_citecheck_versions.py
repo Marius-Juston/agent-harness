@@ -90,6 +90,41 @@ def test_a_cached_record_without_a_version_is_asked_again(tmp_path, monkeypatch)
     assert any("v1" in n and "v2" in n for n in notes)
 
 
+def test_a_pin_past_the_cached_latest_asks_arxiv_again_before_failing(tmp_path, monkeypatch):
+    """Review round 1 on #754: v5 came out while the cache still says v4. Pinning v5 (what the v4 note asks for) must
+    not fail 'has no v5' for the cache's 14 days; a fresh record that agrees with every pin is not asked again."""
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+    cached = {"t": time.time(), "title": TITLE, "version": 4}
+    citecheck.save_cache(tmp_path / "cite-cache.json", {"arxiv:2607.00001": cached})
+    asked = arxiv_api(monkeypatch, 5)
+    path = tmp_path / "n.md"
+    path.write_text(note("https://arxiv.org/abs/2607.00001v5"))
+    problems, notes = citecheck.check_notes([path], texts=lambda ident: (html(), ""))[1:]
+    assert asked == ["2607.00001"]
+    assert not any("has no v5" in x or "v4" in x for x in problems + notes)
+    asked.clear()
+    citecheck.check_notes([path], texts=lambda ident: (html(), ""))
+    assert asked == []  # the record now says v5
+
+
+def test_a_link_after_a_missing_id_is_still_checked(tmp_path, monkeypatch):
+    """Nit, review round 1 on #754: a missing id ends only its own link's checks."""
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+
+    def get(url, timeout=20):
+        return 200, {}, atom(("2607.00001v4", TITLE))  # 2601.99999 does not exist
+
+    monkeypatch.setattr(citecheck, "_get", get)
+    path = tmp_path / "n.md"
+    path.write_text(
+        "# Research: x\n\nSee [Gone paper title here](https://arxiv.org/abs/2601.99999) and "
+        f"[{TITLE}](https://arxiv.org/abs/2607.00001v3).\n"
+    )
+    _, problems, notes = citecheck.check_notes([path], texts=lambda ident: (html(), ""))
+    assert any("2601.99999 does not exist" in p for p in problems)
+    assert any("v3 is pinned" in n and "v4" in n for n in notes)
+
+
 # ---- the notes ----
 
 

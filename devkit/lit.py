@@ -928,11 +928,12 @@ class Client:
     def full_text(self, ident: str) -> tuple[fulltext.FullText | None, str]:
         """(the paper's full text as sections, or None and why there is none) for an arXiv id (one pinned to a version,
         `<id>v3`, reads that version's copy and caches it apart: #701), a DOI, or a W-id or S2 id (whose record without
-        either is matched by exact title to an OpenAlex work with one, #706): arXiv's HTML, else its PDF; for another DOI Europe PMC's PMC copy (JATS XML), the open-access link `get` prints, then the other
-        locators' copies (_candidates); a short landing page's meta tags are followed once (oa.read_copy). The parsed
-        text, and a definite 'none' (no open-access copy, 404, 403), is cached CACHE_DAYS beside the responses, apart
-        for each set of locator keys (a 'none' found without one, or by an older oa.READER, is asked again). Raises
-        SourceError when the answer was transient (retry later)."""
+        either is matched by exact title to an OpenAlex work with one, #706): arXiv's HTML, else its PDF; for another DOI
+        Europe PMC's PMC copy (JATS XML), the open-access link `get` prints, then the other locators' copies
+        (_candidates); a short landing page's meta tags are followed once (oa.read_copy). The parsed text, and a
+        definite 'none' (no open-access copy, 404, 403), is cached CACHE_DAYS beside the responses, apart for each set
+        of locator keys (a 'none' found without one, or by an older oa.READER, is asked again). Raises SourceError when
+        the answer was transient (retry later)."""
         key = (m.group(1) if (m := ARXIV_ID.match(ident)) else _arxiv_from_doi(ident)) or ident.lower()
         key += "".join(f"|{name}" for name in (oa.CONTACT_ENV, oa.CORE_KEY_ENV) if self.env.get(name))
         path = self.dir / "fulltext" / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".json")
