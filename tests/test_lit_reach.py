@@ -8,10 +8,11 @@ import pytest
 
 from devkit import fulltext, lit, netsafe, oa
 from tests.test_fulltext import pdf_bytes
-from tests.test_lit import EPMC, OA, Clock, public
+from tests.test_lit import EPMC, OA, Clock, jats, public
 
 SECTION = "the operators ignored most alarms once the false alarm rate was high in every plant"
-PAPER_LINES = ["1 Introduction", *[SECTION] * 70, "2 Results", "Operators ignored 41 of 60 alarms."]
+TITLE = "Alarm fatigue in control rooms"  # every scripted record's, printed by every scripted copy of it (#908)
+PAPER_LINES = [TITLE, "1 Introduction", *[SECTION] * 70, "2 Results", "Operators ignored 41 of 60 alarms."]
 
 
 def client(tmp_path, answers: dict, env: dict | None = None, resolve=public):
@@ -35,7 +36,7 @@ def client(tmp_path, answers: dict, env: dict | None = None, resolve=public):
     return c, calls
 
 
-def record(doi: str = "", title: str = "Alarm fatigue in control rooms", oa_url: str = "", wid: str = "W5") -> str:
+def record(doi: str = "", title: str = TITLE, oa_url: str = "", wid: str = "W5") -> str:
     """An OpenAlex work as `get` selects it: no abstract, so lookup() asks every source it may."""
     return json.dumps(
         {
@@ -112,7 +113,7 @@ def test_a_dspace_landing_page_is_followed_to_its_bitstream_pdf(tmp_path):
 
 def test_an_ojs_article_page_is_followed_to_its_pdf_galley_then_its_html_galley(tmp_path):
     pdf, galley = "https://journals.example.org/index.php/jx/article/download/123/456", OJS_PAGE + "/457"
-    paper = "<html><body><h2>1 Introduction</h2><p>" + (SECTION + " ") * 70 + "</p></body></html>"
+    paper = f"<html><body><h1>{TITLE}</h1><h2>1 Introduction</h2><p>" + (SECTION + " ") * 70 + "</p></body></html>"
     answers = {OA: (200, record("10.1000/j", oa_url=OJS_PAGE)), pdf: (403, ""), galley: (200, paper),
                OJS_PAGE: (200, OJS)}  # fmt: skip
     c, calls = client(tmp_path, answers)
@@ -136,7 +137,7 @@ def test_a_followed_link_goes_through_the_netsafe_scheme_check_and_the_shared_bu
     page = "https://repo.example.org/item/2"
     meta = ('<meta name="citation_pdf_url" content="file:///etc/passwd">'
             '<meta name="citation_fulltext_html_url" content="https://www.ncbi.nlm.nih.gov/pmc/articles/PMC77">')  # fmt: skip
-    xml = "<article><body><sec><title>Results</title><p>" + "word " * 1200 + "</p></sec></body></article>"
+    xml = jats(TITLE)
     answers = {OA: (200, record("10.1000/n", oa_url=page)), page: (200, meta), EPMC + "PMC77/fullTextXML": (200, xml)}
     c, calls = client(tmp_path, answers)
     asked: list[str] = []
@@ -220,7 +221,8 @@ def test_a_broken_pdf_behind_a_landing_page_is_named_unreadable(tmp_path):
 
 def test_a_full_paper_page_is_read_as_is_its_meta_tags_not_followed(tmp_path):
     page = "https://journal.example.org/a/1"
-    body = '<meta name="citation_pdf_url" content="https://journal.example.org/a/1.pdf"><p>' + "word " * 1200 + "</p>"
+    body = f'<meta name="citation_pdf_url" content="https://journal.example.org/a/1.pdf"><h1>{TITLE}</h1><p>'
+    body += "word " * 1200 + "</p>"
     c, calls = client(tmp_path, {OA: (200, record("10.1000/f", oa_url=page)), page: (200, body)})
     ft, _ = c.full_text("10.1000/f")
     assert ft and ft.url == page and "https://journal.example.org/a/1.pdf" not in calls
@@ -234,7 +236,7 @@ def test_a_doi_with_a_pmc_copy_reads_europe_pmcs_jats_before_the_records_pdf(tmp
     tried, and read as prose, before Europe PMC was asked."""
     pdf = "https://journal.example.org/a/2.pdf"
     epmc = {"resultList": {"result": [{"title": "T", "doi": "10.1000/m", "pmcid": "PMC42", "isOpenAccess": "Y"}]}}
-    xml = "<article><body><sec><title>Results</title><p>" + "word " * 1200 + "</p></sec></body></article>"
+    xml = jats(TITLE)
     answers = {OA: (200, record("10.1000/m", oa_url=pdf)), EPMC + "search": (200, json.dumps(epmc)),
                EPMC + "PMC42/fullTextXML": (200, xml), pdf: (200, pdf_bytes(PAPER_LINES))}  # fmt: skip
     c, calls = client(tmp_path, answers)

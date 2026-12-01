@@ -1415,12 +1415,25 @@ def test_dev_lit_refs_and_cited_by_over_a_local_fake_server(tmp_path, monkeypatc
 UPW = "https://api.unpaywall.org/v2/"
 CORE = "https://api.core.ac.uk/v3/"
 EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
-CLOSED = {"results": [{"id": "https://openalex.org/W7", "doi": "https://doi.org/10.1000/c", "title": "Closed",
+TITLE = "Alarm Fatigue Revisited"  # the record's, printed by every scripted copy of it (#908)
+CLOSED = {"results": [{"id": "https://openalex.org/W7", "doi": "https://doi.org/10.1000/c", "title": TITLE,
                        "abstract_inverted_index": {"Closed.": [0]}}]}  # fmt: skip
 
 
 def paper_html() -> str:
-    return "<html><body><h2>1 Introduction</h2><p>" + "a sentence of the paper body " * 250 + "</p></body></html>"
+    return (
+        f"<html><body><h1>{TITLE}</h1><h2>1 Introduction</h2><p>"
+        + "a sentence of the paper body " * 250
+        + "</p></body></html>"
+    )
+
+
+def jats(title: str) -> str:
+    """Europe PMC's JATS XML of a paper titled `title`."""
+    front = (
+        f"<front><article-meta><title-group><article-title>{title}</article-title></title-group></article-meta></front>"
+    )
+    return f"<article>{front}<body><sec><title>Results</title><p>" + "word " * 1200 + "</p></sec></body></article>"
 
 
 def locator_client(tmp_path, answers: dict, env: dict | None = None):
@@ -1467,7 +1480,7 @@ def test_without_a_contact_email_unpaywall_is_never_asked(tmp_path):
 def test_europe_pmc_names_a_pmc_copy_after_openalex_answered_without_one(tmp_path):
     """lookup() stops at the first record with an abstract, so Europe PMC is asked for a PMC copy by DOI here."""
     epmc = {"resultList": {"result": [{"title": "Closed", "doi": "10.1000/c", "pmcid": "PMC42", "isOpenAccess": "Y"}]}}
-    xml = "<article><body><sec><title>Results</title><p>" + "word " * 1200 + "</p></sec></body></article>"
+    xml = jats(TITLE)
     answers = {OA: (200, json.dumps(CLOSED)), EPMC + "search": (200, json.dumps(epmc)),
                EPMC + "PMC42/fullTextXML": (200, xml)}  # fmt: skip
     c, calls, _ = locator_client(tmp_path, answers, {oa.CONTACT_ENV: "team@example.org"})
@@ -1480,7 +1493,9 @@ def test_core_full_text_is_read_as_approximate_sections_with_the_key_in_a_header
     from devkit import fulltext
 
     text = (
-        "Abstract\nShort.\n1 Introduction\n" + "words of the body " * 300 + "\n2 Results\nOperators ignored 41 of 60."
+        f"{TITLE}\nAbstract\nShort.\n1 Introduction\n"
+        + "words of the body " * 300
+        + "\n2 Results\nOperators ignored 41 of 60."
     )
     core = {"results": [{"id": 9, "downloadUrl": "https://core.ac.uk/download/9.pdf", "fullText": text}]}
     c, calls, _ = locator_client(
@@ -1493,7 +1508,7 @@ def test_core_full_text_is_read_as_approximate_sections_with_the_key_in_a_header
     assert "41 of 60" in ft.locate("2")[1]
     (core_call,) = [(u, h) for u, h in calls if u.startswith(CORE)]
     assert core_call == (
-        CORE + "search/works?q=doi%3A%2210.1000%2Fc%22&limit=1",
+        CORE + f"search/works?q=doi%3A%2210.1000%2Fc%22&limit={oa.CORE_WORKS}",
         {"authorization": "Bearer fake-core-1"},
     )
     assert "fake-core-1" not in stored(tmp_path)
@@ -1665,7 +1680,7 @@ def test_a_none_cached_without_a_locator_key_is_asked_again_once_the_key_is_set(
     """Regression: the owner sets CORE_API_KEY, but `dev lit read` kept the keyless 'none' (and CORE's keyless
     placeholder answer) for CACHE_DAYS."""
     hidden = {"id": 3, "fullText": "Not available for public API users.", "downloadUrl": ""}
-    text = "1 Introduction\n" + "words of the body " * 300
+    text = f"{TITLE}\n1 Introduction\n" + "words of the body " * 300
     c, _, _ = locator_client(tmp_path, {OA: (200, json.dumps(CLOSED)), CORE: (200, json.dumps({"results": [hidden]}))})
     assert c.full_text("10.1000/c")[0] is None
     answers = {OA: (200, json.dumps(CLOSED)), CORE: (200, json.dumps({"results": [{**hidden, "fullText": text}]}))}
