@@ -11,7 +11,8 @@ MAX_MEMBERS members, MAX_TEX bytes per .tex file, MAX_TEXT bytes in all). Commen
 `\\iffalse` blocks are dropped and `\\input`/`\\include` resolved before anything is read. Numbering follows the
 counters as LaTeX sets them: one per float `\\caption` (a subfloat's does not count), one per numbered line of an
 equation environment, `\\numberwithin` a section; a class that numbers otherwise can be off, so cite-check takes a
-locator the source lacks as a note, never a problem.
+locator the source lacks as a note, never a problem. Nor is that numbering taken on trust (#851): an environment is
+the paper's Table 2 or Eq. 3 only when the paper's PDF prints it so (unprinted), else cite-check falls back alike.
 """
 
 import contextlib
@@ -235,6 +236,8 @@ class Source:
     envs: list[Env]
     text: fulltext.FullText  # its sections as LaTeX (kind "latex"), so FullText.locate finds '3.2' or 'Results'
     plain: Callable[[str], str]  # LaTeX to text, with the paper's own macros
+    printed: fulltext.Printed | None = None  # the paper's PDF text layer, which confirms a number (#851)
+    no_pdf: str = "no PDF text was read"  # why `printed` is None
 
     def outline(self) -> str:
         count = {k: sum(len(e.numbers) for e in self.envs if e.kind == k) for k in ("Table", "Eq.", "Algorithm")}
@@ -650,3 +653,38 @@ def missing_numbers(src: Source, env: Env, quote: str) -> list[str]:
 def _escape(s: str) -> str:
     """A quote's `%` read as a per cent sign, not a LaTeX comment."""
     return re.sub(r"(?<!\\)%", r"\\%", s)
+
+
+def unprinted(src: Source, env: Env, locator: str) -> str:
+    """Why the paper's PDF does not confirm that `env` is what `locator` names, '' when it does (#851). A float: its
+    printed heading ('Table 2', 'Fig. 2') before its caption's opening words, which no other caption of its kind
+    shares, and no other caption printed under that number; an equation: its label '(3)' ending the one printed line
+    that holds its whole text and no other equation's. The source's own numbering is a reading of LaTeX that a
+    class, a .sty or a conditional can change, so it never decides alone."""
+    if src.printed is None:
+        return src.no_pdf
+    m = ENV_LOCATOR.match(locator.strip())
+    number = (m.group(2) if m else env.numbers[0] if len(env.numbers) == 1 else "").upper()
+    alike = [e for e in src.envs if e.kind == env.kind and e is not env]
+    if env.kind == "Eq.":
+        rows = [r[0] for r in env.rows if r]
+        others = [r[0] for e in alike for r in e.rows if r]
+        if number and any(src.printed.labelled(number, r, others + [x for x in rows if x != r]) for r in rows):
+            return ""
+        return f"{src.printed.url} prints no one line labelled ({number}) that holds this equation whole"
+    printed = _printed_as(src, env, alike)
+    if printed == {number} and not any(number in _printed_as(src, e, [x for x in alike if x is not e] + [env])
+                                       for e in alike):  # fmt: skip
+        return ""
+    if printed == {number}:
+        return f"{src.printed.url} prints another {env.kind.lower()}'s caption under {env.kind} {number} too"
+    if printed:
+        return f"{src.printed.url} prints its caption under {env.kind} {', '.join(sorted(printed))}"
+    return f"{src.printed.url} prints no {env.kind} heading before words of its caption that no other caption holds"
+
+
+def _printed_as(src: Source, env: Env, alike: list[Env]) -> set[str]:
+    """The numbers the PDF prints `env`'s caption under (fulltext.Printed.numbers), its words its own among `alike`."""
+    words = fulltext.opening(env.caption, [e.caption for e in alike], least=2)
+    lead = fulltext.lead(env.caption)
+    return {n for n, _ in src.printed.numbers(env.kind, words, lead)} if src.printed and words else set()

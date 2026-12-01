@@ -42,13 +42,22 @@ SECTION_NUMBER = rf"(?:{ROMAN}-[A-Z]\d*|\d+|[A-Z]|{ROMAN})(?:\.\d+)*"
 # One table or figure number, and a list or range of them after a plural: 'Tables 2 and 4', 'Figs. 1-3' (#743)
 TABLE_NUMBER = rf"(?:[A-Z]?\d+|{ROMAN}\b)"
 TABLES = rf"[ \t]*{TABLE_NUMBER}(?:[ \t]*(?:,|and|&|to|[-–—])[ \t]*{TABLE_NUMBER})*"
+# A numbered statement (a theorem-like environment) as notes write it, each word to the kind it names (#851)
+STATEMENT_KINDS = {"theorem": "Theorem", "thm": "Theorem", "lemma": "Lemma", "lem": "Lemma", "proposition":
+                   "Proposition", "prop": "Proposition", "corollary": "Corollary", "cor": "Corollary", "definition":
+                   "Definition", "defn": "Definition", "def": "Definition", "conjecture": "Conjecture", "assumption":
+                   "Assumption", "remark": "Remark"}  # fmt: skip
+STATEMENT_NUMBER = r"(?:[A-Z]\.)?\d+(?:\.\d+)*(?![\w-])"  # 1, 4.1, A.2: never 'Theorem 1' of 'Theorem 10'
+STATEMENT_WORD = r"(?:Theorem|Thm\.?|Lemma|Lem\.?|Proposition|Prop\.?|Corollary|Cor\.?|Definition|Defn?\.?|Conjecture|Assumption|Remark)"
+STATEMENT = re.compile(rf"(?i)^\s*({STATEMENT_WORD})[ \t]*({STATEMENT_NUMBER})")
 # A locator as notes write it: "abstract", "§3.2", "§V-E2", "§Results", "Section 4", "Appendix B", "Table 2",
-# "Tables 2 and 4", "Fig. 3", "Eq. (1)", "Algorithm 1", "p. 7".
+# "Tables 2 and 4", "Fig. 3", "Eq. (1)", "Algorithm 1", "p. 7", "Theorem 1", "Lemma 4.2".
 LOCATOR = re.compile(
     r"\babstract\b|§\s*[A-Za-z0-9][\w.]*(?:-[A-Za-z]\w*)*(?-i:(?:(?<![\d.])[ \t]+[A-Z][a-z]+)*)"
     r"|\b(?:Section|Sec\.)[ \t]+[\w.]+(?:-[A-Za-z]\w*)*|\bAppendix[ \t]+[A-Z0-9][\w.]*"
     rf"|\b(?:Tables|Figures|Figs\.){TABLES}|\b(?:Table|Tab\.|Figure|Fig\.)[ \t]*{TABLE_NUMBER}|\bpp?\.[ \t]*\d+"
-    r"|\b(?:Equation|Eqn?\.|Algorithm|Alg\.)[ \t]*\(?[A-Z]?\d+(?:\.\d+)*[a-z]?\)?",
+    r"|\b(?:Equation|Eqn?\.|Algorithm|Alg\.)[ \t]*\(?[A-Z]?\d+(?:\.\d+)*[a-z]?\)?"
+    rf"|\b{STATEMENT_WORD}[ \t]*{STATEMENT_NUMBER}",
     re.I,
 )
 # captions, equations, algorithms and pages: the whole text (and the LaTeX source's environment, devkit.eprint)
@@ -82,6 +91,9 @@ class FullText:
         if SECTIONLESS.match(loc):
             return None
         heads = [h for h, _ in self.sections]
+        if said := statement(loc):  # 'Theorem 1': the heading that numbers it so, never 'Theorem 1.1' (#851)
+            start = next((i for i, h in enumerate(heads) if statement(h) == said), None)
+            return None if start is None else (heads[start], self.sections[start][1])
         if loc.lower() == "abstract":
             start = next((i for i, h in enumerate(heads) if re.search(r"\babstract\b", h, re.I)), None)
             return None if start is None else (heads[start], self.sections[start][1])
@@ -123,6 +135,13 @@ def from_record(rec: dict) -> FullText | None:
     if rec.get("format", 1) != FORMAT and rec["kind"] in MARKUP:
         raise KeyError("format")  # markup parsed by another parser version: read the paper again
     return FullText(rec["url"], rec["kind"], [tuple(s) for s in rec["sections"]], rec.get("levels") or [])
+
+
+def statement(locator: str) -> tuple[str, str] | None:
+    """(kind, number) of a numbered statement a locator or heading names: ('Theorem', '4.1') of 'Thm. 4.1' or of
+    'Theorem 4.1 (Bound).'; None for anything else."""
+    m = STATEMENT.match(locator)
+    return (STATEMENT_KINDS[m.group(1).rstrip(".").lower()], m.group(2)) if m else None
 
 
 def _number(heading: str) -> str:
@@ -402,6 +421,13 @@ def from_pdf(data: bytes, url: str, seconds: float = PDF_SECONDS, memory: int = 
     cite-check reports a quote outside the located section of a PDF as a note, not a problem. None when the PDF is
     over PDF_MAX_BYTES, broken, or not parsed within `seconds` and `memory` bytes (pypdf runs in a subprocess under
     an address-space limit, killed at the time limit)."""
+    pages = pdf_pages(data, seconds, memory)
+    return None if pages is None else from_text("\n".join(pages), url, "pdf")
+
+
+def pdf_pages(data: bytes, seconds: float = PDF_SECONDS, memory: int = PDF_MEMORY) -> list[str] | None:
+    """The text layer of each of a PDF's first MAX_PAGES pages, read in the sandboxed subprocess from_pdf uses; None
+    when the PDF is over PDF_MAX_BYTES, broken, or not read within `seconds` and `memory` bytes."""
     if len(data) > PDF_MAX_BYTES:
         return None
     cmd = [sys.executable, "-I", "-m", "devkit.fulltext", str(MAX_PAGES), str(memory)]
@@ -409,9 +435,136 @@ def from_pdf(data: bytes, url: str, seconds: float = PDF_SECONDS, memory: int = 
         out = subprocess.run(cmd, input=data, capture_output=True, timeout=seconds, check=False)
     except subprocess.TimeoutExpired:
         return None
-    if out.returncode != 0:
-        return None
-    return from_text("\n".join(json.loads(out.stdout)), url, "pdf")
+    return json.loads(out.stdout) if out.returncode == 0 else None
+
+
+# ---- a number as the paper prints it (#851) ----
+# arXiv's HTML can number a theorem, table or equation as the paper does not, and a LaTeX source can typeset in ways
+# a reader of it does not model (\iffull, a class's counters, a .sty). The PDF's text layer is what the paper prints:
+# a number is the paper's only when the PDF shows its heading ('Theorem 1', 'Table 2') followed, within WINDOW
+# normalised characters and with no other heading between, by that item's opening words.
+
+WINDOW = 400  # normalised characters from a printed heading to its item's opening words
+LINE = "\ue002"  # marks where a line of the text layer starts: a printed heading starts one, a reference seldom
+# each kind's heading as normalise() reads it, abbreviations too ('Fig. 3')
+PRINTED_KINDS = {"theorem": "theorem", "lemma": "lemma", "proposition": "proposition", "corollary": "corollary",
+                 "definition": "definition", "conjecture": "conjecture", "assumption": "assumption", "remark": "remark",
+                 "example": "example", "claim": "claim", "table": r"table|tab\.", "figure": r"figure|fig\.",
+                 "algorithm": "algorithm"}  # fmt: skip
+# after normalise(): 'theorem4.1.' gives '4.1', 'a.2' too; a reference ('Theorem 1, ...', '(see Theorem 1)') is none
+PRINTED_NUMBER = r"((?:[a-z]\.)?\d+(?:\.\d+)*)(?![\d,);])"
+ANY_HEAD = re.compile(rf"{LINE}(?:{'|'.join(PRINTED_KINDS.values())}){PRINTED_NUMBER}")
+PLAIN_WORD = re.compile(r"[A-Za-z][A-Za-z'-]*[,.;:]?")  # prose; math (alttext, LaTeX, PDF glyphs) reads otherwise
+
+
+OPENING_SPAN = 25  # words of a statement or caption its opening run is taken from: well inside WINDOW
+
+
+def opening(text: str, others: list[str], least: int = 3, most: int = 6) -> str:
+    """Words that open `text` (a statement or a caption) and no text of `others` (its peers) holds: of the runs of
+    plain words among its first OPENING_SPAN words, longest first, the first stretch of up to `most` words that is
+    in no peer. Plain words read alike in the PDF, the HTML and the LaTeX, where math does not. '' when no stretch
+    of `least` words is its own."""
+    runs: list[list[str]] = [[]]
+    for word in text.split()[:OPENING_SPAN]:
+        if PLAIN_WORD.fullmatch(word):
+            runs[-1].append(word)
+        elif runs[-1]:
+            runs.append([])
+    peers = [normalise(x) for x in others]
+    for run in sorted((r for r in runs if len(r) >= least), key=len, reverse=True):
+        for at in range(max(1, len(run) - most + 1)):
+            words = " ".join(run[at : at + most])
+            if not any(normalise(words) in p for p in peers):
+                return words
+    return ""
+
+
+@dataclass
+class Printed:
+    """A PDF's text layer, page by page: where the paper's own numbers can be read."""
+
+    url: str
+    pages: list[str]
+
+    def places(self, kind: str, words: str, lead: str) -> list[tuple[str, int, int]]:
+        """(number, page, where on the page) of each place the PDF prints a `kind` heading ('Theorem') right before
+        its item: the heading starts a line, ends its number with '.', ':', '(' or the line ('Theorem 1 we let' is a
+        reference), and the item starts at once with `lead` (its first plain words), after only that punctuation and
+        a parenthesised title ('Theorem 1 (Bound).'); then its own `words` follow within WINDOW characters with no
+        heading, nor a split or hidden one ('Theorem' / '2.'), between. A reference ending a sentence ('Theorem 1. We
+        now turn ...') opens with other words. [] when `words` or `lead` is ''."""
+        word = PRINTED_KINDS.get(kind.casefold(), re.escape(kind.casefold()))
+        want, first, head = normalise(words), normalise(lead), re.compile(rf"{LINE}(?:{word}){PRINTED_NUMBER}")
+        found: list[tuple[str, int, int]] = []
+        for page, text in enumerate(self.pages, 1):
+            flat = normalise("".join(LINE + line + "\n" for line in text.splitlines()))
+            keep = [i for i, ch in enumerate(flat) if ch != LINE]  # the words are found across line starts
+            prose = "".join(flat[i] for i in keep)
+            at = prose.find(want) if want and first else -1
+            while at >= 0:
+                start = keep[at]
+                heads = [m for m in ANY_HEAD.finditer(flat, max(0, start - WINDOW), start) if _heading(flat, m, start)]
+                h = heads[-1] if heads else None
+                if h and head.fullmatch(h[0]) and start - h.end() <= WINDOW and _opens(flat, h.end(), start, first):
+                    found.append((h[1].upper(), page, h.start()))
+                at = prose.find(want, at + 1)
+        return list(dict.fromkeys(found))
+
+    def numbers(self, kind: str, words: str, lead: str) -> list[tuple[str, int]]:
+        """(number, page) of each place `places` finds."""
+        return list(dict.fromkeys((n, page) for n, page, _ in self.places(kind, words, lead)))
+
+    def labelled(self, number: str, content: str, others: list[str]) -> int:
+        """The page of the one line that ends with the equation label '(number)' and holds `content` (an equation's
+        whole text, normalised) and no text of `others` (the other equations); 0 when no line, or more than one,
+        does, or when `content` is under LABELLED_MIN characters (too short to tell one equation from another)."""
+        label, want = f"({number})".casefold(), normalise(content)
+        rivals = [x for x in map(normalise, others) if x]
+        pages = [
+            page
+            for page, text in enumerate(self.pages, 1)
+            for flat in map(normalise, text.splitlines())
+            if flat.endswith(label) and want in flat[: -len(label)] and not any(x in flat for x in rivals)
+        ]
+        return pages[0] if len(want) >= LABELLED_MIN and len(pages) == 1 else 0
+
+
+LABELLED_MIN = 5  # normalised characters an equation needs before its printed line can confirm its label
+
+
+def _heading(flat: str, m: re.Match, before: int) -> bool:
+    """`m` (an ANY_HEAD match) is a printed heading before position `before`: its number ends at '.', ':', '(' or
+    the line's end, or, for an algorithm (whose caption runs on: 'Algorithm 1 Greedy pruning'), at a letter."""
+    after = flat[m.end() : m.end() + 1]
+    return m.end() <= before and (
+        after in (".", ":", "(", LINE, "") or (m[0][1:].startswith("algorithm") and after.isalpha())
+    )
+
+
+# what may sit between a heading's number and its item: its punctuation and a title, '(Johnson & Zhang (2013))' too
+TITLE = re.compile(r"[.:]?(?:\((?:[^()]|\([^()]*\))*\)[.:]?)?")
+# a heading's word with a number starting a line, or split from it by a line break: a hidden or split heading leaves
+# one; mid-line ('Suppose that Assumption 1 holds') it is the item's own reference
+HEAD_WORD = re.compile(rf"{LINE}(?:{'|'.join(PRINTED_KINDS.values())}){LINE}?(?:[a-z]\.)?\d")
+
+
+def _opens(flat: str, end: int, start: int, first: str) -> bool:
+    """The item opens right after a heading's number (which ends at `end`) with `first`, after only TITLE and line
+    breaks, and no heading word sits between it and its words at `start`."""
+    rest = flat[end : end + WINDOW + len(first)].replace(LINE, "")
+    title = TITLE.match(rest)
+    return rest[title.end() if title else 0 :].startswith(first) and not HEAD_WORD.search(flat, end, start)
+
+
+def lead(text: str, most: int = 2) -> str:
+    """The plain words `text` (a statement or a caption) starts with, up to `most`: '' when it opens with math."""
+    words = []
+    for word in text.split()[:most]:
+        if not PLAIN_WORD.fullmatch(word):
+            break
+        words.append(word)
+    return " ".join(words)
 
 
 def from_text(text: str, url: str, kind: str = "text") -> FullText:

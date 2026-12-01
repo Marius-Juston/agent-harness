@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from devkit import citecheck, eprint, fulltext, lit, pdfpage
+from devkit import citecheck, eprint, fulltext, lit, pdfpage, printed
 
 CONTEXT = 200  # characters printed around a found quote, half on each side
 ONLY = "cite-check checks {url} and will not find this quote; quote the HTML/PDF wording"
@@ -112,15 +112,39 @@ def _full_text(c: lit.Client, ident: str) -> tuple[fulltext.FullText | None, str
     return ft, "" if ft else f"no full text for {ident}: {why}; cite-check accepts only an `abstract-only` claim"
 
 
+def _latex(c: lit.Client, ident: str) -> tuple[eprint.Source | None, str]:
+    """The LaTeX source with the PDF's text layer, which confirms a statement's number (printed.source)."""
+    try:
+        return printed.source(c, ident)
+    except lit.SourceError as exc:
+        return None, f"the e-print was not reachable now ({exc})"
+
+
 def paper(c: lit.Client, ident: str, quotes: list[str], section: str = "") -> tuple[int, str]:
-    """`dev lit read <id> [--section S] --find Q`: each quote judged at the section it sits in (or at S)."""
+    """`dev lit read <id> [--section S] --find Q`: each quote judged at the section it sits in (or at S). A theorem,
+    lemma or definition is found by the number the paper's PDF prints, as cite-check finds it (#851)."""
     ft, why = _full_text(c, ident)
     if ft is None:
         return 1, why
-    scope, where = _sections(ft, section)
+    src: eprint.Source | None = None
+    said, asked = "", bool(fulltext.statement(section))
+    if asked:
+        src, why = _latex(c, ident)
+        pdf, no_pdf = (src.printed, src.no_pdf) if src else (None, why)
+        head, said = printed.placed(pdf, no_pdf, ft, section, ident)
+        found = ft.locate(head) if head else None
+        if found is None:
+            return 1, f"{said}\n{section!r} is not in the outline:\n{ft.outline()}".lstrip()
+        scope, where = [(section, found[1])], f"{found[0]} of {ft.url}"
+    else:
+        scope, where = _sections(ft, section)
     if scope is None:
         return 1, where
-    return report([verdict(ident, ft, q, locate(scope, q), where) for q in quotes])
+    hits = [locate(scope, q) for q in quotes]
+    if not asked and any(h and fulltext.statement(h[0]) for h in hits):  # at a statement the HTML numbers
+        src = _latex(c, ident)[0]
+    code, text = report([verdict(ident, ft, q, h, where, src=src) for q, h in zip(quotes, hits, strict=True)])
+    return code, f"note: {said}\n{text}" if said and src is None else text  # a source's notes come per quote
 
 
 def source(c: lit.Client, ident: str, quotes: list[str], section: str = "") -> tuple[int, str]:
@@ -131,7 +155,7 @@ def source(c: lit.Client, ident: str, quotes: list[str], section: str = "") -> t
     if ft is None:
         return 1, why
     try:
-        src, why = eprint.source(c, ident)
+        src, why = printed.source(c, ident)  # with the PDF, which confirms an environment's number (#851)
     except lit.SourceError as exc:
         return 1, f"no LaTeX source for {ident} now ({exc}): try again later"
     if src is None:
