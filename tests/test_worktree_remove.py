@@ -16,10 +16,17 @@ IGNORED = {".venv/lib/x.py": "x\n", ".scratch/notes.txt": "n\n", ".hypothesis/db
 
 
 @pytest.fixture
-def repo(repo_prs, tmp_path):  # noqa: F811 - the fixture imported above
-    """The `branches` repository with a .gitignore and a bare `origin`; returns (repo, prs)."""
+def repo(repo_prs, tmp_path, monkeypatch):  # noqa: F811 - the fixture imported above
+    """The `branches` repository with a .gitignore and a bare `origin`; returns (repo, prs). Every repository a test
+    makes (a submodule's upstream, a nested clone) gets a git identity from the environment, not the runner's config;
+    the global and system config are hidden, as on a CI runner without an identity."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@t")
     r, prs = repo_prs
-    commit(r, {".gitignore": ".venv/\n.scratch/\n.hypothesis/\n__pycache__/\n"}, "ignore")
+    commit(r, {".gitignore": ".venv/\n.cache/\n.scratch/\n.hypothesis/\n__pycache__/\n"}, "ignore")
     sh(tmp_path, "git", "init", "-q", "--bare", str(tmp_path / "origin.git"))
     sh(r, "git", "remote", "add", "origin", str(tmp_path / "origin.git"))
     sh(r, "git", "push", "-q", "origin", "main")
@@ -168,11 +175,13 @@ def test_a_worktree_or_repository_nested_in_an_ignored_folder_is_never_deleted(r
     inner = wt / ".scratch" / "inner"
     sh(r, "git", "worktree", "add", "-q", "-b", "15-inner", str(inner), "main")
     (inner / "draft.md").write_text("precious\n")
-    clone = wt / ".venv" / "clone"
-    sh(tmp_path, "git", "init", "-q", str(clone))
+    clones = [wt / ".venv" / "clone", wt / ".cache" / "clone"]  # .cache sorts before .git: the walk must enter it
+    for clone in clones:
+        sh(tmp_path, "git", "init", "-q", str(clone))
     removed, lines = branches.remove_worktree(str(wt))
     assert not removed and f"  worktree {inner} lies inside it" in lines
-    assert f"  a git repository or worktree lies inside it: {clone}" in lines
+    for clone in clones:
+        assert f"  a git repository or worktree lies inside it: {clone}" in lines
     assert sum(str(inner) in line for line in lines) == 1  # named once, as a worktree
     assert (inner / "draft.md").exists()
 
