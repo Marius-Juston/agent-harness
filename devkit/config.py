@@ -284,10 +284,13 @@ def _arch(table: dict) -> dict:
     return {**ARCH, **table}
 
 
+DECIMAL = r"0|[1-9][0-9]{0,2}"  # as str(n) writes it: '00' or '007' is not a spelling a person or a file means (#871)
+
+
 def parse_cap(text: str) -> int:
     """A quota cap percent: a decimal integer 0-100 (surrounding whitespace allowed), else ValueError."""
     t = text.strip()
-    if not re.fullmatch(r"[0-9]{1,3}", t) or int(t) > 100:
+    if not re.fullmatch(DECIMAL, t) or int(t) > 100:
         raise ValueError(f"quota cap {text!r}: expected an integer percent 0-100")
     return int(t)
 
@@ -295,7 +298,7 @@ def parse_cap(text: str) -> int:
 def parse_slots(text: str) -> int:
     """A gate slot count: a decimal integer 1-256 (surrounding whitespace allowed), else ValueError."""
     t = text.strip()
-    if not re.fullmatch(r"[0-9]{1,3}", t) or not 1 <= int(t) <= 256:
+    if not re.fullmatch(DECIMAL, t) or not 1 <= int(t) <= 256:
         raise ValueError(f"gate slots {text!r}: expected a whole number 1-256")
     return int(t)
 

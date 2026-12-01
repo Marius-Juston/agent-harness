@@ -6,6 +6,7 @@ import concurrent.futures
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -306,22 +307,87 @@ def test_outside_a_repository_nothing_is_written_and_nothing_fails(tmp_path):
     assert out.returncode == 0 and out.stdout == "" and not any(tmp_path.rglob("*.jsonl"))
 
 
-def _timed(payload: dict, cwd: Path, n: int = 9) -> float:
+BUDGET_S = 0.050  # CPU time a call may take (#729)
+# Wall time a call may take: not a budget but a guard against a call that waits (a sleep, a lock, a hung git), which
+# CPU time cannot see (#866). The median wall per call measured at most 0.134 s at load 75-100 on 32 cores (64 busy
+# loops and other gates, #848), where the median CPU time stayed under 0.040 s; a run-queue wait grows with the load,
+# so this is loose: a wait of a second fails it, one of 0.1 s does not.
+WALL_S = 0.5
+
+
+def _call(data: str, script: Path = SCRIPT) -> tuple[float, float]:
+    """(CPU seconds, wall seconds) of one hook call. The CPU time (user and system, with the git it runs) is the
+    kernel's account of the reaped process (os.wait4): a run queue's wait on a loaded machine is not in it."""
+    started = time.perf_counter()
+    proc = subprocess.Popen(
+        ["python3", str(script)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    assert proc.stdin is not None
+    proc.stdin.write(data.encode())
+    proc.stdin.close()
+    _, status, usage = os.wait4(proc.pid, 0)
+    wall = time.perf_counter() - started
+    proc.returncode = os.waitstatus_to_exitcode(status)
+    assert proc.returncode == 0
+    return usage.ru_utime + usage.ru_stime, wall
+
+
+def _timed(payload: dict, cwd: Path, n: int = 15, script: Path = SCRIPT) -> tuple[float, float]:
+    """(median CPU seconds, median wall seconds) of `n` calls (#848). The median, not the fastest: a cost that most
+    calls pay (a slow path, a cache miss) must count, as the median of wall time made it count before."""
     data = json.dumps(payload | {"cwd": str(cwd)})
-    took = []
-    for _ in range(n):
-        t = time.perf_counter()
-        subprocess.run(["python3", str(SCRIPT)], input=data, capture_output=True, text=True, check=True)
-        took.append(time.perf_counter() - t)
-    return statistics.median(took)
+    cpu, wall = zip(*(_call(data, script) for _ in range(n)), strict=True)
+    return statistics.median(cpu), statistics.median(wall)
 
 
 def test_the_hook_adds_at_most_50_ms_a_call(tmp_path):
-    """Run as the hook runs (the host's python3, a fresh process): the median of 9 calls, a paper read (parse, git,
-    hash, append) and a plain command (parse, nothing to log)."""
+    """Run as the hook runs (the host's python3, a fresh process): the median CPU time of 15 calls, a paper read
+    (parse, git, hash, append) and a plain command (parse, nothing to log); their median wall time stays under the
+    loose WALL_S, so a call that waits is caught too."""
     cwd = repo(tmp_path)
-    assert _timed(bash("dev lit read 2607.00001 --section 3.2", SECTION * 50), cwd) < 0.050
-    assert _timed(bash("ls -la"), cwd) < 0.050
+    cpu, wall = _timed(bash("dev lit read 2607.00001 --section 3.2", SECTION * 50), cwd)
+    assert cpu < BUDGET_S
+    assert wall < WALL_S
+    cpu, wall = _timed(bash("ls -la"), cwd)
+    assert cpu < BUDGET_S
+    assert wall < WALL_S
+
+
+def _variant(tmp_path: Path, prelude: str) -> Path:
+    """A copy of the hook that runs `prelude` (lines at the top of main()) before its own work."""
+    text = SCRIPT.read_text()
+    head = "def main() -> int:\n"
+    assert head in text
+    script = tmp_path / "read_receipt_variant.py"
+    script.write_text(text.replace(head, head + "".join(f"    {line}\n" for line in prelude.splitlines()), 1))
+    return script
+
+
+def test_a_hook_slow_on_most_calls_fails_the_budget(tmp_path):
+    """#870 round 1: a hook that spends 40 ms more CPU on 4 calls in 5 (counted in a file, so the same calls every
+    run) costs over 50 ms on most calls; the fastest of 15 let it pass, the median does not."""
+    count = tmp_path / "calls"
+    count.write_text("0")
+    script = _variant(
+        tmp_path,
+        f"import pathlib\n"
+        f"seen = pathlib.Path({str(count)!r})\n"
+        f"n = int(seen.read_text())\n"
+        f"seen.write_text(str(n + 1))\n"
+        f"end = time.process_time() + 0.040\n"
+        f"while n % 5 and time.process_time() < end:\n"
+        f"    pass",
+    )
+    cpu, _ = _timed(bash("ls -la"), repo(tmp_path), script=script)
+    assert cpu >= BUDGET_S
+
+
+def test_a_hook_that_waits_a_second_fails_the_wall_guard(tmp_path):
+    """#870 round 1: a call that sleeps uses no CPU, so only the wall-time guard sees it."""
+    script = _variant(tmp_path, "time.sleep(1.0)")
+    cpu, wall = _timed(bash("ls -la"), repo(tmp_path), n=3, script=script)
+    assert cpu < BUDGET_S
+    assert wall >= WALL_S
 
 
 @given(st.text(max_size=300))

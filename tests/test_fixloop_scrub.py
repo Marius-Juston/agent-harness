@@ -264,23 +264,36 @@ ADVERSARIAL = {
 }
 
 
-def _seconds(line: str) -> float:
-    best = float("inf")
-    for _ in range(5):  # the fastest of five, so a busy runner's pause does not count
-        start = time.perf_counter()
-        fixloop.scrubbed(line)
-        best = min(best, time.perf_counter() - start)
-    return best
+def _cpu_seconds(line: str) -> float:
+    start = time.process_time()
+    fixloop.scrubbed(line)
+    return time.process_time() - start
+
+
+def _fastest(short: str, long: str, ratio: float, floor: float = 0.005) -> tuple[float, float]:
+    """(fastest CPU seconds of `long`, of `short` but at least `floor`), timed in turns, five rounds and up to twenty
+    while `long` is between `ratio` and 1.5 `ratio` times `short` (#848). CPU time leaves out the waits a machine whose
+    load is above its core count puts between a process's slices; taking turns gives both lines the same cache and SMT
+    neighbours; noise only adds time, so more rounds only bring each fastest closer to its true cost and a quadratic
+    rule (16 times at 4n) stays over 8 times however many run. One past 1.5 `ratio` is no noise: it stops at five."""
+    fast_short = fast_long = float("inf")
+    for done in range(1, 21):
+        fast_short = min(fast_short, _cpu_seconds(short))
+        fast_long = min(fast_long, _cpu_seconds(long))
+        if done >= 5 and not ratio <= fast_long / max(fast_short, floor) < 1.5 * ratio:
+            break
+    return fast_long, max(fast_short, floor)
 
 
 @pytest.mark.parametrize("esc", ["", "\x1b[31m"], ids=["plain", "with-an-escape"])
 @pytest.mark.parametrize("form", sorted(ADVERSARIAL))
 def test_a_line_repeating_a_rules_start_is_scrubbed_in_linear_time(form, esc):
-    # time(4n) / time(n): about 4 when linear, 16 when quadratic, whatever the machine's speed. scrubbed() reads the
-    # whole line (LINE_CAP only bounds what it posts), so a quadratic rule shows here.
+    # time(4n) / time(n): about 4 when linear, 16 when quadratic, whatever the machine's speed or load. scrubbed()
+    # reads the whole line (LINE_CAP only bounds what it posts), so a quadratic rule shows here.
     unit = ADVERSARIAL[form]
     line = esc + "a" + unit * (128_000 // len(unit))
-    assert _seconds(line + line[len(esc) :] * 3) < 8 * max(_seconds(line), 0.005)
+    long, short = _fastest(line, line + line[len(esc) :] * 3, 8)
+    assert long < 8 * short
 
 
 _PEM_BODY = [("Q" + str(i % 10) + "zW") * 16 for i in range(25)]  # 25 base64 lines of 64, as a 2048-bit RSA key has
