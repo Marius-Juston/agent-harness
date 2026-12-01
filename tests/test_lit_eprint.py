@@ -1,15 +1,18 @@
 """`dev lit read --source` and cite-check against an arXiv e-print's LaTeX (#699). No network: e-prints are built here."""
 
 import gzip
+import hashlib
+import html
 import io
+import json
 import tarfile
 from pathlib import Path
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from devkit import citecheck, cli, eprint, fulltext, lit
+from devkit import citecheck, cli, eprint, fulltext, lit, titlematch
 
 ID = "2607.00001"
 URL = f"https://arxiv.org/e-print/{ID}"
@@ -94,11 +97,26 @@ class Net:
         return status, {}, body
 
 
-def client(tmp_path, net: Net) -> lit.Client:
+def arxiv_api(title: str = "A test paper", asked: list[str] | None = None):
+    """The arXiv API at the network edge: every id asked for is titled `title` (the main file's \\title must match it,
+    #916); any other URL is not found. `asked` gathers the URLs."""
+
+    def get(url, headers):
+        (asked if asked is not None else []).append(url)
+        if not url.startswith("https://export.arxiv.org/api/query?id_list="):
+            return 404, {}, ""
+        aid = url.split("id_list=", 1)[1]
+        entry = f"<entry><id>http://arxiv.org/abs/{aid}</id><title>{html.escape(title)}</title></entry>"
+        return 200, {}, f'<feed xmlns="http://www.w3.org/2005/Atom">{entry}</feed>'
+
+    return get
+
+
+def client(tmp_path, net: Net, title: str = "A test paper") -> lit.Client:
     clock = [1_000_000.0]
     return lit.Client(
         tmp_path,
-        get=lambda url, headers: (404, {}, ""),
+        get=arxiv_api(title),
         get_bytes=net,
         clock=lambda: clock[0],
         sleep=lambda s: clock.__setitem__(0, clock[0] + s),
@@ -544,7 +562,7 @@ def test_a_quote_of_numeric_cells_holds_only_with_each_number_as_written(values,
 )
 def test_deep_nesting_is_an_unreadable_source_that_falls_back_and_is_not_cached(tmp_path, body):
     """Blocking, round 1: a RecursionError escaped cite-check and dev lit read, and the parse was cached for 7 days."""
-    doc = f"\\documentclass{{article}}\\begin{{document}}\\section{{A}}{body}\\end{{document}}"
+    doc = f"\\documentclass{{article}}\\begin{{document}}\\title{{A test paper}}\\section{{A}}{body}\\end{{document}}"
     with pytest.raises(eprint.Unreadable):
         eprint.parse(doc, URL)
     net = Net({URL: (200, tar_gz({"m.tex": doc.encode()}))})
@@ -557,7 +575,7 @@ def test_deep_nesting_is_an_unreadable_source_that_falls_back_and_is_not_cached(
 
 
 def test_a_paper_that_includes_a_pdf_page_beside_its_latex_is_not_a_wrapper(tmp_path):
-    doc = b"\\begin{document}\\section{Intro}\\includepdf{extra.pdf}\\end{document}"
+    doc = b"\\begin{document}\\title{A test paper}\\section{Intro}\\includepdf{extra.pdf}\\end{document}"
     src, why = eprint.source(client(tmp_path, Net({URL: (200, tar_gz({"m.tex": doc}))})), ID)
     assert src is not None and why == ""
     bare = b"\\begin{document}\\includepdf{paper.pdf} Some text\\end{document}"
@@ -566,12 +584,164 @@ def test_a_paper_that_includes_a_pdf_page_beside_its_latex_is_not_a_wrapper(tmp_
 
 
 def test_a_cached_source_is_read_again_after_the_cache_days(tmp_path):
+    """The record's time is when the fetch began: the arXiv bucket's wait for the title (#916) does not shift it."""
     net, clock = Net({URL: (200, paper())}), [1_000_000.0]
-    c = lit.Client(tmp_path, get=lambda u, h: (404, {}, ""), get_bytes=net, clock=lambda: clock[0], env={})
+    sleep = lambda s: clock.__setitem__(0, clock[0] + s)  # noqa: E731
+    c = lit.Client(tmp_path, get=arxiv_api(), get_bytes=net, clock=lambda: clock[0], sleep=sleep, env={})
     eprint.source(c, ID)
-    clock[0] += lit.CACHE_DAYS * 86400 - 1
+    clock[0] = 1_000_000.0 + lit.CACHE_DAYS * 86400 - 1
     eprint.source(c, ID)
     assert net.calls == [URL]
     clock[0] += 2
     eprint.source(c, ID)
     assert net.calls == [URL, URL]
+
+
+# ---- the main file is the paper's own: its \title names arXiv's title (#916) ----
+
+OURS = r"""\documentclass{article}
+\input{commands}
+\title[Short]{Improved deterministic $l_2$ robustness on\\ CIFAR-10\thanks{Work done at X.}}
+\begin{document}
+\maketitle
+\section{Results}
+\begin{table}\caption{Ours}\begin{tabular}{lc} A & 1.0 \\ \end{tabular}\end{table}
+\end{document}
+"""
+# another paper's draft left in the same tarball (2108.04062's iclr2022_old2.tex): longer, and \input-ing more files
+THEIRS = (
+    "\\documentclass{article}\n\\input{commands}\n\\input{math_commands}\n"
+    "\\title{Causal ImageNet: How to discover spurious features in Deep Learning?}\n"
+    "\\begin{document}\\section{Spurious}" + "word " * 5000 + "\\end{document}\n"
+)
+TWO_PAPERS = {
+    "ours.tex": OURS,
+    "old_main_file.tex": THEIRS,
+    "commands.tex": "\\newcommand{\\R}{x}",
+    "math_commands.tex": "",
+}
+L2_TITLE = "Improved deterministic l2 robustness on CIFAR-10"
+
+
+def test_of_two_papers_in_one_tarball_the_one_whose_title_is_arxivs_is_the_main_file():
+    """The real case: the longest file, and the one \\input-ing the most, was another paper (2108.04062)."""
+    assert eprint.document(TWO_PAPERS)[0] == "old_main_file.tex"  # unchecked, the ranking alone picks it
+    main, doc, why = eprint.choose(TWO_PAPERS, L2_TITLE)
+    assert (main, why) == ("ours.tex", "") and "Ours" in doc
+    # arXiv's title keeps its LaTeX ($l_2$) as often as not: both sides read alike
+    assert eprint.choose(TWO_PAPERS, "Improved deterministic $l_2$ robustness on CIFAR-10")[0] == "ours.tex"
+
+
+def test_a_tarball_without_the_papers_title_is_refused_never_guessed():
+    main, doc, why = eprint.choose({"old_main_file.tex": THEIRS, "commands.tex": ""}, L2_TITLE)
+    assert (main, doc) == ("", "") and why.startswith("source title mismatch: the main file old_main_file.tex")
+    assert "Causal ImageNet" in why and L2_TITLE in why
+    _, _, why = eprint.choose({"m.tex": "\\documentclass{article}\\begin{document}hi\\end{document}"}, L2_TITLE)
+    assert "has no \\title" in why
+
+
+def test_source_reads_the_papers_own_main_file_and_refuses_a_tarball_of_another(tmp_path):
+    net = Net({URL: (200, tar_gz({k: v.encode() for k, v in TWO_PAPERS.items()}))})
+    src, why = eprint.source(client(tmp_path, net, L2_TITLE), ID)
+    assert src is not None and src.main == "ours.tex" and src.nfiles == 4 and src.find("Table 1"), why
+    net = Net({URL: (200, tar_gz({"old_main_file.tex": THEIRS.encode()}))})
+    code, out = eprint.read(client(tmp_path / "b", net, L2_TITLE), ID)
+    assert code == 1 and "source title mismatch" in out and f"uv run dev lit read {ID}" in out
+    assert eprint.read(client(tmp_path / "b", Net({}), L2_TITLE), ID) == (code, out)  # a definite 'none': cached
+
+
+def test_a_source_cached_before_the_title_check_is_read_again(tmp_path):
+    """A cached record of FORMAT 1 may hold another paper's file: it is fetched again, then checked."""
+    net = Net({URL: (200, tar_gz({"old_main_file.tex": THEIRS.encode()}))})
+    c = client(tmp_path, net, L2_TITLE)
+    (tmp_path / "eprint").mkdir()
+    stale = {"t": c.clock(), "url": URL, "main": "old_main_file.tex", "nfiles": 1, "text": THEIRS}
+    (tmp_path / "eprint" / (hashlib.sha256(ID.encode()).hexdigest()[:32] + ".json")).write_text(json.dumps(stale))
+    src, why = eprint.source(c, ID)
+    assert src is None and "source title mismatch" in why and net.calls == [URL]
+
+
+def test_the_title_is_asked_of_arxiv_for_the_pinned_version_and_only_for_latex(tmp_path):
+    asked: list[str] = []
+    c = client(tmp_path, Net({f"{URL}v2": (200, paper()), URL: (200, b"%PDF-1.5")}))
+    c.get = arxiv_api(asked=asked)
+    assert eprint.source(c, f"{ID}v2")[0] is not None
+    assert asked == [f"https://export.arxiv.org/api/query?id_list={ID}v2"]
+    assert eprint.source(c, ID)[0] is None and len(asked) == 1  # a PDF e-print: no title to check
+
+
+def test_a_title_arxiv_cannot_give_now_is_transient_and_not_cached(tmp_path):
+    c = client(tmp_path, Net({URL: (200, paper())}))
+    c.get = lambda url, headers: (503, {}, "")
+    code, out = eprint.read(c, ID)
+    assert code == 1 and "try again later" in out and not list((tmp_path / "eprint").glob("*.json"))
+
+
+def test_the_main_file_has_a_documentclass_then_the_most_inputs_then_a_readme_or_main_name():
+    body = "\\begin{document}x\\end{document}"
+    files = {"a.tex": body + "y" * 50, "b.tex": "\\documentclass{article}" + body}
+    assert eprint.document(files)[0] == "b.tex"
+    files = {
+        "a.tex": "\\documentclass{article}" + body + "y" * 50,
+        "b.tex": "\\documentclass{article}\\input{s}" + body,
+    }
+    assert eprint.document(files | {"s.tex": ""})[0] == "b.tex"
+    same = {"a.tex": "\\documentclass{article}" + body + "y" * 50, "main.tex": "\\documentclass{article}" + body}
+    assert eprint.document(same)[0] == "main.tex"
+    readme = '{"sources": [{"filename": "a.tex", "usage": "toplevel"}, {"filename": "main.tex", "usage": "ignore"}]}'
+    assert eprint.document(same | {"00README.json": readme})[0] == "a.tex"
+    assert eprint.document(same | {"00README.XXX": "main.tex ignore\na.tex toplevel\n"})[0] == "a.tex"
+    assert eprint.document({"old.tex": "\\documentstyle{article}" + body, "x.tex": body + "y" * 50})[0] == "old.tex"
+
+
+def test_a_readme_is_read_from_the_tarball_but_is_not_a_tex_file():
+    readme = b'{"sources": [{"filename": "a.tex", "usage": "toplevel"}]}'
+    tex, why = eprint.files(tar_gz({"00README.json": readme, "a.tex": b"x"}))
+    assert why == "" and tex["00README.json"] == readme.decode()
+    assert eprint.files(tar_gz({"00README.json": readme}))[1] == "the e-print holds no .tex file"
+
+
+@pytest.mark.parametrize(
+    ("latex", "meta"),
+    [
+        ("Harness$^2$: Recursive Agent Harnessing", "Harness^2: Recursive Agent Harnessing"),
+        ("\\textsc{Sieve}: Fast\\\\ Pruning of \\emph{Large} Models", "Sieve: fast pruning of large models"),
+        ("R\\'esum\\'e of Large Models\\footnote{Extended version.}", "Résumé of large models"),
+        ("Self-Super-\nvised Learning of Everything", "Self-supervised learning of everything"),
+    ],
+)
+def test_a_title_in_latex_reads_as_arxivs(latex, meta):
+    doc = f"\\documentclass{{article}}\\title{{{latex}}}\\begin{{document}}\\end{{document}}"
+    assert eprint.named(doc, meta)
+    assert not eprint.named(doc, "Attention Is All You Need")
+
+
+def test_a_title_set_by_another_macro_or_a_papers_own_macro_is_read():
+    body = "\\begin{document}\\end{document}"
+    assert eprint.named("\\twocolumn[\\icmltitle{Should We Be Going MAD?}]" + body, "Should we be going MAD?")
+    ours = "\\newcommand{\\ours}{SWE-agent}\\title{\\ours: Agent-Computer Interfaces}" + body
+    assert eprint.named(ours, "SWE-agent: Agent-Computer Interfaces")
+    assert eprint.titles("\\newcommand{\\title}{x}\\titlerunning{Short}\\title [A [b] {c}] {Long}") == ["Long"]
+
+
+WORDS = st.lists(st.text("abcdefghij", min_size=2, max_size=8), min_size=3, max_size=10)
+
+
+@settings(max_examples=200, deadline=None)
+@given(words=WORDS, data=st.data())
+def test_a_title_matches_itself_through_case_line_breaks_and_hyphenation(words, data):
+    k = data.draw(st.integers(0, len(words) - 1))
+    broken = " ".join(words[:k]) + " \\\\\n " + " ".join(w.upper() for w in words[k:])
+    cut = data.draw(st.integers(1, len(words[0]) - 1))
+    hyphenated = words[0][:cut] + "-\n" + words[0][cut:] + broken[len(words[0]) :] if k else broken
+    assert titlematch.same(titlematch.key(hyphenated), titlematch.key(" ".join(words)))
+
+
+@settings(max_examples=200, deadline=None)
+@given(words=WORDS, more=WORDS)
+def test_a_title_with_a_long_tail_of_other_words_is_another_paper(words, more):
+    """A paper whose title starts as another's ('X' and 'X: a survey of Y') is not that paper, once the tail is a
+    quarter of the title (titlematch.RATIO: a shorter difference is a stray macro or symbol's tolerance)."""
+    title, longer = " ".join(words), " ".join(words + more)
+    assume(len("".join(more)) * 4 >= len("".join(words)))
+    assert not titlematch.same(titlematch.key(longer), titlematch.key(title))

@@ -8,7 +8,9 @@ column off fails.
 
 The archive is untrusted input: read in memory and never extracted, under caps (MAX_UNPACKED bytes unpacked,
 MAX_MEMBERS members, MAX_TEX bytes per .tex file, MAX_TEXT bytes in all). Comments, `comment` environments and
-`\\iffalse` blocks are dropped and `\\input`/`\\include` resolved before anything is read. Numbering follows the
+`\\iffalse` blocks are dropped and `\\input`/`\\include` resolved before anything is read. A tarball can hold another
+paper's draft beside the paper's (#916): the main file read is the one whose \\title is arXiv's title, or the source
+is refused ('source title mismatch'), never guessed. Numbering follows the
 counters as LaTeX sets them: one per float `\\caption` (a subfloat's does not count), one per numbered line of an
 equation environment, `\\numberwithin` a section; a class that numbers otherwise can be off, so cite-check takes a
 locator the source lacks as a note, never a problem. Nor is that numbering taken on trust (#851): an environment is
@@ -27,20 +29,26 @@ import logging
 import posixpath
 import re
 import tarfile
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 
 from pylatexenc import latex2text, latexwalker, macrospec
 
-from devkit import arxivid, fulltext, lit, netsafe
+from devkit import arxivid, fulltext, lit, netsafe, titlematch
 
 logging.getLogger("pylatexenc").setLevel(logging.ERROR)  # tolerant parsing warns on every odd macro; the text stands
 
 URL = "https://arxiv.org/e-print/{}"
+META = "https://export.arxiv.org/api/query?id_list={}"  # a pinned version's own title: a title can change
 MAX_UNPACKED = 200_000_000  # bytes the gzip stream may unpack to (figures included); more is refused
 MAX_MEMBERS = 10_000
 MAX_TEX = 5_000_000  # bytes of one .tex file
 MAX_TEXT = 20_000_000  # bytes of .tex files in all, and of the document once its \input files are resolved
 MAX_DEPTH = 20  # \input nesting
+FORMAT = 2  # of a cached record: 2 chose the main file by arXiv's title (#916), so 1's are read again
+MAX_README = 100_000  # bytes of a 00README, which names the main file
+README = {"00README.json", "00README.XXX", "00README"}
+MAIN_NAMES = {"main", "ms", "paper", "article", "manuscript"}  # a main file's usual names: a late tie-break
 
 FLOATS = {"table": "Table", "sidewaystable": "Table", "wraptable": "Table", "figure": "Figure",
           "sidewaysfigure": "Figure", "wrapfigure": "Figure", "algorithm": "Algorithm"}  # fmt: skip
@@ -110,8 +118,8 @@ class _Capped(io.RawIOBase):
 
 
 def files(blob: bytes) -> tuple[dict[str, str], str]:
-    """(name -> text of each .tex file, why there are none) of an e-print: a gzipped tar, or one gzipped .tex file,
-    read in memory under the caps. A PDF, or an archive over a cap, gives none."""
+    """(name -> text of each .tex file, and of a 00README naming the main file, why there are none) of an e-print: a
+    gzipped tar, or one gzipped .tex file, read in memory under the caps. A PDF, or an archive over a cap, gives none."""
     if blob.startswith(b"%PDF"):
         return {}, "the e-print is a PDF, not LaTeX"
     if not blob.startswith(b"\x1f\x8b"):
@@ -123,7 +131,8 @@ def files(blob: bytes) -> tuple[dict[str, str], str]:
             for i, m in enumerate(tar):
                 if i >= MAX_MEMBERS:
                     return {}, f"the e-print has over {MAX_MEMBERS} files"
-                if not (m.isfile() and m.name.endswith(".tex")) or m.size > MAX_TEX:
+                readme = posixpath.basename(m.name) in README and m.size <= MAX_README
+                if not (m.isfile() and (m.name.endswith(".tex") or readme)) or m.size > MAX_TEX:
                     continue
                 total += m.size
                 if total > MAX_TEXT:
@@ -142,7 +151,7 @@ def files(blob: bytes) -> tuple[dict[str, str], str]:
         return {"main.tex": data.decode("utf-8", "replace")}, ""
     except (tarfile.TarError, OSError, EOFError) as exc:
         return {}, f"the e-print does not unpack ({exc})"
-    return found, "" if found else "the e-print holds no .tex file"
+    return found, "" if any(n.endswith(".tex") for n in found) else "the e-print holds no .tex file"
 
 
 # ---- one document: comments dropped, \input resolved ----
@@ -182,21 +191,115 @@ def _drop_iffalse(tex: str) -> str:
 
 
 def document(tex_files: dict[str, str]) -> tuple[str, str]:
-    """(the main file's name, its text with comments dropped and \\input files resolved). The main file has
-    `\\begin{document}`; of several, the longest once resolved. ('', '') when none has."""
-    clean = {name: strip_comments(text) for name, text in tex_files.items()}
-    best = ("", "")
+    """(the main file's name, its text with comments dropped and \\input files resolved): choose() without a title
+    to check. ('', '') when no file has `\\begin{document}`."""
+    return choose(tex_files, "")[:2]
+
+
+def choose(tex_files: dict[str, str], title: str) -> tuple[str, str, str]:
+    """(the main file's name, its resolved text, why there is none) of an e-print's files (#916). The main file has
+    `\\begin{document}`; of several, one with `\\documentclass`, then the one resolving the most \\input files, then
+    the one a 00README names toplevel or named main.tex (ms, paper ...), then the longest. With `title` (arXiv's), the
+    main file's \\title must name it (titles()), or a file whose \\title does is taken; none does: 'source title
+    mismatch'. A tarball can hold another paper's draft beside the paper's own (2108.04062), the longer of the two."""
+    clean = {name: strip_comments(text) for name, text in tex_files.items() if name.endswith(".tex")}
+    top = _toplevel(tex_files)
+    ranked = []
     for name, text in clean.items():
         if BEGIN_DOC in text:
-            whole = _resolve(text, posixpath.dirname(name), clean, 0, {name}, [MAX_TEXT])
-            if len(whole) > len(best[1]):
-                best = (name, whole)
-    return best
+            used: set[str] = set()
+            whole = _resolve(text, posixpath.dirname(name), clean, 0, {name}, [MAX_TEXT], used)
+            stem = posixpath.splitext(posixpath.basename(name))[0].lower()
+            hint = name in top or (not top and stem in MAIN_NAMES)
+            ranked.append(((CLASS.search(whole) is not None, len(used), hint, len(whole)), name, whole))
+    if not ranked:
+        return "", "", "no .tex file has \\begin{document}"
+    ranked.sort(key=lambda r: r[0], reverse=True)
+    if not title:
+        return ranked[0][1], ranked[0][2], ""
+    for _, name, whole in ranked:
+        if named(whole, title):
+            return name, whole, ""
+    _, name, whole = ranked[0]
+    said = next(iter(titles(whole)), "")
+    has = f"\\title {' '.join(said.split())[:120]!r}" if said else "no \\title"
+    return "", "", f"source title mismatch: the main file {name} has {has}, not arXiv's title {title!r}"
 
 
-def _resolve(text: str, here: str, clean: dict[str, str], depth: int, seen: set[str], budget: list[int]) -> str:
+CLASS = re.compile(r"\\document(?:class|style)\b")  # \documentstyle: a LaTeX 2.09 paper
+TITLE = re.compile(r"\\(?:title|icmltitle|Title)\b\*?\s*")  # \titlerunning, a running head, is not one
+NOTE = re.compile(r"\\(?:thanks|footnote)\*?\s*(?:\[[^\]]*\])?\s*\{")
+
+
+def titles(doc: str) -> list[str]:
+    """The LaTeX of each title `doc` sets (`\\title`, `\\icmltitle`): the argument, not \\title[short]{long}'s short
+    form, without its \\thanks or \\footnote."""
+    found = []
+    for m in TITLE.finditer(doc):
+        at = _past_option(doc, m.end())
+        if at < len(doc) and doc[at] == "{" and (body := _group(doc, at + 1)) is not None:
+            found.append(_drop_notes(body))
+        if len(found) >= 20:
+            break
+    return found
+
+
+def named(doc: str, title: str) -> bool:
+    """`doc` sets `title` (arXiv's) as its own: one of its titles() reads as it, with the paper's macros if need be."""
+    want = titlematch.key(title)
+    said = titles(doc)
+    if any(titlematch.same(titlematch.key(t), want) for t in said):
+        return True
+    if not said:
+        return False
+    _, conv = _contexts(_user_macros(doc))
+    return any(titlematch.same(titlematch.key(t, lambda s: _text(conv, s)), want) for t in said)
+
+
+def _past_option(text: str, at: int) -> int:
+    """The index past an optional `[...]` argument at `at` (brackets and braces nested) and the space after it."""
+    while at < len(text) and text[at].isspace():
+        at += 1
+    if at < len(text) and text[at] == "[":
+        depth = 0
+        for i in range(at, min(len(text), at + 10_000)):
+            depth += {"[": 1, "{": 1, "]": -1, "}": -1}.get(text[i], 0) if text[i - 1] != "\\" else 0
+            if depth == 0:
+                at = i + 1
+                break
+        while at < len(text) and text[at].isspace():
+            at += 1
+    return at
+
+
+def _drop_notes(title: str) -> str:
+    out, at = [], 0
+    while m := NOTE.search(title, at):
+        out.append(title[at : m.start()])
+        body = _group(title, m.end())
+        at = m.end() + len(body) + 1 if body is not None else len(title)
+    return "".join(out) + title[at:]
+
+
+def _toplevel(found: dict[str, str]) -> set[str]:
+    """The .tex files a 00README marks toplevel: arXiv's 00README.json ('usage': 'toplevel'), or the older
+    00README.XXX's '<file> toplevel' lines."""
+    top: set[str] = set()
+    for name, text in found.items():
+        if posixpath.basename(name) == "00README.json":
+            with contextlib.suppress(json.JSONDecodeError, AttributeError, TypeError):
+                top |= {s["filename"] for s in json.loads(text).get("sources", []) if s.get("usage") == "toplevel"}
+        elif posixpath.basename(name) in README:
+            top |= {m.group(1) for m in re.finditer(r"(?m)^\s*(\S+\.tex)\s+toplevel\b", text)}
+    return {posixpath.normpath(t) for t in top if isinstance(t, str)}
+
+
+def _resolve(
+    text: str, here: str, clean: dict[str, str], depth: int, seen: set[str], budget: list[int], used: set[str]
+) -> str:
     """`text` with each \\input file in place while `budget` (bytes still to add, shared by the whole document)
-    lasts: a file input twice in each of 20 nested files cannot multiply the document past MAX_TEXT."""
+    lasts: a file input twice in each of 20 nested files cannot multiply the document past MAX_TEXT. `used` gathers
+    the files put in."""
 
     def repl(m: re.Match) -> str:
         ref = m.group(1) or m.group(2) or posixpath.join(m.group(3) or "", m.group(4) or "")
@@ -205,7 +308,9 @@ def _resolve(text: str, here: str, clean: dict[str, str], depth: int, seen: set[
                 name = posixpath.normpath(posixpath.join(base, cand))
                 if name in clean and name not in seen and depth < MAX_DEPTH and budget[0] >= len(clean[name]):
                     budget[0] -= len(clean[name])
-                    return _resolve(clean[name], posixpath.dirname(name), clean, depth + 1, seen | {name}, budget)
+                    used.add(name)
+                    nxt = (clean[name], posixpath.dirname(name), clean, depth + 1, seen | {name}, budget, used)
+                    return _resolve(*nxt)
         return m.group(0)  # a missing file, a .bbl or a figure's .tikz: kept as written, read as nothing
 
     return INPUT.sub(repl, text)
@@ -569,7 +674,8 @@ def arxiv_id(ident: str) -> str:
 def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:
     """(the paper's LaTeX source, or None and why there is none) for an arXiv id or an arXiv DOI. The resolved
     document, and a definite 'none' (no e-print, a PDF, a wrapper around a PDF), is cached for lit.CACHE_DAYS beside
-    dev lit's full texts. Raises lit.SourceError when arXiv's answer was transient (retry later)."""
+    dev lit's full texts; one cached by an older FORMAT is read again. Raises lit.SourceError when arXiv's answer was
+    transient (retry later)."""
     aid = arxiv_id(ident)
     if not aid:
         return None, f"{ident} is not an arXiv paper: only arXiv e-prints carry LaTeX source"
@@ -578,11 +684,11 @@ def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:
     rec: dict | None = None
     with contextlib.suppress(FileNotFoundError, json.JSONDecodeError, KeyError, TypeError):
         rec = json.loads(path.read_text())
-        if c.clock() - rec["t"] >= lit.CACHE_DAYS * 86400:
+        if c.clock() - rec["t"] >= lit.CACHE_DAYS * 86400 or rec.get("format") != FORMAT:
             rec = None
     fresh = rec is None
     if rec is None:
-        rec = {"t": c.clock(), **_fetch(c, url)}
+        rec = {"t": c.clock(), "format": FORMAT, **_fetch(c, aid)}
     if "none" in rec:
         src, why = None, rec["none"]
     else:
@@ -596,7 +702,8 @@ def source(c: lit.Client, ident: str) -> tuple[Source | None, str]:
     return src, why
 
 
-def _fetch(c: lit.Client, url: str) -> dict:
+def _fetch(c: lit.Client, aid: str) -> dict:
+    url = URL.format(aid)
     try:
         status, blob = c._fetch_bytes("arxiv", url)
     except netsafe.Forbidden as exc:  # a redirect onto a host whose terms forbid automated access (#857)
@@ -606,15 +713,29 @@ def _fetch(c: lit.Client, url: str) -> dict:
     if len(blob) >= lit.TEXT_CAP:
         return {"none": f"{url}: over {lit.TEXT_CAP - 1} bytes"}
     tex, why = files(blob)
-    if not tex:
+    if why:
         return {"none": f"{url}: {why}"}
-    main, doc = document(tex)
+    main, doc, why = choose(tex, "")
     if not main:
-        return {"none": f"{url}: no .tex file has \\begin{{document}}"}
+        return {"none": f"{url}: {why}"}
     body = doc[doc.find(BEGIN_DOC) :]
     if "\\includepdf" in body and not re.search(r"\\(?:section|begin\{(?:table|equation|align|algorithm))", body):
         return {"none": f"{url}: the e-print wraps a PDF (\\includepdf), no LaTeX to read"}
-    return {"url": url, "main": main, "nfiles": len(tex), "text": doc}
+    title = _arxiv_title(c, aid)
+    main, doc, why = choose(tex, title) if title else ("", "", f"source title mismatch: arXiv gives no title for {aid}")
+    if not main:
+        return {"none": f"{url}: {why}"}
+    return {"url": url, "main": main, "nfiles": sum(n.endswith(".tex") for n in tex), "text": doc}
+
+
+def _arxiv_title(c: lit.Client, aid: str) -> str:
+    """arXiv's title for `aid` (its version's, when pinned), which the main file's \\title must match (#916). Raises
+    lit.SourceError when arXiv does not answer now."""
+    try:
+        papers = lit.parse_arxiv(c.fetch("arxiv", META.format(aid)))
+    except (ValueError, ET.ParseError) as exc:
+        raise lit.SourceError(f"arxiv: unreadable answer ({type(exc).__name__})") from None
+    return papers[0].title if papers else ""
 
 
 def read(c: lit.Client, ident: str, section: str = "") -> tuple[int, str]:

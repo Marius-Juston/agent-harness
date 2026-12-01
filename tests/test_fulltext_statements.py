@@ -17,6 +17,7 @@ ID = "1807.09705"
 HTML_URL = f"https://arxiv.org/html/{ID}"
 PDF_URL = f"https://arxiv.org/pdf/{ID}"
 EPRINT = f"https://arxiv.org/e-print/{ID}"
+HUSTER_TITLE = "Limitations of the Lipschitz constant as a defense against adversarial examples"
 
 
 def _thm(kind: str, n: str, text: str) -> str:
@@ -285,10 +286,12 @@ class Net:
 
 
 def client(tmp_path, answers) -> lit.Client:
+    from tests.test_lit_eprint import arxiv_api
+
     clock = [1_000_000.0]  # a retry's sleep moves it on, so a backoff ends
     return lit.Client(
         tmp_path,
-        get=lambda url, headers: (404, {}, ""),
+        get=arxiv_api(HUSTER_TITLE),  # the e-print's \\title is checked against arXiv's (#916)
         get_bytes=Net(answers),
         clock=lambda: clock[0],
         sleep=lambda s: clock.__setitem__(0, clock[0] + s),
@@ -364,7 +367,7 @@ def test_the_cli_reads_a_statement_locator_through_the_pdf(monkeypatch, capsys, 
 def test_lit_find_judges_a_statement_by_the_papers_number_as_cite_check_does(tmp_path):
     from tests.test_lit_eprint import tar_gz
 
-    tex = "\\documentclass{svproc}\\begin{document}\\section{A}\\end{document}"
+    tex = f"\\documentclass{{svproc}}\\title{{{HUSTER_TITLE}}}\\begin{{document}}\\section{{A}}\\end{{document}}"
     answers = {HTML_URL: (200, HUSTER_HTML.encode()), PDF_URL: (200, PAGE_7_PDF),
                EPRINT: (200, tar_gz({"ms.tex": tex.encode()}))}  # fmt: skip
     c = client(tmp_path, answers)
@@ -429,7 +432,9 @@ def test_cite_check_reads_the_pdf_through_its_default_source(tmp_path, monkeypat
     """The production path: sources left default (printed.source over lit.client()), so the PDF confirms."""
     from tests.test_lit_eprint import tar_gz
 
-    tex = b"\\documentclass{svproc}\\begin{document}\\section{A}\\end{document}"
+    tex = (
+        f"\\documentclass{{svproc}}\\title{{{HUSTER_TITLE}}}\\begin{{document}}\\section{{A}}\\end{{document}}".encode()
+    )
     answers = {
         HTML_URL: (200, HUSTER_HTML.encode()),
         PDF_URL: (200, PAGE_7_PDF),
