@@ -686,5 +686,11 @@ def test_a_latex_escape_of_a_plain_character_reads_as_that_character(latex, plai
 
 def test_unescaping_never_changes_the_numbers():
     assert not fulltext.contains("the rate fell from 54\\% to 9\\% overall", "the rate fell from 5% to 49% overall")
-    assert not fulltext.contains("it cost \\$5 or $54 in total", "it cost $54 or $5 in total")
+    assert not fulltext.contains("the costs were 5$10 per run in total", "the costs were 510 per run in total")
+    assert not fulltext.contains("the costs were 5$$10 per run in total", "the costs were 510 per run in total")
+    assert not fulltext.contains("the costs were 5\\$10 per run in total", "the costs were 510 per run in total")
+    assert fulltext.contains("the costs were 5$10 per run in total", "the costs were 5 10 per run in total")
+    row = "Decision012$2.07$0.22$0.66$0.14"  # a PDF table row as pypdf extracts it, one cell per '$'
+    assert not fulltext.contains(f"the {row} row of costs", "Decision012 2.070.22 0.66 row")
+    assert fulltext.contains(f"the {row} row of costs", "Decision012 $2.07 $0.22 $0.66 $0.14 row")
     assert fulltext.contains("it cost \\$5 in total", "it cost $5 in total")

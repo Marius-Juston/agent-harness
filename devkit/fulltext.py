@@ -136,8 +136,10 @@ def normalise(s: str) -> str:
     hyphenation, 'well-known' = 'wellknown'), case folded, format characters (LaTeXML's zero-width spaces) and
     whitespace dropped: PDF and HTML text of the same sentence then compare equal. Digits keep their hyphens and the
     space between them, so '3-5%' and '3 5' never read as '35'. A LaTeX escape of a plain character ('54\\%') reads as
-    the character and '$' (a math delimiter or currency sign) is dropped, so '$54\\%$' = '54%'."""
-    s = unicodedata.normalize("NFKC", LATEX_ESCAPE.sub(r"\1", s)).translate(TRANSLATE)
+    the character and '$' (a math delimiter or currency sign) is dropped, so '$54\\%$' = '54%', but between two digits
+    it is a space ('5$10' is '5 10', never '510')."""
+    s = re.sub(r"(?<=\d)[\s$]*\$[\s$]*(?=\d)", " ", LATEX_ESCAPE.sub(r"\1", s))  # '5$10' keeps two numbers
+    s = unicodedata.normalize("NFKC", s).translate(TRANSLATE)
     s = "".join(c for c in s if unicodedata.category(c) != "Cf")
     s = re.sub(r"(?<=[^\W\d])-\s*(?=[^\W\d])", "", s)
     s = re.sub(r"(?<=\d)\s+(?=\d)", " ", s.casefold())
