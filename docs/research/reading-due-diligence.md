@@ -572,7 +572,7 @@ copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-c
 repository.
 - A researcher built two history-free repositories (pilot 1, the software-discovery copy; pilot 2, the
   decision-records-and-drift copy). It then wrote 58 cards from the papers (25 and 33) and added `card [ids]` to every
-  SOURCED paper claim without changing a word or number of a claim.
+  cited paper claim without changing a word or number of a claim.
 - A blind reader (Sonnet) answered each card with `--blind`, and `--diff` compared the answers with the cards.
 - One blind auditor run per carded note was scored by §4.2's rules: a primary false alarm is a Blocking finding on a
   control that the source, re-read by me, supports.
