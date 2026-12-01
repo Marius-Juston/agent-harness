@@ -181,7 +181,7 @@ def test_ansi_escapes_are_stripped_from_ordinary_lines():
         "flask-sqlalchemy-utils and dask-kubernetes; task-runner-v2",
         "test_disk_test_aggregation and task_prod_deployment_steps",
         "read_github_pat_from_env and the_github_pat_is_unset",
-        "monkeypatch.setattr(fixloop, 'scrubbed', keyerror)",
+        "the keyring.eyedropper and journey.eyes modules",
     ],
 )
 def test_a_loose_rule_inside_an_identifier_is_not_cut(line):
@@ -191,4 +191,42 @@ def test_a_loose_rule_inside_an_identifier_is_not_cut(line):
 @given(st.sampled_from(sorted(EVERY_RULE)), st.characters(codec="ascii"), st.text(max_size=8))
 def test_any_ascii_character_before_a_token_leaves_it_cut(rule, before, head):
     shown, secret = EVERY_RULE[rule]
-    assert secret not in fixloop.scrubbed(f"{head}{before}{shown} done")
+    assert secret[1:] not in fixloop.scrubbed(f"{head}{before}{shown} done")  # [1:]: nor is its first letter eaten
+
+
+@pytest.mark.parametrize("rule", sorted(EVERY_RULE))
+def test_a_lone_esc_before_a_token_goes_and_leaves_the_token_cut(rule):
+    shown, secret = EVERY_RULE[rule]
+    out = fixloop.scrubbed(f"x \x1b{shown} y")
+    assert secret[1:] not in out and out == "x " + fixloop.scrubbed(shown) + " y"
+
+
+@pytest.mark.parametrize("stray", ["\x1b[", "\x1b(", "\x1b)", "\x1b+", "\x1b"], ids=ascii)
+@pytest.mark.parametrize("rule", sorted(EVERY_RULE))
+def test_a_stray_escape_start_does_not_take_a_tokens_first_letter(rule, stray):
+    # `ESC[` + `AKIA...` reads as the escape `ESC[A` (cursor up) and `KIA...`; the reading without ESC bytes sees `AKIA`
+    shown, secret = EVERY_RULE[rule]
+    out = fixloop.scrubbed(f"x {stray}{shown} y")
+    assert secret[1:] not in out and fixloop.REDACTED in out and "\x1b" not in out
+
+
+@pytest.mark.parametrize("esc", [*ANSI, "\x1b"], ids=ascii)
+@pytest.mark.parametrize("rule", sorted(RULES))
+def test_an_escape_after_a_token_still_ends_it_before_its_own_characters(rule, esc):
+    # stripping the escape alone would join the token to the `0` after it, a longer run its rule leaves whole (Stripe's
+    # 24 to 99 takes the `0` in too, which only cuts one character more)
+    tok = RULES[rule][0]
+    out = fixloop.scrubbed(f"x={tok}{esc}0 errors")
+    assert tok not in out and out in (f"x={fixloop.REDACTED}0 errors", f"x={fixloop.REDACTED} errors")
+
+
+@given(
+    st.sampled_from(sorted(EVERY_RULE)),
+    st.lists(st.tuples(st.integers(min_value=1), st.sampled_from(ANSI)), min_size=1, max_size=3),
+)
+def test_ansi_escapes_anywhere_inside_a_token_leave_it_cut(rule, cuts):
+    shown, secret = EVERY_RULE[rule]
+    split, last = "", 0
+    for at, esc in sorted((at % len(secret), esc) for at, esc in cuts):
+        split, last = split + secret[last:at] + esc, at
+    assert fixloop.scrubbed(shown.replace(secret, split + secret[last:])) == fixloop.scrubbed(shown)

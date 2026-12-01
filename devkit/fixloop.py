@@ -9,7 +9,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,9 +51,11 @@ SECRET = re.compile(
     re.ASCII,
 )
 REDACTED = "[redacted]"
-# An ECMA-48 escape sequence (a CSI colour or cursor code, an OSC hyperlink or title, a two-byte escape): Actions logs
-# carry them, one inside a token splits it past every SECRET rule (#788), and a PR comment cannot render them anyway.
-ANSI_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[ -/]*[0-~])")
+# An ECMA-48 escape sequence (a CSI colour or cursor code, an OSC hyperlink or title, a charset choice like tput's
+# `ESC(B`, a cursor save/restore, reverse index, keypad or reset), else a lone ESC byte: Actions logs carry them, one
+# inside a token splits it past every SECRET rule (#788), and a PR comment cannot render them anyway. A lone ESC goes
+# by itself, so the letter after it stays: `ESC` + `AIza...` must still read as a key.
+ANSI_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[()*+][0-9A-Za-z]|[78=>Mc])?")
 # A session link or trailer anywhere in a log line, looser than SESSION_LEAK (which judges a PR body): any scheme or
 # none, a subdomain, URL-encoded slashes, and a trailer behind `gh run view --log-failed`'s job/step/time prefix.
 SESSION_SCRUB = re.compile(r"claude\.ai(?:/|%2F)code(?:/|%2F)" + "session" + r"|Claude-Session[ \t]*:", re.I)
@@ -64,10 +66,50 @@ STAGE_SECONDS = re.compile(r"^(FAIL )\s*\d+(?:\.\d+)?s ")  # a stage line's seco
 def scrubbed(text: str) -> str:
     """`text` with each SECRET cut, and each line carrying a session link or a Claude-Session trailer (SESSION_SCRUB)
     replaced, before integrate posts it: a log line is not the worker's to edit once it is on a PR. Session lines go
-    whatever the repository's visibility (`repo_public` fails closed to public anyway). ANSI escapes go first, so
-    none hides a token or a trailer from either pattern."""
-    lines = [REDACTED if SESSION_SCRUB.search(ln) else ln for ln in ANSI_ESCAPE.sub("", text).split("\n")]
-    return SECRET.sub(REDACTED, "\n".join(lines))
+    whatever the repository's visibility (`repo_public` fails closed to public anyway). The ANSI escapes go too, and
+    none hides a token or a trailer from any reading of it (_readings)."""
+    lines = text.split("\n")
+    lines = [REDACTED if any(SESSION_SCRUB.search(r) for r, _ in _readings(ln)) else ln for ln in lines]
+    text = "\n".join(lines)
+    cut = bytearray(len(text))  # 1 at each character of `text` some reading puts inside a SECRET match
+    for reading, at in _readings(text):
+        for m in SECRET.finditer(reading):
+            a, b = at[m.start()], at[m.end() - 1] + 1  # the escapes between its first and last character go with it
+            cut[a:b] = b"\1" * (b - a)
+    out, was_cut = [], False
+    for i, inside in enumerate(_escaped(text)):
+        if inside:
+            continue
+        if not cut[i]:
+            out.append(text[i])
+        elif not was_cut:  # one REDACTED per run of cut characters, the escapes inside it gone
+            out.append(REDACTED)
+        was_cut = bool(cut[i])
+    return "".join(out)
+
+
+def _escaped(text: str) -> bytearray:
+    """1 at each character of `text` inside an ANSI_ESCAPE."""
+    inside = bytearray(len(text))
+    for m in ANSI_ESCAPE.finditer(text):
+        inside[m.start() : m.end()] = b"\1" * (m.end() - m.start())
+    return inside
+
+
+def _readings(text: str) -> list[tuple[str, Sequence[int]]]:
+    """Three readings of `text`, each with the index in `text` of each of its characters, as SECRET and SESSION_SCRUB
+    see them: each escape gone (a token one splits reads whole), each escape one ESC (a colour code ends a token that
+    `0 errors` follows, as a terminal shows it), and each ESC byte alone gone (a stray `ESC[` before `AKIA...` would
+    otherwise take its `A` as the escape's last byte). Text with no ESC has one reading, itself."""
+    if "\x1b" not in text:
+        return [(text, range(len(text)))]
+    starts = {m.start() for m in ANSI_ESCAPE.finditer(text)}
+    inside = _escaped(text)
+    joined = [i for i in range(len(text)) if not inside[i]]
+    split = [i for i in range(len(text)) if not inside[i] or i in starts]
+    bare = [i for i, c in enumerate(text) if c != "\x1b"]
+    marked = "".join("\x1b" if inside[i] else text[i] for i in split)
+    return [("".join(text[i] for i in at), at) for at in (joined, bare)] + [(marked, split)]
 
 
 def failed_check_lines(info: dict) -> list[str]:
