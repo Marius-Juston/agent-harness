@@ -2,8 +2,10 @@
 Europe PMC by DOI for a PMC copy (PubMed's open full texts, as JATS XML; asked before the record's own link, which is
 often a PDF, #706), Unpaywall's locations (only with a contact email) and CORE's repository copies, asked in that
 order and only while the ones before gave no full text. A repository or journal landing page too short to be the
-paper is followed once to the copies its Highwire meta tags name (read_copy, #706). Pure: lit.Client fetches through
-its shared buckets, backoff and cache.
+paper is followed once to the copies its Highwire meta tags name (read_copy, #706). A copy whose site answers 403 or
+202 (a bot challenge) is named as refused, for a person to read in their own browser, and never fetched again by any
+other route; a figshare copy is read through figshare's API, which names an embargo (#712, tdm-compliance.md section
+8). Pure: lit.Client fetches through its shared buckets, backoff and cache.
 
 Rates, one machine-wide bucket each. Unpaywall's REST API (api.unpaywall.org/v2/<doi>?email=<contact>) asks for an
 email on every call and is "limited to 100,000 calls per day" (unpaywall.org/api/v2, as quoted by a web search
@@ -11,6 +13,8 @@ email on every call and is "limited to 100,000 calls per day" (unpaywall.org/api
 documents per-window limits, as quoted by the same search: one batch or five single search requests per 10 s
 (core.ac.uk/documentation/api; the page answered 403 to the fetch tool), so one request per 10 s, the strictest of
 them; a free key (CORE_API_KEY) goes in an Authorization header. Europe PMC keeps lit's own `europepmc` bucket.
+figshare's API documentation (docs.figshare.com, fetched 2026-11-30) asks clients to "not make more than one request
+per second", so 1/s, burst 1, for its API and its file downloads alike.
 """
 
 import json
@@ -20,14 +24,20 @@ from collections.abc import Callable
 
 from devkit import config, fulltext, netsafe
 
-LOCATOR_RATES = {"unpaywall": (1.0, 1.0), "core": (0.1, 1.0)}
-READER = 2  # bump when full_text may reach a copy it once found none for: a cached 'none' of an older one is re-read
+LOCATOR_RATES = {"unpaywall": (1.0, 1.0), "core": (0.1, 1.0), "figshare": (1.0, 1.0)}
+READER = 3  # bump when full_text may reach a copy it once found none for: a cached 'none' of an older one is re-read
 CONTACT_ENV = "UNPAYWALL_EMAIL"  # else [tool.devkit] contact_email; never a default, so no address ships in the repo
 CORE_KEY_ENV = "CORE_API_KEY"
 PMC_PAGE = re.compile(
     r"(?:europepmc\.org/(?:abstract/|article/)?PMC/|ncbi\.nlm\.nih\.gov/pmc/articles/|pmc\.ncbi\.nlm\.nih\.gov/articles/)"
     r"(PMC\d+)",
     re.I,
+)
+
+REFUSED = (403, 202)  # the site refuses a script: a person may read it, no other client may try (#712)
+FIGSHARE_API = "https://api.figshare.com/v2/articles/"
+FIGSHARE_FILE = re.compile(
+    r"^https://(?:ndownloader\.figshare\.com|(?:[\w-]+\.)*figshare\.com/ndownloader)/files/\d+(?:[?#]|$)"
 )
 
 Copy = tuple[str, str, str]  # (bucket, URL, text already in hand or '' to fetch)
@@ -69,12 +79,36 @@ def parse_core(body: str) -> list[tuple[str, str]]:
 
 def text_source(url: str) -> tuple[str, str]:
     """(the bucket, the URL to fetch) for an open-access link: a PMC page becomes Europe PMC's JATS XML of it; arXiv
-    keeps arXiv's bucket; any other host shares the `fulltext` one."""
+    keeps arXiv's bucket; a figshare item page becomes its record in figshare's API; any other host shares the
+    `fulltext` one."""
     if m := PMC_PAGE.search(url):
         return "europepmc", f"https://www.ebi.ac.uk/europepmc/webservices/rest/{m.group(1).upper()}/fullTextXML"
-    if urllib.parse.urlsplit(url).hostname in ("arxiv.org", "export.arxiv.org"):
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host in ("arxiv.org", "export.arxiv.org"):
         return "arxiv", url
+    if host == "figshare.com" or host.endswith(".figshare.com"):
+        return "figshare", FIGSHARE_API + item if (item := figshare_item(url)) else url
     return "fulltext", url
+
+
+def figshare_item(url: str) -> str:
+    """The item id of a figshare item page (/articles/<type>/<slug>/<id>[/<version>], or the older
+    /articles/<slug>/<id>), else ''."""
+    parts = [p for p in urllib.parse.urlsplit(url).path.split("/") if p]
+    if len(parts) < 3 or parts[0] != "articles" or not parts[-1].isdigit():
+        return ""
+    return parts[-2] if parts[-2].isdigit() else parts[-1]
+
+
+def parse_figshare(body: str) -> tuple[str, list[str]]:
+    """(the embargo date, '' when none; the download URLs of its files, PDFs first) of a figshare API item. A file
+    that is only a link elsewhere is skipped: figshare does not hold it."""
+    data = json.loads(body)
+    if data.get("is_embargoed"):
+        return str(data.get("embargo_date") or "an unstated date"), []
+    files = [f for f in data.get("files") or [] if isinstance(f, dict) and not f.get("is_link_only")]
+    files.sort(key=lambda f: f.get("mimetype") != "application/pdf")
+    return "", [u for f in files if isinstance(u := f.get("download_url"), str) and FIGSHARE_FILE.match(u)]
 
 
 def title_url(title: str, select: str) -> str:
@@ -96,10 +130,16 @@ def read_copy(
         ft: fulltext.FullText | None = fulltext.from_text(text, url)
     elif why := netsafe.bad_scheme(url):
         return None, f"{url}: {why}", []
+    elif src == "figshare" and not (url.startswith(FIGSHARE_API) or FIGSHARE_FILE.match(url)):
+        return None, f"{url}: a figshare page that is not an item; only figshare's API is read", []
     else:
         status, body = fetch(src, url)
+        if status in REFUSED:
+            return None, f"{url}: refused by the site (HTTP {status}); a person may read it in their own browser", []
         if status != 200:
             return None, f"{url}: HTTP {status}", []
+        if url.startswith(FIGSHARE_API):
+            return read_figshare(url, body)
         if body.startswith(b"%PDF"):
             ft = fulltext.from_pdf(body, url)
         else:
@@ -112,6 +152,17 @@ def read_copy(
     if ft.words() >= fulltext.MIN_WORDS:
         return ft, "", []
     return None, f"{url}: {ft.words()} words of text, not a full paper", links
+
+
+def read_figshare(url: str, body: bytes) -> tuple[None, str, list[Copy]]:
+    """(None, why, the item's files to fetch next) for a figshare API item; an embargoed one names its date."""
+    try:
+        until, files = parse_figshare(body.decode("utf-8", "replace"))
+    except (ValueError, AttributeError, TypeError):
+        return None, f"{url}: unreadable figshare record", []
+    if until:
+        return None, f"{url}: embargoed until {until}", []
+    return None, f"{url}: figshare item with {len(files)} files", [("figshare", u, "") for u in files]
 
 
 def locators(
