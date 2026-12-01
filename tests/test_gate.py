@@ -178,6 +178,47 @@ def test_a_failing_run_reports_its_own_output_not_the_floors(repo):
     assert not ran.ok and not any("floor" in p for p in ran.problems)
 
 
+def test_a_failed_tests_traceback_survives_a_long_warnings_summary_and_the_log_pointer_is_kept(
+    repo, tmp_path, monkeypatch
+):
+    """#753: the gate kept the output's last FAIL_LINES lines, which a warnings summary and the coverage report fill,
+    so integrate's log held neither the failed test's exception nor (cut by the print) the full log's path."""
+    _shared_state(monkeypatch, tmp_path / "common")
+    (repo / "test_m.py").write_text(
+        "import warnings\n\n\ndef helper(n):\n    assert n * 7 == 41, 'the planted cause'\n\n\n"
+        "def test_bad():\n    helper(6)\n\n\n"
+        "def test_noisy():\n    for i in range(60):\n        warnings.warn(f'noise {i}', UserWarning, stacklevel=1)\n"
+    )
+    cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-W", "always", "test_m.py"]
+    ran = gate.tests_stage(cmd, {}, None, cwd=repo)
+    assert not ran.ok and len(ran.problems) <= gate.FAIL_LINES
+    text = "\n".join(ran.problems)
+    assert "test_m::test_bad" in text and "the planted cause" in text and "test_m.py:5: AssertionError" in text
+    assert ran.problems[-1].startswith("(full output: ") and "noise 59" in Path(ran.problems[-1][14:-1]).read_text()
+    assert "1 failed, 1 passed" in text  # pytest's own summary still ends the excerpt
+
+
+@given(lengths=st.lists(st.integers(0, 60), max_size=8), budget=st.integers(0, 40))
+def test_failed_tracebacks_stay_within_their_budget_and_show_each_failures_last_line(tmp_path_factory, lengths, budget):
+    junit = tmp_path_factory.mktemp("junit") / "j.xml"
+    cases = "".join(
+        f'<testcase classname="t" name="c{i}"><failure message="m">'
+        + "\n".join(f"line {i}.{k}" for k in range(n))
+        + "</failure></testcase>"
+        for i, n in enumerate(lengths)
+    )
+    junit.write_text(f'<testsuites><testsuite><testcase classname="t" name="ok"/>{cases}</testsuite></testsuites>')
+    out = gate.failed_tracebacks(junit, budget)
+    assert len(out) <= budget and not any("ok" in line for line in out)
+    shown = [i for i, n in enumerate(lengths) if f"t::c{i} (failure), its traceback's end:" in out]
+    assert shown == list(range(len(shown)))  # in report order, none skipped before a shown one
+    for i in shown:
+        assert (f"  line {i}.{lengths[i] - 1}" if lengths[i] else "  m") in out
+    if lengths and budget >= 4 * len(lengths):  # room for every failure: each is shown
+        assert len(shown) == len(lengths)
+    assert gate.failed_tracebacks(tmp_path_factory.mktemp("none") / "absent.xml", budget) == []
+
+
 def test_each_tests_stage_appends_per_test_outcome_and_duration_to_the_history(repo, monkeypatch):
     (repo / "test_m.py").write_text(
         "import pytest\n\n\ndef test_ok():\n    pass\n\n\ndef test_bad():\n    assert False\n"

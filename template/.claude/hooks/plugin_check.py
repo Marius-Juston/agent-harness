@@ -50,11 +50,11 @@ def checkouts(project: Path) -> set[str]:
     return out | {line.removeprefix("worktree ") for line in listing.splitlines() if line.startswith("worktree ")}
 
 
-def missing(project: Path, installed: dict) -> list[str]:
-    """The enabled plugins with neither a user-scope install nor one recorded for this project."""
+def missing(installed: dict, on: list[str], here: set[str]) -> list[str]:
+    """The plugins of `on` with neither a user-scope install in `installed` nor one recorded for a path of `here`.
+    Pure: main() reads the settings (enabled) and the worktree list (checkouts)."""
     records = installed.get("plugins")
     records = records if isinstance(records, dict) else {}
-    here = checkouts(project)
 
     def loads(record: object) -> bool:
         if not isinstance(record, dict):
@@ -65,13 +65,15 @@ def missing(project: Path, installed: dict) -> list[str]:
         listed = records.get(plugin)
         return isinstance(listed, list) and any(map(loads, listed))
 
-    return [p for p in enabled(project) if not installed_here(p)]
+    return [p for p in on if not installed_here(p)]
 
 
 def main() -> None:
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    if not (absent := missing(project, _object(config / "plugins" / "installed_plugins.json"))):
+    if not (on := enabled(project)):
+        return  # nothing to check: no worktree listing
+    if not (absent := missing(_object(config / "plugins" / "installed_plugins.json"), on, checkouts(project))):
         return
     line = (
         f"{', '.join(absent)} enabled in this project's settings but not installed for this project, so this session "

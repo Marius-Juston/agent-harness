@@ -14,7 +14,8 @@ This resolves every link and, where an authoritative record exists, compares the
 
 Results are cached per URL in the shared git dir for CACHE_DAYS, so re-checks and other worktrees cost nothing. Only
 definite answers are cached: a timeout, 5xx or 429 is retried once in the run (full jitter, or the server's
-Retry-After, through devkit.backoff) and again next run. A 401/403 (paywall, bot wall) proves nothing
+Retry-After, through devkit.backoff) and again next run; a 429 or 5xx that outlives the retry is a note naming the
+source, no answer at all a problem (#818). A 401/403 (paywall, bot wall) proves nothing
 about the page, so it is reported as unverified, never as ok.
 
 Then each SOURCED claim resting on a paper must quote it verbatim with a locator, and the quote must be in that
@@ -25,7 +26,7 @@ text to check, a quote beside it is checked, #700). A quote located at a table, 
 algorithm is held to that environment's cells in the arXiv e-print's LaTeX, column by column, when the paper has one (devkit.eprint, #699).
 Each such claim also records one search for contrary findings or failed replications on an `against:` line (#592). A
 SOURCED quote on a docs or web page is checked against the page's raw HTML, not a model's extract of it (check_pages,
-#703). An arXiv or DOI link in body text whose citation carries no label, in a sentence holding a number, is a claim
+#703); a github.com file view against the raw file (#817). An arXiv or DOI link in body text whose citation carries no label, in a sentence holding a number, is a claim
 no rule above sees: it is reported too (unlabelled, #725). A claim citing fields of a per-paper extraction card
 (`card [e1, lim1](papers/<paper>.toml)` in its citation) needs no quote of its own: the card's quotes are checked in
 the paper instead, and the claim's numbers against the fields it cites (check_cards, devkit.cards, #728). Read
@@ -67,6 +68,7 @@ FENCE = re.compile(r"(```|~~~).*?\1", re.S)
 ARXIV = re.compile(r"arxiv\.org/(?:abs|html|pdf)/(\d{4}\.\d{4,5})(?:v(\d+))?")  # the id, the pinned version
 DOI = re.compile(r"doi\.org/(10\.\d{4,9}/[^\s?#]+)")
 GITHUB = re.compile(r"^https?://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+BLOB = re.compile(r"^https?://github\.com/([\w.-]+)/([\w.-]+)/blob/([^?#]+)")  # a file view: its text is in JSON
 FLAKY = ("eur-lex.europa.eu", "federalregister.gov")  # answer 404/202 to CI runners for pages that exist
 TITLE_MIN_WORDS = 4
 MATCH_FLOOR = 0.55
@@ -176,9 +178,9 @@ def _check_one(url: str) -> dict:
             data = json.loads(body)
             return {"ok": True, "title": data.get("full_name", ""), "note": "ARCHIVED" if data.get("archived") else ""}
         if status in (403, 429):  # GitHub's rate limit, not an answer about the repository
-            return {"ok": False, "transient": True, "why": f"GitHub rate limit ({status}): unchecked"}
+            return {**_unreached("GitHub API", status, body), "why": f"GitHub rate limit ({status}): unchecked"}
         if transient(status):
-            return {"ok": False, "transient": True, "why": f"GitHub API {status or body[:80]}"}
+            return _unreached("GitHub API", status, body)
         return {"ok": False, "why": f"GitHub repo not found ({status})"}
     flaky = (urllib.parse.urlsplit(url).hostname or "").endswith(FLAKY)
     status, body = _fetch(url, also=(404, 202) if flaky else ())
@@ -189,7 +191,7 @@ def _check_one(url: str) -> dict:
     if status in (401, 403, 999):  # paywalls and bot walls: the page may or may not exist
         return {"ok": False, "unverified": True, "why": f"HTTP {status}: unverified (cite a DOI or an open copy)"}
     if transient(status):
-        return {"ok": False, "transient": True, "why": f"HTTP {status or body[:80]}: not reachable now"}
+        return _unreached("HTTP", status, body)
     if status < 400:
         return {"ok": True}
     return {"ok": False, "why": f"HTTP {status}"}
@@ -203,19 +205,27 @@ def _check_doi(doi: str) -> dict:
         msg = json.loads(body)["message"]
         return {"ok": True, "title": (msg.get("title") or [""])[0], **_updates(msg.get("updated-by") or [])}
     if transient(status):
-        return {"ok": False, "transient": True, "why": f"Crossref {status or body[:80]}: not reachable now"}
+        return _unreached("Crossref", status, body)
     status, body = _fetch(f"https://api.datacite.org/dois/{doi}")
     if status == 200:
         titles = json.loads(body)["data"]["attributes"].get("titles") or [{}]
         return {"ok": True, "title": titles[0].get("title", "")}
     if transient(status):
-        return {"ok": False, "transient": True, "why": f"DataCite {status or body[:80]}: not reachable now"}
+        return _unreached("DataCite", status, body)
     status, body = _fetch(f"https://doi.org/api/handles/{doi}")
     if status == 200:
         return {"ok": True}
     if transient(status):
-        return {"ok": False, "transient": True, "why": f"doi.org {status or body[:80]}: not reachable now"}
+        return _unreached("doi.org", status, body)
     return {"ok": False, "why": f"DOI not found at Crossref, DataCite or doi.org ({status})"}
+
+
+def _unreached(source: str, status: int, body: str) -> dict:
+    """A transient result that outlived its retry. A server's answer (429, 5xx) shows the host is there, so it is a
+    note naming the source whatever the mode (#818); no answer at all (a timeout, an unknown or refused host) is a
+    problem unless lenient, since a made-up host gives none."""
+    why = f"{source} {status or body[:80]}: not reachable now"
+    return {"ok": False, "transient": True, "answered": status != 0, "why": why}
 
 
 def _updates(updated_by: list[dict]) -> dict:
@@ -304,7 +314,7 @@ def check_notes(
     SOURCED quote on a docs or web page against the page from `pages` (default: page_text when `texts` is the default,
     else none; #703). Under CI
     or offline_ok, a link or full text that stayed unreachable after its retry is a note, so one rate-limited site
-    cannot fail the run. The quote rules are strict only for claims on the lines in `changed` (path -> line numbers
+    cannot fail the run; a link's 429 or 5xx is a note in any mode (#818). The quote rules are strict only for claims on the lines in `changed` (path -> line numbers
     the branch added or changed); a claim on an untouched line gets notes, so editing one line of an old note does
     not fail its old claims. None: all strict. `log`: the branch's read receipts, notes only (default: this branch's log
     when `texts` is the default, outside CI; devkit.receipts, #729)."""
@@ -368,7 +378,7 @@ def check_notes(
                 (problems if said[0] else notes).append(f"{where}: {said[1]}")
             continue
         rec = cache.get(url, {})
-        if rec.get("unverified") or (rec.get("transient") and lenient):
+        if rec.get("unverified") or (rec.get("transient") and (lenient or rec.get("answered"))):
             notes.append(f"{where}: {rec['why']}")
         elif not rec.get("ok", False):
             problems.append(f"{where}: {rec.get('why', 'unchecked')}")
@@ -728,7 +738,7 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
         # every quote of the sentence the citation closes and inside it is checked (#781); an earlier sentence's is
         # another source's, or none's, and one before or in an aside is the aside's: '"q" (§2.3)', '(x.md:33, "q")'
         own = x.before[_sentence_start(_mask(x.before), 0, len(x.before)) :]
-        own = own[max([0, *(g[1] for g in _groups(_mask(own)))]) :]
+        own = own[max([0, *(g[1] for g in _groups(_unquoted(_mask(own))))]) :]  # '"18,751 (63.2%) do"' is no aside
         rest = [q for q in QUOTE.findall(own) if _quote_sized(q)] + inside
         more = tuple(q for q in dict.fromkeys(rest) if q != quote)
         loc = fulltext.LOCATOR.findall(QUOTED.sub(" ", seg))
@@ -1056,6 +1066,7 @@ PageSource = Callable[[str], "tuple[fulltext.FullText | None, str]"]  # url -> (
 PAGE_MIN_WORDS = 100  # fewer words of prose: a page its scripts render (an empty shell), or not the page that was read
 NO_QUOTE_MARKS = str.maketrans("", "", '"“”')  # a page may set code in quote marks
 PAGE_CAP = 2_000_000  # bytes lit.http_get reads of one answer: a body this long was cut, and its end is missing
+RAW = "https://raw.githubusercontent.com/"
 
 
 def page_text(client: lit.Client, url: str) -> tuple[fulltext.FullText | None, str]:
@@ -1063,6 +1074,8 @@ def page_text(client: lit.Client, url: str) -> tuple[fulltext.FullText | None, s
     lit.Client.fetch, which takes a token from the machine-wide 'fulltext' bucket. A refusal (4xx) or a PDF is None;
     a page cut at PAGE_CAP comes with why it is partial. Raises lit.SourceError when the answer was transient."""
     url = urllib.parse.urldefrag(url).url  # a fragment names a place on the page, not another page
+    if m := BLOB.match(url):  # github.com renders a file from JSON a script reads: the raw file holds its text (#817)
+        url = f"{RAW}{m.group(1)}/{m.group(2)}/{m.group(3)}"
     if not url.isascii() or any(ch.isspace() or not ch.isprintable() for ch in url):  # lit would blame the secrets
         return None, "the URL holds a non-ASCII, space or control character: percent-encode it"
     try:
@@ -1074,6 +1087,8 @@ def page_text(client: lit.Client, url: str) -> tuple[fulltext.FullText | None, s
     if body.lstrip().startswith("%PDF"):
         return None, "a PDF, not a page: cite the section of a paper's DOI or arXiv id instead"
     cut = f"the page was cut at {PAGE_CAP // 1_000_000} MB" if len(body.encode()) >= PAGE_CAP else ""
+    if url.startswith(RAW):  # a file, not a page: all of it is text, however short
+        return fulltext.from_text(body, url, kind="raw"), cut
     return fulltext.from_markup(body, url), cut
 
 
@@ -1113,7 +1128,7 @@ def check_pages(
                 said.append((f"{c.where()}: the page could not be read ({why}): quote unchecked", False))
             elif why:  # read only in part: the quote may be in the missing end
                 said.append((f"{c.where()}: {why} and the quote is not in the part read: quote unchecked", False))
-            elif (words := len(ft.whole().split())) < PAGE_MIN_WORDS:
+            elif ft.kind != "raw" and (words := len(ft.whole().split())) < PAGE_MIN_WORDS:
                 said.append(
                     (
                         f"{c.where()}: the page's HTML holds {words} words of prose (rendered by its scripts?): "

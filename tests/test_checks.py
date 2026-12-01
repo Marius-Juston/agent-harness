@@ -181,6 +181,21 @@ def _tree(tmp_path, files: dict[str, str]) -> None:
         (tmp_path / rel).write_text(text)
 
 
+def test_check_settings_fails_a_settings_file_that_repeats_a_key(monkeypatch, tmp_path):
+    """#816: a `copier update` wrote a second top-level "hooks"; JSON.parse keeps the last, dropping the project's."""
+    own = '"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}'
+    template = '"hooks": {"SessionStart": [{"matcher": "startup", "hooks": []}]}'
+    _tree(tmp_path, {".claude/settings.json": "{" + own + ', "model": "x", ' + template + "}", ".mcp.json": "{}"})
+    monkeypatch.setattr(checks, "root", lambda: tmp_path)
+    ran = checks.check_settings()
+    assert ran.checked == 2 and ran.problems == [
+        ".claude/settings.json: invalid JSON: duplicate key hooks: JSON keeps only the last, dropping the other; "
+        "merge them into one"
+    ]
+    _tree(tmp_path, {".claude/settings.json": '{"hooks": {"PreToolUse": [], "SessionStart": []}, "model": "x"}'})
+    assert not checks.check_settings().problems
+
+
 def test_measured_words_counts_initial_prompt(monkeypatch, tmp_path):
     _tree(tmp_path, {AGENT: "---\nname: builder\ninitialPrompt: one two three\n---\nbody words\n"})
     monkeypatch.setattr(checks, "root", lambda: tmp_path)
@@ -481,8 +496,8 @@ def test_transient_errors_are_never_cached(net, status):
     answers, calls, tmp = net
     url = "https://example.org/page"
     answers[url] = (status, "timed out" if status == 0 else "")
-    _, problems, _ = citecheck.check_notes([_note(tmp, url)])
-    assert len(problems) == 1
+    _, problems, notes = citecheck.check_notes([_note(tmp, url)])
+    assert len(problems if status == 0 else notes) == 1  # a server's transient answer is a note (#818)
     assert not (tmp / "cite-cache.json").exists()
     answers[url] = (200, "")
     _, problems, _ = citecheck.check_notes([_note(tmp, url)])
@@ -506,15 +521,33 @@ def test_a_transient_answer_is_retried_once(net):
     assert json.loads((tmp / "cite-cache.json").read_text())[url]["ok"] is True
 
 
-def test_still_transient_after_retry_is_a_note_under_ci_and_a_problem_otherwise(net, monkeypatch):
+def test_no_answer_after_retry_is_a_note_under_ci_and_a_problem_otherwise(net, monkeypatch):
+    """No answer at all (a timeout, an unknown host): a made-up host gives none, so it fails a local run."""
     answers, calls, tmp = net
     url = "https://example.org/limited"
-    answers[url] = (429, "")
+    answers[url] = (0, "timed out")
     _, problems, notes = citecheck.check_notes([_note(tmp, url)])
     assert len(problems) == 1 and notes == [] and calls.count(url) == 2
     monkeypatch.setenv("CI", "true")
     _, problems, notes = citecheck.check_notes([_note(tmp, url)])
     assert problems == [] and len(notes) == 1
+
+
+@pytest.mark.parametrize(
+    ("url", "api", "source"),
+    [
+        ("https://example.org/limited", "https://example.org/limited", "HTTP 429"),
+        ("https://doi.org/10.1000/x1", "https://api.crossref.org/works/10.1000/x1", "Crossref 429"),
+        ("https://github.com/a/b", "https://api.github.com/repos/a/b", "GitHub rate limit (429)"),
+    ],
+)
+def test_a_429_after_retry_is_a_note_naming_the_source_never_a_problem(net, url, api, source):
+    """#818: the server answered, so the link's host is there; only the answer is late. Not cached."""
+    answers, calls, tmp = net
+    answers[api] = (429, "")
+    _, problems, notes = citecheck.check_notes([_note(tmp, url)])
+    assert problems == [] and len(notes) == 1 and source in notes[0] and calls.count(api) == 2
+    assert not (tmp / "cite-cache.json").exists()
 
 
 def test_stale_ok_entries_from_older_versions_are_dropped_on_read(net):
@@ -537,8 +570,8 @@ def test_stale_ok_entries_from_older_versions_are_dropped_on_read(net):
 def test_github_rate_limit_is_not_cached_as_ok(net):
     answers, _, tmp = net
     answers["https://api.github.com/repos/a/b"] = (403, "")
-    _, problems, _ = citecheck.check_notes([_note(tmp, "https://github.com/a/b")])
-    assert problems and "rate limit" in problems[0]
+    _, problems, notes = citecheck.check_notes([_note(tmp, "https://github.com/a/b")])
+    assert problems == [] and "rate limit" in notes[0]  # a note, never ok (#818)
     assert not (tmp / "cite-cache.json").exists()
 
 
