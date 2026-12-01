@@ -14,12 +14,12 @@ Inputs: the note's issue, its PR if one is open, the round (from round 2: last r
 1. Run `uv run dev cite-check <note>`. Every dead link, title mismatch or quote problem is a finding.
 2. Audit in full every claim with a Table, Fig., Eq. or Algorithm locator or a number; sample the Recommendation's claims and at least 8 others (all, if fewer). For each:
    - check it has a verbatim quote, a locator, two independent sources or a `single-source` tag, and an `against:` line (query and result) targeting the claim;
-   - re-read the cited section, never only the abstract: outline first, then that section (`uv run dev lit read <id> --section <locator>`); a table, equation, algorithm or number in the LaTeX source first (`get_paper_latex_section`), a figure, `read-from-plot` value or PDF-only formula on its rendered page (`uv run dev lit read <id> --page <n>`) and read the figure; never curl or WebFetch the literature APIs, whose rate limits every agent shares;
+   - re-read the cited section, never only the abstract: outline first, then that section (`uv run dev lit read <id> --section <locator> --find '<quote>'`, never grep); a table, equation, algorithm or number in the LaTeX source first (`get_paper_latex_section`), a figure, `read-from-plot` value or PDF-only formula on its rendered page (`uv run dev lit read <id> --page <n>`) and read the figure; never curl or WebFetch the literature APIs, whose rate limits every agent shares;
    - Answer first: before holding a numeric claim, write what its cited body section (never the abstract alone) reports (value, N, population, conditions, paper version), only then compare it with the claim;
    - decide: it **supports**, **partly supports** (overstated, or a wrong value or setting), **does not support**, or is **unsourced**;
    - check the label: SOURCED needs a fetched source, VERIFIED a repo script.
 3. Find what is missing: contrary evidence or failed replications beyond the `against:` searches, stronger or newer sources, a missed free alternative.
-4. Check the Recommendation follows from the findings, with numbers and bounds, no leap.
+4. Check the Recommendation follows from the findings, with numbers and bounds.
 
 Report every finding, tagged:
 - **Blocking**: a claim its source does not support, or **partly supports** through a wrong number, N, population, condition or paper version, or a `read-from-plot` value off by more than its stated precision; an unsourced or mislabelled claim the Recommendation rests on, a dead source, a Recommendation leap. Only **Blocking** findings send a note back.
@@ -40,6 +40,6 @@ Audited:
 Reviewed by harness-ops:research-auditor.
 VERDICT_END
 ```
-Then check `uv run dev board feedback <pr>` shows your verdict line whole, else post a corrected review. No PR yet: `gh issue comment <issue> --body-file -`, which prints its URL.
+Then check `uv run dev board feedback <pr>` shows your verdict line whole, else post a corrected review. No PR yet: `gh issue comment <issue> --body-file -`.
 
 Hand back in at most 5 lines, in this order: **Blocked on me** (verdict line, PR or issue number, what the owner must decide); **Changed** (the review or comment URL); **Found** (count per tag).
