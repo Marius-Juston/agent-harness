@@ -89,9 +89,10 @@ def test_a_part_without_a_label_runs_on_to_the_label_but_not_past_the_next_link(
     )
 )
 def test_each_link_reads_its_label_locator_and_quote_from_its_part_and_the_unlabelled_run_after_it(parts):
-    """Any ';'-separated citation, labels before or after the link: a link's part, when it has no label, runs on
-    through the link-less parts after it up to the first with a label; its label, locator and quote are the first in
-    that span (the block's lone label otherwise, as before)."""
+    """Any ';'-separated citation, labels before or after the link: a link's part runs on through the link-less parts
+    after it, up to the first with a label when it has none (that one included), up to the next label when it has one
+    (#781; that one excluded); its label, locator and quote are the first in that span (the block's lone label
+    otherwise, as before), and its quotes all those in the span."""
     pieces, links = [], 0
     for i, (has_link, label, after, loc, quote) in enumerate(parts):
         link = f"[P{links}](https://arxiv.org/abs/2601.{links:05d})" if has_link else "x"
@@ -105,8 +106,8 @@ def test_each_link_reads_its_label_locator_and_quote_from_its_part_and_the_unlab
         if not has_link:
             continue
         span = [i]
-        for j in range(i + 1, len(parts)) if not label else []:
-            if parts[j][0]:
+        for j in range(i + 1, len(parts)):
+            if parts[j][0] or (label and parts[j][1]):
                 break
             span.append(j)
             if parts[j][1]:
@@ -114,10 +115,10 @@ def test_each_link_reads_its_label_locator_and_quote_from_its_part_and_the_unlab
         own = next((parts[j][1] for j in span if parts[j][1]), "")
         if (own or (next(iter(distinct)) if len(distinct) == 1 else "")) == "SOURCED":
             loc = next((f"§{j + 1}" for j in span if parts[j][3]), "")
-            quote = next((f"the quote of part {j} here" for j in span if parts[j][4]), "")
-            want[f"2601.{n:05d}"] = (loc, quote)
+            quotes = tuple(f"the quote of part {j} here" for j in span if parts[j][4])
+            want[f"2601.{n:05d}"] = (loc, quotes[0] if quotes else "", quotes)
         n += 1
-    got = {c.ident: (c.locator, c.quote) for c in found(f"- A claim ({'; '.join(pieces)}).\n")}
+    got = {c.ident: (c.locator, c.quote, c.quotes()) for c in found(f"- A claim ({'; '.join(pieces)}).\n")}
     assert got == want
 
 

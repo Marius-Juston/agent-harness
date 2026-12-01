@@ -33,6 +33,7 @@ def test_a_read_from_plot_claim_is_counted_never_quote_checked_and_needs_its_fig
     assert counts[str(tmp_path / "n.md")] == {
         "claims": 3,
         "quoted": 0,
+        "quotes": 0,
         "abstract-only": 0,
         "in full text": 0,
         "read-from-plot": 3,
@@ -57,7 +58,10 @@ def test_the_note_line_names_the_read_from_plot_count_only_when_a_note_has_one(t
     note = tmp_path / "n.md"
     note.write_text(NOTE)
     _, _, said = citecheck.check_notes([note], texts=texts_never_asked)
-    assert "n.md: 3 claims, 0 quoted, 0 abstract-only, 0 in full text, 3 read-from-plot (SOURCED paper claims)" in said
+    assert (
+        "n.md: 3 claims, 0 quoted, 0 quotes, 0 abstract-only, 0 in full text, 3 read-from-plot (SOURCED paper claims)"
+        in said
+    )
     plain = citecheck.Claim(Path("m.md"), 1, "https://arxiv.org/abs/2601.00009", "2601.00009", "abstract",
                             "disuse is commonly caused by false alarms", "", frozenset({"abstract-only"}))  # fmt: skip
     _, _, counts = citecheck.check_quotes([plain], lambda _i: (None, "no open-access copy"))
@@ -109,7 +113,8 @@ def test_a_caption_quote_on_a_read_from_plot_claim_is_checked_and_passes():
     found = citecheck.claims(Path("n.md"), plot_claim("Plots showing one term of the surrogate function"))
     problems, _, counts = citecheck.check_quotes(found, lambda _i: (ppo(), ""))
     assert problems == []
-    assert counts["n.md"] == {"claims": 1, "quoted": 0, "abstract-only": 0, "in full text": 1, "read-from-plot": 1}
+    want = {"claims": 1, "quoted": 0, "quotes": 1, "abstract-only": 0, "in full text": 1, "read-from-plot": 1}
+    assert counts["n.md"] == want  # the caption is a quote checked, not the value quoted
 
 
 def test_every_tagged_claim_with_a_quote_is_fetched():
