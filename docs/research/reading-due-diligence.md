@@ -495,8 +495,8 @@ copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-c
 #### 4.4.1 What #728 shipped, and the pilot still to run
 
 - **Cards and checks.** A card lives in `[tool.devkit] papers_dir` (default `docs/research/papers`), one per paper,
-  in the schema of §4.4 ([devkit/cards.py](../../devkit/cards.py)). A claim cites fields inside its citation,
-  `card [e1, lim1](papers/arxiv-2507.00788.toml)`, and then needs no quote of its own. cite-check runs three checks
+  in the schema of §4.4 ([devkit/cards.py](../../devkit/cards.py)). A claim cites fields inside its citation, as
+  `card [e1, lim1]` linked to the card file, and then needs no quote of its own. cite-check runs three checks
   on it:
   - A: each field's quote, through the same check a note's own quotes get. That includes the rule that the abstract
     cannot back a numeric field when the full text is reachable, and the pinned arXiv version (#701).

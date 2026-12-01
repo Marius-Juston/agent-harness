@@ -10,7 +10,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from devkit import cards
+from devkit import cards, cli
 
 CARDS = {
     "arxiv-2406.10279": """
@@ -502,7 +502,12 @@ value = "a 2 week deadline"
 def test_the_field_to_re_read_is_seeded_by_the_answers_not_by_a_clock():
     c = card("arxiv-2406.10279")
     answers = {f.id: {"value": f.value, "population": f.population} for f in c.fields.values()}
-    assert cards.diff(c, answers).reread == cards.diff(c, answers).reread
+    first = cards.diff(c, answers)
+    assert first.agreed == list(c.fields) and first.reread in first.agreed
+    assert cards.diff(c, dict(reversed(answers.items()))).reread == first.reread  # same answers, same draw
+    # different answers (a reader's not_reported list) draw different fields: the writer cannot know which ahead
+    drawn = {cards.diff(c, {**answers, "not_reported": [f"item {i}"]}).reread for i in range(40)}
+    assert drawn == set(c.fields)
 
 
 def test_the_card_command_checks_a_card_prints_the_blind_view_and_diffs_answers(tmp_path, capsys):
@@ -525,3 +530,85 @@ def test_the_card_command_finds_a_bare_card_name_in_papers_dir(tmp_path, monkeyp
     monkeypatch.setattr(cards, "papers_dir", lambda: tmp_path)
     assert cards.main(["arxiv-2602.14878", "--blind"]) == 0
     assert "smell" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("edit", "problem"),
+    [
+        (
+            lambda t: t.replace('paper = "arXiv:2507.00788"', 'paper = "2507.00788"'),
+            "paper: 'arXiv:<id>' or 'doi:<doi>'",
+        ),
+        (
+            lambda t: t.replace("read = { date", 'read = "today"\nx_read = { date'),
+            "read: a table of date, copy and sections",
+        ),
+        (lambda t: t.replace('date = "2026-11-30", ', ""), "read.date: the date the paper was read is required"),
+        (lambda t: t.replace('copy = "arxiv-html", ', ""), "read.copy: the copy read is required"),
+        (lambda t: t.replace('sections = ["Abstract", "4.1.2", "6.4"]', "sections = []"), "read.sections: a non-empty"),
+        (lambda t: t.replace('id = "n-rct"', 'id = "n rct"'), "n rct: an id of letters, digits"),
+        (
+            lambda t: t.replace('id = "lim1"\nvalue = "80%', 'id = "lim1"\nvalue = ""\nx = "80%'),
+            "lim1: a value is required",
+        ),
+        (
+            lambda t: t.replace('id = "lim1"\nvalue = "80%', 'id = "lim1"\nvalue = 80\nx = "80%'),
+            "lim1: value is a string",
+        ),
+        (
+            lambda t: t.replace('at = "6.4"', 'at = ["6.4", "Abstract"]'),
+            "lim1: one `at` for every quote, or one per quote",
+        ),
+        (
+            lambda t: t.replace('quote = "our realized', 'quote = ["", "our realized').replace(
+                'differences"\n', 'differences"]\n'
+            ),
+            "lim1: quote: a non-empty",
+        ),
+        (lambda t: 'not_reported = "no CI"\n' + t, None),
+        (lambda t: "not_reported = [1]\n" + t, "not_reported: a non-empty string or list of strings"),
+        (
+            lambda t: "population = 3\n" + t.replace("[[population]]", "[[x_population]]"),
+            "population: an array of tables",
+        ),
+        (lambda t: "design = 3\n" + t.replace("[design]", "[x_design]"), "design: a table of value, at and quote"),
+    ],
+)
+def test_each_schema_rule_reports_in_the_writers_terms(edit, problem):
+    c = cards.parse(tomllib.loads(edit(CARDS["arxiv-2507.00788"])), Path("papers/arxiv-2507.00788.toml"))
+    if problem is None:
+        assert not [p for p in c.problems if "not_reported" in p] and c.not_reported == ("no CI",)
+    else:
+        assert any(problem in p for p in c.problems), c.problems
+
+
+def test_an_unreadable_card_and_an_empty_one_are_problems_not_crashes(tmp_path):
+    bad = tmp_path / "arxiv-2507.00788.toml"
+    bad.write_text("paper = [")
+    assert cards.load(bad).problems[0].startswith("not a readable TOML card")
+    assert "the card has no fields" in cards.parse({}, Path("x.toml")).problems
+
+
+def test_check_b_names_a_claim_linking_another_version_than_the_card_read():
+    [bad] = cards.check_claim(card("arxiv-2605.17062"), ["universal"], "104 names", ident="2605.17062v2")
+    assert bad == "the claim links 2605.17062v2, but arxiv-2605.17062.toml was read from 2605.17062v4"
+    assert cards.check_claim(card("arxiv-2605.17062"), ["universal"], "104 names", ident="2605.17062") == []
+
+
+def test_the_card_command_refuses_a_missing_card_a_broken_card_and_unreadable_answers(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cards, "papers_dir", lambda: tmp_path)
+    assert cards.main(["arxiv-2999.00001"]) == 2
+    broken = write(tmp_path, "arxiv-2507.00788", CARDS["arxiv-2507.00788"].replace('version = "v2"', 'version = "x"'))
+    assert cards.main([str(broken), "--blind"]) == 1
+    assert "version" in capsys.readouterr().out
+    path = write(tmp_path, "arxiv-2602.14878")
+    (tmp_path / "answers.toml").write_text("[smell")
+    assert cards.main([str(path), "--diff", str(tmp_path / "answers.toml")]) == 2
+    assert cards.main([str(path)]) == 0
+    assert "RESULT: arxiv-2602.14878.toml: 2 fields, 0 problem(s)" in capsys.readouterr().out
+
+
+def test_dev_research_card_runs_the_card_command(tmp_path, capsys):
+    path = write(tmp_path, "arxiv-2602.14878")
+    assert cli.run(cli.parse(["research", "card", str(path), "--blind"])) == 0
+    assert "smell (effect) at 5.1" in capsys.readouterr().out

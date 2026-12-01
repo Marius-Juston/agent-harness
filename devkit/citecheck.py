@@ -710,8 +710,8 @@ def claims(path: Path, text: str, pages: bool = False) -> list[Claim]:
         where = ", ".join(loc) if PLOT in tags else loc[0] if loc else ""  # a figure and its page, both kept
         card = None if pages else CARD.search(x.part + x.tail)
         ids = tuple(i.strip() for i in card.group(1).split(",") if i.strip()) if card else ()
-        more = {"card": card.group(2), "fields": ids, "words": x.words} if card else {}
-        found.append(Claim(path, line, url, ident, where, quote, f"{quote} {x.words}", tags, last, said, at, **more))
+        claim = Claim(path, line, url, ident, where, quote, f"{quote} {x.words}", tags, last, said, at)
+        found.append(dataclasses.replace(claim, card=card.group(2), fields=ids, words=x.words) if card else claim)
     return found
 
 
