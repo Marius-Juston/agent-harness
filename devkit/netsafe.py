@@ -176,11 +176,12 @@ def http_get_bytes(
         return 0, {}, str(e).encode()
 
 
-def atomic_write(path: Path, text: str) -> None:
-    """Replace `path` with `text` atomically: a parallel reader sees the old file or the new one, never half of one."""
+def atomic_write(path: Path, text: str | bytes) -> None:
+    """Replace `path` with `text` (or bytes) atomically: a parallel reader sees the old file or the new one, never half
+    of one."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "wb" if isinstance(text, bytes) else "w") as f:
             f.write(text)
         os.replace(tmp, path)
     except BaseException:

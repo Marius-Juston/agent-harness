@@ -286,6 +286,22 @@ def test_doctor_fails_on_a_skewed_build_and_passes_on_the_pinned_one(stub_projec
     assert "all good" in capsys.readouterr().out
 
 
+def test_doctor_warns_without_failing_when_pdftoppm_is_missing_and_names_the_install(stub_project, monkeypatch, capsys):
+    """#700: `dev lit read --page` renders with poppler's pdftoppm; only research needs it, so it is a WARN."""
+    stub_project.install(stub_project.pinned)
+    monkeypatch.setattr(setup.shutil, "which", lambda tool: None if tool == "pdftoppm" else f"/usr/bin/{tool}")
+    assert setup.doctor() == 0
+    out = capsys.readouterr().out
+    fix = setup.OPTIONAL_TOOLS["pdftoppm"]
+    assert f"WARN pdftoppm not on PATH  ->  {fix}" in out
+    assert {"apt", "poppler-utils", "brew", "poppler"} <= set(fix.split())  # the install per OS, named not run
+    assert "FIX  pdftoppm" not in out and "all good" in out
+    monkeypatch.setattr(setup.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    assert setup.doctor() == 0
+    out = capsys.readouterr().out
+    assert "ok   pdftoppm on PATH" in out and "WARN pdftoppm" not in out
+
+
 def test_doctor_fails_on_another_version_string(stub_project, tmp_path, capsys):
     stub_project.install(build(tmp_path, "old", version="0.1.0"))
     assert setup.doctor() == 1 and "installed 0.1.0, pinned v0.1.1" in capsys.readouterr().out
