@@ -572,8 +572,8 @@ copy, so a card cannot yet record the version it read (VERIFIED, r2-extraction-c
 1. Each pilot note got cards. A researcher built two history-free repositories (pilot 1, the software-discovery copy;
    pilot 2, the decision-records-and-drift copy) and wrote 58 cards from the papers (25 and 33). It then added
    `card [ids]` to every cited paper claim without changing a claim's words or numbers.
-2. In pilot 2 it also added "; SOURCED" inside 14 citations whose label sat only in a section heading. That widens
-   what cite-check and the auditor treat as SOURCED, compared with the cardless run D.
+2. In pilot 2 it also added the sourced label inside 14 citations whose label sat only in a section heading. That
+   widens what cite-check and the auditor treat as sourced claims, compared with the cardless run D.
 
 A blind reader (Sonnet) answered each card with `--blind`, and `--diff` compared the answers with the cards. One blind
 auditor run per carded note was scored by §4.2's rules: a primary false alarm is a Blocking finding on a control that
