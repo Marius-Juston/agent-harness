@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 from devkit import arxivid, eprint, lit, pdfpage, receipts
 from tests.test_citecheck_versions import Net, client, long_html
 from tests.test_fulltext import PDF_LINES, pdf_bytes
-from tests.test_lit_eprint import paper
+from tests.test_lit_eprint import arxiv_api, paper
 from tests.test_lit_pages import PDF, fake_pdftoppm, which
 from tests.test_lit_reach import client as pdf_client
 
@@ -91,8 +91,10 @@ def test_an_old_ids_eprint_is_fetched_by_its_canonical_id(tmp_path):
     assert eprint.arxiv_id(f"10.48550/arXiv.{MEZZADRI}") == MEZZADRI
     url = f"https://arxiv.org/e-print/{MEZZADRI}v2"
     net = Net({url: (200, paper())})
-    code, out = eprint.read(client(tmp_path, net), f"{MEZZADRI}v2")
-    assert code == 0 and net.calls == [url], out
+    c, asked = client(tmp_path, net), []
+    c.get = arxiv_api(asked=asked)  # the main file's \\title is checked against arXiv's (#916)
+    code, out = eprint.read(c, f"{MEZZADRI}v2")
+    assert code == 0 and net.calls == [url] and asked == [eprint.META.format(f"{MEZZADRI}v2")], out
 
 
 def test_an_old_ids_pdf_page_names_a_file_not_a_directory(tmp_path):
