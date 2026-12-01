@@ -254,3 +254,10 @@ def test_a_one_number_equation_named_by_its_label_key_is_confirmed():
     src = _source(_eq("y \\leq 2k + 7 \\label{eq:load}"), ["y ≤ 2k + 7 (1)"])
     env = src.find("eq:load")
     assert env is not None and printed.unprinted(src, env, "eq:load") == ""
+
+
+@pytest.mark.parametrize("kind", ["table", "figure", "algorithm"])
+def test_a_float_is_its_own_numbered_rows(kind):
+    src = _source(f"\\begin{{{kind}}}\\caption{{Greedy pruning of the candidates}}\\end{{{kind}}}", [])
+    (env,) = src.envs
+    assert env.numbered(f"{env.kind} 1") is env
