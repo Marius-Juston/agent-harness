@@ -52,8 +52,10 @@ attention:
   (a quote with ` | ` or ` & ` is matched against table, equation and algorithm cells) and `--page N`; repeat
   `--find` for several quotes. The researcher and research-auditor agents now use it. (#862, #882)
 - **`dev eval` trials are isolated from the caller's credentials.** A trial runs under an allowlisted environment
-  (locale, terminal, proxies, `CLAUDE_CONFIG_DIR`, `ANTHROPIC_*`, `CLAUDE_CODE_*`) with an empty `HOME` that links
-  only `~/.claude` and `~/.claude.json`, an empty `GH_CONFIG_DIR`, a fixed git identity, and no `GH_TOKEN`,
+  (locale, terminal, proxies, `CLAUDE_CONFIG_DIR`, `ANTHROPIC_*`, `CLAUDE_CODE_*`) with an empty `HOME`, its own
+  `CLAUDE_CONFIG_DIR` holding copies of the caller's settings, rules, agents, skills and plugins (only the login
+  file `.credentials.json` is linked, so a token refresh reaches the caller; `.claude.json` is reduced to the
+  account entry), no MCP servers (`--strict-mcp-config`), an empty `GH_CONFIG_DIR`, a fixed git identity, and no `GH_TOKEN`,
   `GITHUB_TOKEN`, AWS, Google, OpenAI, Hugging Face, npm, PyPI, Slack or Jira token or `SSH_AUTH_SOCK`. Its clone is
   `--no-local`, sharing no file with the grader's repository. A scenario that needed `gh` or a cloud login inside a
   trial no longer gets one; a Bedrock or Vertex user's trials no longer authenticate. A trial can still read or
