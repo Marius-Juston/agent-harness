@@ -122,6 +122,16 @@ def test_a_version_arxiv_does_not_have_is_a_problem(tmp_path, monkeypatch):
     assert any("has no v9" in p and "v4" in p for p in problems)
 
 
+def test_an_id_arxiv_does_not_have_says_only_that(tmp_path, monkeypatch):
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+    monkeypatch.setattr(citecheck, "_get", lambda url, timeout=20: (200, {}, atom()))
+    path = tmp_path / "n.md"
+    path.write_text(note("https://arxiv.org/abs/2607.00001v2"))
+    _, problems, notes = citecheck.check_notes([path], texts=lambda ident: (None, "HTTP 404"))
+    assert any("2607.00001 does not exist" in p for p in problems)
+    assert not any("pinned" in x or "has no v" in x for x in problems + notes)
+
+
 def test_an_untouched_unversioned_claim_is_counted_not_listed(tmp_path, monkeypatch):
     _, notes, _ = check(tmp_path, monkeypatch, note("https://arxiv.org/abs/2607.00001"), changed={1})
     assert not any("pins no version" in n for n in notes)
