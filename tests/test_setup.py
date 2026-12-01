@@ -552,9 +552,8 @@ def test_setup_doctor_and_the_gate_name_a_hostile_file_and_never_raise(stub_proj
         assert ("extraKnownMarketplaces.agent-harness.source.ref is an" in out) == (where == setup.SETTINGS)
     else:
         assert f"FIX  {where}" in out
-    with pytest.MonkeyPatch.context() as mp:
+    with pytest.MonkeyPatch.context() as mp:  # config.get is the stub project's (default surface .claude)
         mp.setattr(checks, "root", lambda: project)
-        mp.setattr(checks.config, "get", lambda: checks.config.Config())
         problems = checks.check_settings().problems
     assert any(p.startswith(where) for p in problems) == (
         where != ".claude/settings.local.json" and name not in REF_ONLY
