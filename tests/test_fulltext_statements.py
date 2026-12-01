@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from devkit import citecheck, cli, eprint, fulltext, lit
+from devkit import citecheck, cli, eprint, fulltext, lit, litfind
 
 ID = "1807.09705"
 EPRINT = f"https://arxiv.org/e-print/{ID}"
@@ -521,3 +521,22 @@ def test_a_counter_the_walk_cannot_prove_never_says_cite_and_lit_read_prints_the
         [claim("Theorem 4.1")], lambda _id: (html(), ""), sources=lambda _id: (src, "")
     )
     assert problems == [] and len(notes) == 1 and "--page N" in notes[0] and "cite" not in notes[0]
+
+
+def test_lit_find_judges_a_statement_by_the_papers_number_as_cite_check_does(tmp_path):
+    """`dev lit read <id> --find Q --section 'Theorem 1'` (#882) finds the statement the paper numbers 1, the
+    HTML's 'Theorem 4.1', and a quote found at the HTML's number is told the paper's (#851)."""
+    c = client(tmp_path, {EPRINT: (200, eprint_blob()), HTML_URL: (200, HUSTER_HTML.encode())})
+    code, out = litfind.paper(c, ID, [THEOREM], "Theorem 1")
+    assert code == 0 and out.startswith(f"found: {THEOREM[:80]!r} in Theorem 1") and "numbers it Theorem 4.1" in out
+    code, out = litfind.paper(c, ID, [THEOREM], "Thm 4.1")
+    assert code == 0 and "cite Theorem 1" in out
+    code, out = litfind.paper(c, ID, [THEOREM])  # no section: found at the HTML's heading, told the paper's number
+    assert code == 0 and "in Theorem 4.1" in out and "cite Theorem 1" in out
+    code, out = litfind.paper(c, ID, [THEOREM], "Lemma 2")  # its number agrees: no note, but not in Lemma 2
+    assert code == 1 and "not found" in out and "but in" in out and "Theorem 4.1" in out
+    code, out = litfind.paper(c, ID, [THEOREM], "Theorem 7")
+    assert code == 1 and f"({EPRINT} numbers no Theorem 7)" in out and "is not in the outline" in out
+    c = client(tmp_path / "down", {EPRINT: (503, b""), HTML_URL: (200, HUSTER_HTML.encode())})
+    code, out = litfind.paper(c, ID, [THEOREM], "Theorem 4.1")  # no source now: the HTML's numbering, said so
+    assert code == 0 and "found:" in out and "the e-print was not reachable now" in out

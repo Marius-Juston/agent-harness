@@ -112,15 +112,37 @@ def _full_text(c: lit.Client, ident: str) -> tuple[fulltext.FullText | None, str
     return ft, "" if ft else f"no full text for {ident}: {why}; cite-check accepts only an `abstract-only` claim"
 
 
+def _latex(c: lit.Client, ident: str) -> tuple[eprint.Source | None, str]:
+    try:
+        return eprint.source(c, ident)
+    except lit.SourceError as exc:
+        return None, f"the e-print was not reachable now ({exc})"
+
+
 def paper(c: lit.Client, ident: str, quotes: list[str], section: str = "") -> tuple[int, str]:
-    """`dev lit read <id> [--section S] --find Q`: each quote judged at the section it sits in (or at S)."""
+    """`dev lit read <id> [--section S] --find Q`: each quote judged at the section it sits in (or at S). A theorem,
+    lemma or definition is found by the paper's own numbering, its LaTeX source's, as cite-check finds it (#851)."""
     ft, why = _full_text(c, ident)
     if ft is None:
         return 1, why
-    scope, where = _sections(ft, section)
+    src: eprint.Source | None = None
+    said, asked = "", bool(fulltext.statement(section))
+    if asked:
+        src, why = _latex(c, ident)
+        head, said = eprint.placed(src, why, ft, section)
+        found = ft.locate(head) if head else None
+        if found is None:
+            return 1, f"{said}\n{section!r} is not in the outline:\n{ft.outline()}".lstrip()
+        scope, where = [(section, found[1])], f"{found[0]} of {ft.url}"
+    else:
+        scope, where = _sections(ft, section)
     if scope is None:
         return 1, where
-    return report([verdict(ident, ft, q, locate(scope, q), where) for q in quotes])
+    hits = [locate(scope, q) for q in quotes]
+    if not asked and any(h and fulltext.statement(h[0]) for h in hits):  # at a statement the HTML numbers
+        src = _latex(c, ident)[0]
+    code, text = report([verdict(ident, ft, q, h, where, src=src) for q, h in zip(quotes, hits, strict=True)])
+    return code, f"note: {said}\n{text}" if said and src is None else text  # a source's notes come per quote
 
 
 def source(c: lit.Client, ident: str, quotes: list[str], section: str = "") -> tuple[int, str]:
