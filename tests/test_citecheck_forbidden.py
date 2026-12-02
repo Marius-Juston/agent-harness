@@ -3,6 +3,8 @@ contacted by any devkit fetch: netsafe refuses it, judged on the host urllib wou
 every redirect hop, and raises netsafe.Forbidden. Every fetch path is driven through the real netsafe GET here, with
 the openers replaced by one that records and fails: no network, and nothing reaches it."""
 
+import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -101,6 +103,14 @@ def test_a_host_that_only_contains_a_listed_name_is_not_refused(url):
     assert netsafe.forbidden(url) is None
 
 
+def test_only_the_aps_meeting_hosts_are_refused_not_its_journals():
+    """#934: archive.aps.org answers a script 404 for a page that exists, so cite-check called it a dead link."""
+    for host in ("archive.aps.org", "meetings.aps.org"):
+        assert netsafe.forbidden(f"https://{host}/smt/2025/mar-j58/3") is not None
+    for host in ("journals.aps.org", "link.aps.org", "www.aps.org", "meetings-archive.aps.org"):
+        assert netsafe.forbidden(f"https://{host}/prl/abstract/10.1103/x") is None
+
+
 LABEL = st.from_regex(r"[a-z0-9]([a-z0-9-]{0,10}[a-z0-9])?", fullmatch=True)
 
 
@@ -138,6 +148,28 @@ def test_a_note_citing_listed_pages_passes_with_notes_and_nothing_is_contacted(t
     assert sum("not checked: " in n and "forbids automated access" in n for n in notes) == 2, notes
     assert any("could not be read" in n for n in notes), notes
     assert opener.opened == []
+
+
+def test_a_failure_cached_before_the_host_was_listed_is_checked_again_and_a_good_record_is_kept(
+    tmp_path, monkeypatch, opener
+):
+    """#934: a cached 404 would fail the note for up to CACHE_DAYS after the update that lists its host."""
+    monkeypatch.setattr(citecheck, "state_dir", lambda *p: tmp_path)
+    monkeypatch.delenv("CI", raising=False)
+    dead, doi = "https://archive.aps.org/smt/2025/mar-j58/3", "https://onlinelibrary.wiley.com/doi/10.1002/x.1"
+    gone = "https://example.org/gone"
+    now = time.time()
+    failed = {"t": now, "ok": False, "why": "HTTP 404"}
+    good = {"t": now, "ok": True, "title": "A title", "updates_checked": True}
+    cache = tmp_path / "cite-cache.json"
+    cache.write_text(json.dumps({dead: failed, gone: failed, doi: good}))
+    note = tmp_path / "n.md"
+    note.write_text(f"# x\n\n- See [a]({dead}), [b]({doi}) and [c]({gone}).\n")
+    _, problems, notes = citecheck.check_notes([note])
+    assert len(problems) == 1 and gone in problems[0] and "HTTP 404" in problems[0], problems
+    assert any(dead in n and "not checked: " in n for n in notes), notes
+    after = json.loads(cache.read_text())
+    assert after[dead]["unverified"] and after[doi] == good and opener.opened == []
 
 
 def test_a_paper_claim_on_a_listed_pdf_is_unreachable_and_nothing_is_contacted(tmp_path, monkeypatch, opener):
