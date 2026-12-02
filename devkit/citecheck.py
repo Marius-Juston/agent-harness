@@ -300,6 +300,14 @@ def _read_cache(path: Path) -> dict:
     }
 
 
+def _expired(url: str, rec: dict, now: float) -> bool:
+    """Whether a link is checked again: its record is older than CACHE_DAYS, or is a failure from before its host
+    joined netsafe.NO_AUTOMATED (#934). A DOI link there keeps its good Crossref record."""
+    if now - rec.get("t", 0) > CACHE_DAYS * 86400:
+        return True
+    return not rec.get("ok") and not rec.get("unverified") and netsafe.forbidden(url) is not None
+
+
 def save_cache(path: Path, new: dict) -> None:
     """Merge `new` into the cache file under a lock and replace the file atomically: a parallel reader sees the old
     file or the new one, never half of one, and parallel writers keep each other's entries."""
@@ -377,7 +385,7 @@ def check_notes(
         except (RuntimeError, ET.ParseError) as exc:  # a 403, a timeout, a body that is no feed (#929)
             (notes if lenient else problems).append(arxiv_outage(str(exc), fresh_ids, cache))
     urls = sorted({u for _, _, u in cites if not arxiv_link(u)})
-    todo = [u for u in urls if now - cache.get(u, {}).get("t", 0) > CACHE_DAYS * 86400]
+    todo = [u for u in urls if _expired(u, cache.get(u, {}), now)]
     fetched: dict[str, dict] = {}
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         for u, res in zip(todo, pool.map(_check_one, todo), strict=True):

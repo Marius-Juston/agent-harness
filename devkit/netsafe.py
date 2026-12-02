@@ -33,7 +33,8 @@ Resolve = Callable[[str], list[str]]  # host -> the addresses it resolves to ([]
 # access or give no route a script may take (Elsevier's terms cover "all Elsevier websites": linkinghub.elsevier.com,
 # a DOI's redirect, and els-cdn.com too). figshare's site is read only through its API (devkit.oa); CORE's download
 # links stay with that note's F5. Of the American Physical Society's hosts only the two that serve meeting abstracts are
-# here: they give a script no route (404 for a page that exists, #934), while its journals' robots.txt admits scripts.
+# here (#934): archive answers a script 404 for a page that exists, meetings redirects to a host that answers 403. Its
+# journals' robots.txt admits scripts.
 NO_AUTOMATED = (
     "wiley.com",
     "sciencedirect.com",
@@ -143,8 +144,8 @@ def forbidden(url: str) -> str | None:
     host = _connect_host(url) or ""
     if any(host == h or host.endswith("." + h) for h in NO_AUTOMATED):
         return (
-            f"{host} forbids automated access (docs/research/tdm-compliance.md section 8): never fetched; a person "
-            "may read it in their own browser"
+            f"{host} forbids automated access or gives scripts no route (docs/research/tdm-compliance.md section 8): "
+            "never fetched; a person may read it in their own browser"
         )
     return None
 
