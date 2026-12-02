@@ -101,6 +101,14 @@ def test_a_host_that_only_contains_a_listed_name_is_not_refused(url):
     assert netsafe.forbidden(url) is None
 
 
+def test_only_the_aps_meeting_hosts_are_refused_not_its_journals():
+    """#934: archive.aps.org answers a script 404 for a page that exists, so cite-check called it a dead link."""
+    for host in ("archive.aps.org", "meetings.aps.org"):
+        assert netsafe.forbidden(f"https://{host}/smt/2025/mar-j58/3") is not None
+    for host in ("journals.aps.org", "link.aps.org", "www.aps.org", "meetings-archive.aps.org"):
+        assert netsafe.forbidden(f"https://{host}/prl/abstract/10.1103/x") is None
+
+
 LABEL = st.from_regex(r"[a-z0-9]([a-z0-9-]{0,10}[a-z0-9])?", fullmatch=True)
 
 

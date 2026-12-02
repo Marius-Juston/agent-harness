@@ -32,7 +32,8 @@ Resolve = Callable[[str], list[str]]  # host -> the addresses it resolves to ([]
 # Hosts (and their subdomains) whose terms, as docs/research/tdm-compliance.md section 8.3 reads them, forbid automated
 # access or give no route a script may take (Elsevier's terms cover "all Elsevier websites": linkinghub.elsevier.com,
 # a DOI's redirect, and els-cdn.com too). figshare's site is read only through its API (devkit.oa); CORE's download
-# links stay with that note's F5.
+# links stay with that note's F5. Of the American Physical Society's hosts only the two that serve meeting abstracts are
+# here: they give a script no route (404 for a page that exists, #934), while its journals' robots.txt admits scripts.
 NO_AUTOMATED = (
     "wiley.com",
     "sciencedirect.com",
@@ -42,6 +43,8 @@ NO_AUTOMATED = (
     "ssrn.com",
     "dl.acm.org",
     "tandfonline.com",
+    "archive.aps.org",
+    "meetings.aps.org",
 )
 
 
