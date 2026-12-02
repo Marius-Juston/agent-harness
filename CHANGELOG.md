@@ -4,6 +4,23 @@ Notable changes of each release (a `vX.Y.Z` tag), newest first. A project moves 
 `uvx copier update`; read the entries between its pinned tag and the new one first. v0.1.0 to v0.1.4 predate this
 file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness/releases).
 
+## v0.1.25 (2026-12-02)
+
+A cite-check fix release. `archive.aps.org`, which serves American Physical Society meeting abstracts, answers every
+script with HTTP 404, so a note citing one of its abstracts could never pass `cite-check --all`.
+
+### Upgrading a project
+Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. These can need
+attention:
+- **`archive.aps.org` and `meetings.aps.org` are never fetched.** A link there is now the note `not checked: <host>
+  forbids automated access or gives scripts no route`, not a problem, and a claim citing an abstract there can take
+  the `abstract-only` tag. cite-check can no longer notice a wrong or dead link on these two hosts: open it in a
+  browser. `journals.aps.org`, `link.aps.org` and `meetings-archive.aps.org` are fetched as before. (#934, #935)
+- **A failure cached before its host was listed is checked again**, so a 404 already in `cite-cache.json` does not
+  outlive the update by up to 14 days. This holds for every host on the list. (#934, #935)
+- **The refusal for every listed host has the new wording above.** A script that matches `forbids automated access`
+  still matches. (#935)
+
 ## v0.1.24 (2026-12-01)
 
 A CI fix release. Since about 22:00 UTC on 2026-12-01 the arXiv API answers GitHub-hosted runners with HTTP 403, and
