@@ -9,21 +9,21 @@ requires-python = ">=3.13"
 # The gate's tools are dependencies, not a project's choice: every project pinned to one harness version runs the
 # same checks with the same versions.
 dependencies = [
-    "pyyaml>=6.0.3",
+    "pyyaml>=6.0.4",
     "pytest>=9.2.0",
     "pytest-xdist>=3.8",
-    "pytest-randomly>=5.0.0",
-    "hypothesis>=6.170.13",
-    "ruff>=0.17.3",
+    "pytest-randomly>=5.1.0",
+    "hypothesis>=6.170.23",
+    "ruff>=0.17.6",
     "actionlint-py>=1.7.12.25",
-    "zizmor>=1.31.1",
+    "zizmor>=1.33.1",
     "pytest-cov>=7.1",
-    "diff-cover>=11.0.0",
+    "diff-cover>=11.0.5",
     "pytest-timeout>=2.4",
     "pathspec>=1.1",
-    "pypdf>=7.1",
-    "ty==0.0.107",  # pre-1.0: pinned exactly, so a bump is a deliberate PR whose gate shows the new count
-    "prek==0.5.3",
+    "pypdf>=7.2.0",
+    "ty==0.0.112",  # pre-1.0: pinned exactly, so a bump is a deliberate PR whose gate shows the new count
+    "prek==0.5.12",
     "pylatexenc>=2.11",
 ]
 
@@ -35,7 +35,7 @@ dev = "devkit.cli:main"
 
 [project.optional-dependencies]
 semantic = [
-    "model2vec>=0.10",
+    "model2vec>=0.11.0",
 ]
 mutants = [
     "cosmic-ray>=8.9.0",
