@@ -445,12 +445,12 @@ def _tester(desc: str, prompt: str = "", kind: str = "harness-ops:tester") -> st
 def test_tester_coverage_counts_feat_merges_a_tester_run_named():
     merged = [*_merged(), {"number": 22, "title": "feat!: big (#14)", "headRefName": "14-big"},
               {"number": 23, "title": "feat: untested", "headRefName": "15-u"}]  # fmt: skip
-    runs = [
-        _tester("Test #900"),  # the tester item integrate filed for PR 20
-        _tester("", "Work on #14. Start with uv run dev board brief 14."),  # PR 22's own issue, from the prompt
-        _tester("Test #21"),  # a fix PR: not in the count
+    runs = [  # the skipped runs come first: a loop that stops at one instead of skipping it counts nothing
         _tester("Test #23", kind="harness-ops:builder"),  # not a tester
         _tester("Test o/elsewhere#23"),  # another repository
+        _tester("Test #900"),  # the tester item integrate filed for PR 20
+        _tester("Test #21"),  # a fix PR: not in the count
+        _tester("", "Work on #14. Start with uv run dev board brief 14."),  # PR 22's own issue, from the prompt
     ]
     assert stats.tester_coverage(runs, merged, {900: 20}, "proj") == (2, 3)
     assert stats.tester_line(2, 3) == "feat merges with a tester run: 2 of 3 (67%)"
