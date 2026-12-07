@@ -4,6 +4,36 @@ Notable changes of each release (a `vX.Y.Z` tag), newest first. A project moves 
 `uvx copier update`; read the entries between its pinned tag and the new one first. v0.1.0 to v0.1.4 predate this
 file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness/releases).
 
+## v0.1.26 (2026-12-07)
+
+An agent-effectiveness release. An audit of 30 days of transcripts and PRs across six projects found three gaps.
+54 % of reviewed PRs were sent back in review round 1, mostly for checks only the reviewer ran. The
+tester-after-feature-merge rule ran 0 times since it shipped. 11.8 % of builders hit merge conflicts with work
+dispatched alongside them. Also a security bump of filelock to 4.3.0.
+
+### Upgrading a project
+Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. These can need
+attention:
+- **Builders test edge inputs and run `dev mutants` before `dev pr`.** For each changed parser, matcher, URL or path
+  rule or CLI argument, a builder tests malformed, empty, encoded, unicode and shell-special inputs, then runs
+  `uv run dev mutants` in its worktree (no `--rev`). Each surviving mutant gets a killing test or a one-line reason
+  under `Mutants:` in the PR body. This adds about 35-79 s per PR. It is kept or reverted after 30 reviewed PRs, by
+  the pre-registered rule in `docs/research/test-suite-design.md` §11. (#939, #941)
+- **A feature merge files a tester item.** `dev integrate`, `dev autopilot` and a train file a `type:test` P1 item
+  `tester: #<pr>` after merging a PR titled `feat...` that changes non-test code. It owns only the test files that
+  PR touched, so it holds no code away from builders. `dev autopilot` prints `test #<pr>: spawn harness-ops:tester`,
+  and `dev agent-stats --reviews` ends with `feat merges with a tester run: k of n`. Opt out with `[tool.devkit]
+  tester_after_feat = false`. (#940, #942, #944)
+- **`dev board claim` refuses an item whose Owns overlap an item in progress or in review.** It names that item;
+  `--overlap-ok` claims anyway. When two overlapping items are claimed in the same race window, the earlier claim
+  wins and the later one is withdrawn. `dev board next` lists such items after the free ones, marked
+  `waits overlap #N`. `dev board brief`'s hotspots now include the Owns of claimed items. Lockfiles, the generated
+  docs directory and `.gitattributes` patterns marked `linguist-generated` or `merge=devkit-generated` never count
+  as overlap. A script that matches the `board claim` usage line sees the new `[--overlap-ok]`. (#627, #943, #945)
+- **`dev board wave` takes `-n N`** as well as a positional `N`, and the lead skill picks parallel work with it.
+  (#627, #943)
+- **filelock 4.3.0** fixes the 30 known filelock 4.2.1 advisories that made `uv audit` fail every CI run. (#938)
+
 ## v0.1.25 (2026-12-02)
 
 A cite-check fix release. `archive.aps.org`, which serves American Physical Society meeting abstracts, answers every
