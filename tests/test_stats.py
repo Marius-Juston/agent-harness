@@ -264,7 +264,8 @@ def test_each_mode_runs_end_to_end_on_the_fixture(monkeypatch):
     monkeypatch.setattr(stats, "main_checkout", lambda: Path("/x/proj"))
     monkeypatch.setattr(stats.config, "get", lambda: config.Config(prices=PRICES))
     assert "per merged issue" in stats.run("cost")
-    monkeypatch.setattr(stats, "tester_items", dict)
+    monkeypatch.setattr(board_gh, "repo", lambda: "o/proj")
+    monkeypatch.setattr(board_gh, "gh", lambda *a: "[]")  # no tester items
     assert "code" in stats.run("reviews") and json.loads(stats.run("reviews", as_json=True))[0]["pr"] == 20
     assert stats.run("reviews").splitlines()[-1] == "feat merges with a tester run: 0 of 1 (0%)"
     assert "0 of 1 reviewed PRs" in stats.run("misses")

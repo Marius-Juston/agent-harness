@@ -10,6 +10,7 @@ Each check is read through the module that defines it now (`devkit.workflow`), a
 
 import re
 from dataclasses import dataclass, field
+from typing import cast
 
 from devkit import board, config, consolidation, workflow
 
@@ -142,7 +143,7 @@ def tester_item(pr: int, info: dict, touched: list[str]) -> str:
     if not config.get().tester_after_feat or not FEAT.match(info.get("title") or ""):
         return ""
     owns = [f for f in touched if not consolidation.is_test(f)]
-    exclude = list(config.get().consolidation["exclude"])  # type: ignore[arg-type]
+    exclude = cast(list[str], config.get().consolidation["exclude"])
     if not any(consolidation.is_code(f, exclude) for f in owns):
         return ""
     closes, own = board.linked(info.get("body") or "", info.get("headRefName") or "")
