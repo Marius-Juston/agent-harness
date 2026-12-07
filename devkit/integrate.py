@@ -138,14 +138,16 @@ def override_log(override: str, overridden: list[str]) -> str:
 def tester_item(pr: int, info: dict, touched: list[str]) -> str:
     """#940: after the merge of PR `pr` (`info`, the paths it changed `touched`), a `type:test` item for
     `harness-ops:tester` when its title is a `feat` and it changes non-test code ([tool.devkit] tester_after_feat):
-    Owns its non-test files, Refs the PR and its issues, so `board next` and `dev autopilot` offer it. The line to
-    print, or "" when none is due. The merge stands whatever this finds: a failure only says what to file by hand."""
+    Owns only the test files it changed (none when it changed none): under #627's overlap rule an open tester item
+    holding the PR's code files would keep builders off them. Refs the PR and its issues, so `board next` and
+    `dev autopilot` offer it. The line to print, or "" when none is due. The merge stands whatever this finds: a
+    failure only says what to file by hand."""
     if not config.get().tester_after_feat or not FEAT.match(info.get("title") or ""):
         return ""
-    owns = [f for f in touched if not consolidation.is_test(f)]
     exclude = cast(list[str], config.get().consolidation["exclude"])
-    if not any(consolidation.is_code(f, exclude) for f in owns):
+    if not any(consolidation.is_code(f, exclude) for f in touched if not consolidation.is_test(f)):
         return ""
+    owns = [f for f in touched if consolidation.is_test(f)]
     closes, own = board.linked(info.get("body") or "", info.get("headRefName") or "")
     title = TESTER_TITLE.format(pr=pr)
     context = (
