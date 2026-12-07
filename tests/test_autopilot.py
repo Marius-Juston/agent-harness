@@ -192,6 +192,24 @@ def test_startable_items_with_disjoint_owns_are_offered_for_dispatch(pilot, caps
     assert [ln.split(":")[0] for ln in lines[1:-1]] == ["dispatch #1 P1 build", "dispatch #3 P1 build"]
 
 
+def test_a_tester_item_is_offered_as_a_tester_spawn_for_its_pr(pilot, capsys, monkeypatch):
+    """#940: the item integrate files after a feat merge is a `test #<pr>` decision, not a builder dispatch."""
+
+    def issue(n: int, title: str, kind: str, owns: str) -> board.Issue:
+        labels = [{"name": "status:ready"}, {"name": f"type:{kind}"}, {"name": "P1"}]
+        return board._issue({"number": n, "title": title, "labels": labels, "body": f"## Owns\n- `{owns}`\n"})
+
+    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: [issue(940, "tester: #77", "test", "a.py"),
+                                                          issue(941, "tester: #78", "build", "b.py"),
+                                                          issue(942, "tester: #79 and more", "test", "c.py")])  # fmt: skip
+    _, lines = tick(capsys)
+    assert lines[1:-1] == [
+        "test #77: spawn harness-ops:tester (item #940)",
+        "dispatch #941 P1 build: tester: #78",
+        "dispatch #942 P1 test: tester: #79 and more",
+    ]
+
+
 def test_github_not_answering_stops_in_one_line(pilot, capsys, monkeypatch):
     def down():
         raise board.BoardError("gh: HTTP 502")
@@ -338,3 +356,23 @@ def test_a_failed_subprocess_in_the_post_merge_conflict_check_does_not_crash_a_t
         open_pr(world, n, note(world["clone"], f"n{n}"))
     assert train.train([1, 2], harness_ok=True, dry_run=False) == 0
     assert "conflict check of the new main skipped" in capsys.readouterr().out and closed(world) == [1, 2]
+
+
+def test_merging_a_feat_offers_its_tester_on_the_next_tick(trusting, capsys, monkeypatch):
+    """End to end: autopilot integrates a feat PR that changes code; the item filed comes back as `test #1`."""
+    fake, made = board_gh.gh, []
+
+    def gh(*args, **kw):
+        if args[:2] == ("issue", "create"):
+            made.append(board._issue({"number": 600, "title": args[args.index("--title") + 1], "body": kw["input"],
+                                      "labels": [{"name": x} for x in args[args.index("--label") + 1].split(",")]}))  # fmt: skip
+            return "https://github.com/o/r/issues/600\n"
+        return fake(*args, **kw)
+
+    monkeypatch.setattr(board_gh, "gh", gh)
+    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: list(made))
+    tip = open_pr(trusting, 1, {**note(trusting["clone"], "n1"), "devkit/mod.py": "x = 1\n"})
+    trusting["prs"][1]["reviews"] = [verdict("merge", tip)]
+    code, lines = tick(capsys)
+    assert code == 0 and "merged #1: #101 -> done" in lines
+    assert "test #1: spawn harness-ops:tester (item #600)" in lines

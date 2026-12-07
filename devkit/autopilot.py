@@ -5,9 +5,9 @@ its own (checks complete and green, no open feedback, required reviews in place,
 a merge verdict naming the reviewer `autopilot_trust_review` names, on the current head, clears it) through `workflow.integrate`, or
 `train.train` for two or more, never with `--override`; then prints only
 what needs a model or the owner: an integrate that did not merge (and stops there), harness PRs waiting for a
-reviewer or the lead's read, PRs to resume, and the next disjoint wave to dispatch. Integrate stays the judge: the
-filter here only decides which PRs are worth calling it on, so nothing it would refuse is merged. Its output goes to
-a log under the state dir; at most LINES lines reach the lead.
+reviewer or the lead's read, PRs to resume, and the next disjoint wave to dispatch (a tester item integrate filed as
+`test #<pr>`, #940). Integrate stays the judge: the filter here only decides which PRs are worth calling it on, so
+nothing it would refuse is merged. Its output goes to a log under the state dir; at most LINES lines reach the lead.
 """
 
 import contextlib
@@ -15,7 +15,7 @@ import io
 import json
 import re
 
-from devkit import board, ci_status, config, quota, train, workflow
+from devkit import board, ci_status, config, integrate, quota, train, workflow
 
 LINES = 15
 WAVE = 3  # startable items offered per tick
@@ -138,9 +138,17 @@ def failed_line(n: int, f: dict) -> str:
     return f"STOP integrate #{n} {f.get('outcome')}" + (f": {why}" if why else "") + f"; dev integrate {n} --why"
 
 
+def dispatch_line(i: board.Issue) -> str:
+    """The decision for one startable item: a tester item integrate filed after a feat merge (#940) names its PR and
+    the agent to spawn; any other item is dispatched to a builder as the lead decides."""
+    if i.kind == "test" and (m := integrate.TESTER_RE.match(i.title)):
+        return f"test #{m[1]}: spawn harness-ops:tester (item #{i.number})"
+    return f"dispatch #{i.number} {i.priority} {i.kind}: {i.title[:80]}"
+
+
 def dispatch_lines(issues: list[board.Issue]) -> list[str]:
     done = board.resolved(issues)
-    return [f"dispatch #{i.number} {i.priority} {i.kind}: {i.title[:80]}" for i in board.wave(issues, WAVE, done)]
+    return [dispatch_line(i) for i in board.wave(issues, WAVE, done)]
 
 
 def run(dry_run: bool = False) -> int:

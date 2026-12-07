@@ -264,7 +264,9 @@ def test_each_mode_runs_end_to_end_on_the_fixture(monkeypatch):
     monkeypatch.setattr(stats, "main_checkout", lambda: Path("/x/proj"))
     monkeypatch.setattr(stats.config, "get", lambda: config.Config(prices=PRICES))
     assert "per merged issue" in stats.run("cost")
+    monkeypatch.setattr(stats, "tester_items", dict)
     assert "code" in stats.run("reviews") and json.loads(stats.run("reviews", as_json=True))[0]["pr"] == 20
+    assert stats.run("reviews").splitlines()[-1] == "feat merges with a tester run: 0 of 1 (0%)"
     assert "0 of 1 reviewed PRs" in stats.run("misses")
 
 
@@ -430,3 +432,44 @@ def test_findings_mode_reads_merged_prs_from_github(monkeypatch):
     text = stats.run("findings", since="2026-11-01")
     assert "4 findings on 1 merged PRs" in text and "n=0" in text
     assert json.loads(stats.run("findings", since="2026-11-01", as_json=True))["findings"] == 4
+
+
+# --- tester coverage (#940): feat merges a tester run worked on ------------------------------------------------------
+
+
+def _tester(desc: str, prompt: str = "", kind: str = "harness-ops:tester") -> stats.Run:
+    return stats.Run(kind, "s", Path("x.jsonl"), desc=desc, prompt=prompt)
+
+
+def test_tester_coverage_counts_feat_merges_a_tester_run_named():
+    merged = [*_merged(), {"number": 22, "title": "feat!: big (#14)", "headRefName": "14-big"},
+              {"number": 23, "title": "feat: untested", "headRefName": "15-u"}]  # fmt: skip
+    runs = [
+        _tester("Test #900"),  # the tester item integrate filed for PR 20
+        _tester("", "Work on #14. Start with uv run dev board brief 14."),  # PR 22's own issue, from the prompt
+        _tester("Test #21"),  # a fix PR: not in the count
+        _tester("Test #23", kind="harness-ops:builder"),  # not a tester
+        _tester("Test o/elsewhere#23"),  # another repository
+    ]
+    assert stats.tester_coverage(runs, merged, {900: 20}, "proj") == (2, 3)
+    assert stats.tester_line(2, 3) == "feat merges with a tester run: 2 of 3 (67%)"
+    assert stats.tester_line(0, 0) == "feat merges with a tester run: 0 of 0"
+
+
+def test_tester_items_map_each_tester_title_to_its_pr(monkeypatch):
+    rows = [{"number": 900, "title": "tester: #20"}, {"number": 901, "title": "tester: #x"},
+            {"number": 902, "title": "other"}]  # fmt: skip
+    seen = []
+    monkeypatch.setattr(board_gh, "repo", lambda: "o/proj")
+    monkeypatch.setattr(board_gh, "gh", lambda *a: seen.append(a) or json.dumps(rows))
+    assert stats.tester_items() == {900: 20}
+    assert "type:test" in seen[0]
+
+
+def test_tester_items_without_the_label_are_none(monkeypatch):
+    def refuse(*a):
+        raise board_gh.BoardError("label not found")
+
+    monkeypatch.setattr(board_gh, "repo", lambda: "o/proj")
+    monkeypatch.setattr(board_gh, "gh", refuse)
+    assert stats.tester_items() == {}

@@ -169,6 +169,9 @@ class Config:
     # matches it) says merge on the PR's current head, instead of waiting for the lead to read the diff. Every other
     # integrate check still applies. "" (the default) trusts none: a project opts in.
     autopilot_trust_review: str = ""
+    # #940: `dev integrate` (and so `dev autopilot` and a train) files a `type:test` item `tester: #<pr>` for
+    # harness-ops:tester after it merges a PR titled `feat...` that changes non-test code. false files none.
+    tester_after_feat: bool = True
     consolidation: dict[str, object] = field(default_factory=lambda: dict(CONSOLIDATION))
     arch: dict[str, object] = field(default_factory=lambda: dict(ARCH))
     prices: dict[str, dict[str, float]] = field(default_factory=lambda: {k: dict(v) for k, v in PRICES.items()})
