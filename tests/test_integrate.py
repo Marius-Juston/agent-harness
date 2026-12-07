@@ -8,7 +8,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from devkit import board_gh, board_state, config, integrate, train, workflow
-from tests.test_merge_hygiene import note
+from tests.test_merge_hygiene import commit, note, sh
 from tests.test_train import open_pr, world  # noqa: F401 - `world` is a fixture
 
 INFO = {"title": "feat(board): a thing (#12)", "body": "Closes #12", "headRefName": "12-thing"}
@@ -30,13 +30,19 @@ def filed(monkeypatch) -> list[dict]:
     return calls
 
 
-def test_a_feat_merge_files_a_tester_item_owning_its_non_test_files(filed):
+def test_a_feat_merge_files_a_tester_item_owning_only_its_test_files(filed):
     line = integrate.tester_item(7, INFO, TOUCHED)
     assert line == "tester item: https://github.com/o/r/issues/901 (ready)"
     [c] = filed
-    assert (c["title"], c["kind"], c["owns"]) == ("tester: #7", "test", ["devkit/thing.py", "docs/x.md"])
+    assert (c["title"], c["kind"], c["owns"]) == ("tester: #7", "test", ["tests/test_thing.py"])
     assert c["refs"] == ["#7 #12"] and c["done"] and c["blocked_by"] == [] and c["related_issues"] is False
     assert "harness-ops:tester" in c["context"]
+
+
+def test_a_feat_that_touched_no_test_file_files_an_item_owning_nothing(filed):
+    # with #627's overlap rule, owning the feature's code files would hold them away from builders while it is open
+    assert integrate.tester_item(7, INFO, ["devkit/thing.py", "docs/x.md"])
+    assert filed[0]["owns"] == [] and filed[0]["refs"] == ["#7 #12"]
 
 
 def test_the_branch_issue_is_referenced_when_the_body_closes_none(filed):
@@ -122,7 +128,7 @@ def test_integrate_files_the_tester_item_after_merging_a_feat(world, issues, cap
     [item] = issues
     assert item["title"] == "tester: #1" and "type:test" in item["labels"].split(",")
     owns = item["body"].split("## Owns", 1)[1]
-    assert "`pkg/mod.py`" in owns and "tests/test_mod.py" not in owns
+    assert "`tests/test_mod.py`" in owns and "pkg/mod.py" not in owns
     assert "#1 #101" in item["body"]
     assert "tester item: https://github.com/o/r/issues/501" in capsys.readouterr().out
 
@@ -145,7 +151,26 @@ def test_a_train_files_one_tester_item_per_feat_member_that_changes_code(world, 
     open_pr(world, 3, {**note(world["clone"], "n3"), "pkg/c.py": "c = 1\n"}, title="fix(x): pr 3 (#103)")
     assert train.train([1, 2, 3], harness_ok=True, dry_run=False) == 0
     assert [i["title"] for i in issues] == ["tester: #1"]
-    assert "`pkg/a.py`" in issues[0]["body"] and "pkg/c.py" not in issues[0]["body"]
+    assert "pkg/a.py" not in issues[0]["body"] and "pkg/c.py" not in issues[0]["body"]  # owns no code file
+
+
+def test_a_train_member_kept_open_still_gets_its_tester_item(world, issues, capsys, monkeypatch):  # noqa: F811
+    open_pr(world, 1, {**note(world["clone"], "n1"), "pkg/a.py": "a = 1\n"})
+    open_pr(world, 2, {**note(world["clone"], "n2"), "pkg/b.py": "b = 1\n"})
+    clone, real, moved = world["clone"], board_gh.gh, []
+
+    def gh(*args, **kw):  # PR 2's worker pushes after the gate: its commit is on main, the PR stays open
+        if args[:3] == ("pr", "view", "2") and args[-1] == "headRefOid" and not moved:
+            sh(clone, "git", "checkout", "-q", "102-pr2")
+            moved.append(commit(clone, {"late.txt": "x\n"}, "late"))
+            sh(clone, "git", "push", "-q", "origin", "102-pr2")
+            sh(clone, "git", "checkout", "-q", "-f", "main")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(board_gh, "gh", gh)
+    assert train.train([1, 2], harness_ok=True, dry_run=False) == 0
+    assert moved and "PR #2 landed but" in capsys.readouterr().out
+    assert [i["title"] for i in issues] == ["tester: #1", "tester: #2"]
 
 
 def test_a_failed_filing_leaves_the_merge_standing(world, monkeypatch, capsys):  # noqa: F811

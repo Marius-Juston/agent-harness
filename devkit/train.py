@@ -361,8 +361,6 @@ def _close_merged(m: Member, names: str, tip: str) -> None:
     except (board.BoardError, RuntimeError, OSError) as exc:
         m.fields |= {"moved": [], "board_error": str(exc)}
         print(f"train: PR #{m.number} landed but the board update failed ({exc}): move its issue by hand")
-    if tester := integrate.tester_item(m.number, m.info, m.touched):  # #940; never fails the merge
-        print(f"train: {tester}")
     try:
         if branch and (others := branches.open_prs_on(branch)) is not None and not [o for o in others if o != m.number]:
             print(branches.drop_branch(branch, [m.head]))
@@ -550,6 +548,9 @@ def _train(
                 except (board.BoardError, RuntimeError, OSError) as exc:
                     m.fields["local_ci_error"] = str(exc)
             _close_merged(m, names, tip)
+            # #940: a kept_open member's commit is on main too, so it is tested too; never fails the merge
+            if tester := integrate.tester_item(m.number, m.info, m.touched):
+                print(f"train: {tester}")
         try:  # the merge stands whatever this finds
             sent = workflow.send_back_conflicting(landing[-1].number)
         except (board.BoardError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
