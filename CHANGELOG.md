@@ -32,7 +32,7 @@ attention:
   as overlap. A script that matches the `board claim` usage line sees the new `[--overlap-ok]`. (#627, #943, #945)
 - **`dev board wave` takes `-n N`** as well as a positional `N`, and the lead skill picks parallel work with it.
   (#627, #943)
-- **filelock 4.3.0** fixes six advisories that made `uv audit` fail every CI run. (#938)
+- **filelock 4.3.0** fixes the 30 known filelock 4.2.1 advisories that made `uv audit` fail every CI run. (#938)
 
 ## v0.1.25 (2026-12-02)
 
