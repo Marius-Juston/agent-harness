@@ -289,11 +289,21 @@ def test_without_cosmic_ray_it_says_how_to_install_and_exits_2(monkeypatch, caps
     assert "agent-harness[mutants]" in capsys.readouterr().out
 
 
-def test_only_the_reviewer_runs_mutants_once_per_review_as_advice():
+def test_the_builder_runs_mutants_in_its_worktree_and_the_reviewer_once_on_the_pr_head():
+    """#939 reverses #555's review-only cost call (test-suite-design.md §11): the builder runs `dev mutants` on its own
+    working tree, without --rev (no #691/#724 false survivors), and probes edge inputs before `dev pr`; the reviewer
+    still runs it once, as advice, on the fetched PR head."""
     agents = Path(__file__).resolve().parents[1] / "plugins/harness-ops/agents"
-    assert "dev mutants" not in (agents / "builder.md").read_text()  # minutes and noise per PR: review only
-    line = next(ln for ln in (agents / "reviewer.md").read_text().splitlines() if "dev mutants --rev" in ln)
-    assert "advisory" in line and "once" in line and "non-test Python" in line
+    finish = (agents / "builder.md").read_text().split("## Finish", 1)[1].split("\n## ", 1)[0]
+    step = next(ln for ln in finish.splitlines() if "dev mutants" in ln)
+    assert "`uv run dev mutants`" in step and "without `--rev`" in step and "dev mutants --rev" not in finish
+    assert all(w in step for w in ("parser", "matcher", "URL or path rule", "CLI argument"))
+    assert all(w in step for w in ("malformed", "empty", "encoded", "unicode", "shell-special"))
+    assert "killing test" in step and "one-line reason" in step and "`Mutants:`" in step
+    assert finish.index(step) < finish.index("uv run dev pr <n>")
+    reviewer = [ln for ln in (agents / "reviewer.md").read_text().splitlines() if "dev mutants" in ln]
+    assert len(reviewer) == 1 and "dev mutants --rev FETCH_HEAD" in reviewer[0]
+    assert "advisory" in reviewer[0] and "once" in reviewer[0] and "non-test Python" in reviewer[0]
 
 
 def test_is_test_knows_the_pytest_file_names():
