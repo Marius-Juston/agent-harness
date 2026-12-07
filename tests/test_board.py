@@ -33,6 +33,7 @@ class FakeGitHub:
         self.next_id = 1000
         self.listed: list[dict] = []  # what `gh issue list` answers: the board `board new` ranks related issues on
         self.created = ""
+        self.body = ""  # the body of every issue `get` reads
 
     def gh(self, *args, input=None):
         self.calls.append(args)
@@ -53,7 +54,7 @@ class FakeGitHub:
         return ""
 
     def issue(self, number):
-        return mk(number, ["status:ready"], comments=list(self.comments))
+        return mk(number, ["status:ready"], self.body, comments=list(self.comments))
 
 
 @pytest.fixture
@@ -265,7 +266,7 @@ def test_brief_caps_each_section_at_40_lines(monkeypatch):
     body = f"## Context\n{lines}\n## DONE WHEN\n- [ ] a\n## Owns\n- `devkit/`\n"
     monkeypatch.setattr(board_state, "get", lambda n: mk(n, ["status:ready"], body))
     monkeypatch.setattr(board_brief, "in_flight_files", lambda: {f"devkit/f{k}.py": ["PR #1"] for k in range(90)})
-    monkeypatch.setattr(board_brief, "claimed_owns", lambda n: {})
+    _busy(monkeypatch)
     monkeypatch.setattr(board_brief, "issue_prs", lambda n: [])
     out = board.brief(4)
     blocks = out.split("\n## ")
@@ -295,7 +296,7 @@ def _busy(monkeypatch, *issues):
 
 
 def test_claim_refuses_an_item_whose_owns_overlap_work_in_progress_and_names_it(fake, monkeypatch):
-    monkeypatch.setattr(board_state, "get", lambda n: mk(n, ["status:ready"], OWNS_CLI, list(fake.comments)))
+    fake.body = OWNS_CLI
     _busy(monkeypatch, mk(9, ["status:in-progress"], "## Owns\n- `devkit/`\n"), mk(8, ["status:ready"], OWNS_CLI))
     with pytest.raises(board.BoardError, match=r"#9 \(in-progress\) on devkit/cli\.py.*--overlap-ok"):
         board.claim(5, "builder", "5-x")
@@ -304,7 +305,7 @@ def test_claim_refuses_an_item_whose_owns_overlap_work_in_progress_and_names_it(
 
 
 def test_claim_ignores_lockfiles_generated_files_ready_items_and_itself(fake, monkeypatch):
-    monkeypatch.setattr(board_state, "get", lambda n: mk(n, ["status:ready"], OWNS_CLI, list(fake.comments)))
+    fake.body = OWNS_CLI
     shared_lock = "## Owns\n- `uv.lock`\n- `docs/generated/`\n"
     _busy(monkeypatch, mk(9, ["status:review"], shared_lock), mk(8, ["status:ready"], OWNS_CLI))
     assert "claimed by builder" in board.claim(5, "builder", "5-x")
@@ -312,18 +313,19 @@ def test_claim_ignores_lockfiles_generated_files_ready_items_and_itself(fake, mo
     assert "claimed by other" in board.claim(6, "other", "6-x", force=True)
 
 
-def test_claim_cli_passes_overlap_ok(monkeypatch):
-    seen = []
-    monkeypatch.setattr(board_state, "claim", lambda *a: seen.append(a) or "ok")
-    for argv in (["--overlap-ok"], []):
-        cli.run_board(cli.parse(["board", "claim", "5", "--agent", "b", *argv]))
-    assert [a[-1] for a in seen] == [True, False]
+def test_claim_cli_refuses_an_overlap_unless_overlap_ok(fake, monkeypatch, capsys):
+    fake.body = OWNS_CLI
+    _busy(monkeypatch, mk(9, ["status:in-progress"], OWNS_CLI))
+    with pytest.raises(board.BoardError, match="#9"):
+        cli.run_board(cli.parse(["board", "claim", "5", "--agent", "b"]))
+    assert cli.run_board(cli.parse(["board", "claim", "5", "--agent", "b", "--overlap-ok"])) == 0
+    assert "#5 claimed by b" in capsys.readouterr().out
 
 
 def test_brief_lists_the_owns_of_items_in_progress_as_hotspots(fake, monkeypatch):
     monkeypatch.setattr(board_brief, "in_flight_files", lambda: {"uv.lock": ["PR #3"], "tests/t.py": ["PR #3"]})
     monkeypatch.setattr(board_brief, "issue_prs", lambda n: [])
-    monkeypatch.setattr(board_state, "get", lambda n: mk(n, ["status:ready"], OWNS_CLI))
+    fake.body = OWNS_CLI
     _busy(
         monkeypatch,
         mk(9, ["status:in-progress"], "## Owns\n- `devkit/*.py`\n- `uv.lock`\n"),
@@ -1339,7 +1341,8 @@ def _fed_brief(title, context, comment, path, review, fix, files):
     board_brief.gh_user.cache_clear()
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(board_brief, "in_flight_files", lambda: {f: ["PR #9"] for f in files})
-        mp.setattr(board_brief, "claimed_owns", lambda n: {f"{f}/owned": ["#8 in-progress Owns"] for f in files})
+        owns = "".join(f"- `{f}/owned`\n" for f in files)  # an item in progress, its Owns named by an outsider
+        mp.setattr(board_state, "fetch", lambda *a, **k: [mk(8, ["status:in-progress"], f"## Owns\n{owns}")])
         mp.setattr(board_brief, "issue_prs", lambda n: [7])
         mp.setattr(board_gh, "gh", gh)
         mp.setattr(board_gh, "repo", lambda: "o/r")

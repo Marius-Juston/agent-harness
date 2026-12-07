@@ -9,6 +9,7 @@ import secrets
 import socket
 import sys
 import time
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -340,7 +341,7 @@ def link(number: int, blocked_by: list[int | str], parent: int | str | None = No
     return settle(i, deps, blockers, board_issue.parse_ref(parent) if parent else None)
 
 
-def _line(i: board_issue.Issue, done: set[board_issue.Ref], overlaps: list[board_issue.Ref] = ()) -> str:
+def _line(i: board_issue.Issue, done: set[board_issue.Ref], overlaps: Sequence[board_issue.Ref] = ()) -> str:
     who = ""
     if c := i.claim():
         who = f" @{c[0]}/{c[1]}"
@@ -453,7 +454,7 @@ def _ranked_lines(
     rows: list[board_issue.Issue],
     issues: list[board_issue.Issue],
     done: set[board_issue.Ref],
-    overlaps: dict[board_issue.Ref, list[board_issue.Ref]] | None = None,
+    overlaps: Mapping[int, Sequence[board_issue.Ref]] | None = None,
 ) -> str:
     rank = ranks(issues)
     return "\n".join(f"{_line(i, done, (overlaps or {}).get(i.number, []))}  {reason(rank[i.number])}" for i in rows)

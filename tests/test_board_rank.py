@@ -196,17 +196,14 @@ def test_exempt_entries_never_change_whether_two_owns_lists_overlap(a, b, extra)
     assert board.overlap(a + extra, b + extra, exempt) == board.overlap(a, b, exempt) == board.overlap(b, a, exempt)
 
 
-def test_wave_takes_the_count_as_n_or_positional_like_next(monkeypatch):
-    seen = []
-    monkeypatch.setattr(board_state, "wave_items", lambda n: seen.append(n) or "")
-    for argv in (
-        ["board", "wave", "3"],
-        ["board", "wave", "-n", "4"],
-        ["board", "wave"],
-        ["board", "wave", "2", "-n", "2"],
-    ):
-        cli.run_board(cli.parse(argv))
-    assert seen == [3, 4, 5, 2]
+def test_wave_takes_the_count_as_n_or_positional_like_next(monkeypatch, capsys):
+    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: [mk(k) for k in range(1, 9)])
+    monkeypatch.setattr(board_state, "resolved", lambda issues, closed=None: set())
+    counts = []
+    for argv in (["3"], ["-n", "4"], [], ["2", "-n", "2"]):
+        cli.run_board(cli.parse(["board", "wave", *argv]))
+        counts.append(len(capsys.readouterr().out.splitlines()))
+    assert counts == [3, 4, 5, 2]
     with pytest.raises(board.BoardError, match="two counts"):
         cli.run_board(cli.parse(["board", "wave", "2", "-n", "3"]))
 
