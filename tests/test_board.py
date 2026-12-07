@@ -34,6 +34,7 @@ class FakeGitHub:
         self.listed: list[dict] = []  # what `gh issue list` answers: the board `board new` ranks related issues on
         self.created = ""
         self.body = ""  # the body of every issue `get` reads
+        self.per_issue = False  # True: each issue reads only the comments posted on it, not the whole thread
 
     def gh(self, *args, input=None):
         self.calls.append(args)
@@ -54,7 +55,8 @@ class FakeGitHub:
         return ""
 
     def issue(self, number):
-        return mk(number, ["status:ready"], self.body, comments=list(self.comments))
+        own = [c for c in self.comments if not self.per_issue or f"/issues/{number}#" in c.get("url", "")]
+        return mk(number, ["status:ready"], self.body, comments=own)
 
 
 @pytest.fixture
@@ -324,13 +326,8 @@ def test_claim_cli_refuses_an_overlap_unless_overlap_ok(fake, monkeypatch, capsy
 
 def _per_issue(fake, monkeypatch, numbers):
     """Each issue sees only its own comments, so two items can be claimed in one race window; all stay ready."""
-
-    def issue(n):
-        own = [c for c in fake.comments if f"/issues/{n}#" in c["url"]]
-        return mk(n, ["status:ready"], OWNS_CLI, comments=own)
-
-    monkeypatch.setattr(board_state, "get", issue)
-    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: [issue(n) for n in numbers])
+    fake.body, fake.per_issue = OWNS_CLI, True
+    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: [fake.issue(n) for n in numbers])
 
 
 def test_two_overlapping_items_claimed_in_one_race_window_leave_only_the_earlier_claim(fake, monkeypatch):
@@ -348,7 +345,8 @@ def test_two_overlapping_items_claimed_in_one_race_window_leave_only_the_earlier
     assert "#5 claimed by first" in board.claim(5, "first", "5-x")
     assert results == {"second": "refused"}
     assert board_state.get(7).claim() is None  # the loser withdrew its own claim
-    assert board_state.get(5).claim().agent == "first"
+    held = board_state.get(5).claim()
+    assert held is not None and held.agent == "first"
     edits = [c for c in fake.calls if c[:2] == ("issue", "edit") and "status:in-progress" in c]
     assert [c[2] for c in edits] == ["5"]  # only the winner moved to in-progress
 
