@@ -322,6 +322,63 @@ def test_claim_cli_refuses_an_overlap_unless_overlap_ok(fake, monkeypatch, capsy
     assert "#5 claimed by b" in capsys.readouterr().out
 
 
+def _per_issue(fake, monkeypatch, numbers):
+    """Each issue sees only its own comments, so two items can be claimed in one race window; all stay ready."""
+
+    def issue(n):
+        own = [c for c in fake.comments if f"/issues/{n}#" in c["url"]]
+        return mk(n, ["status:ready"], OWNS_CLI, comments=own)
+
+    monkeypatch.setattr(board_state, "get", issue)
+    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: [issue(n) for n in numbers])
+
+
+def test_two_overlapping_items_claimed_in_one_race_window_leave_only_the_earlier_claim(fake, monkeypatch):
+    """#5 and #7 own devkit/cli.py; #7 is claimed while #5 sleeps out its race window, so both pass the first check."""
+    _per_issue(fake, monkeypatch, [5, 7])
+    results = {}
+
+    def sleep_then_race(_s):
+        monkeypatch.setattr(board.time, "sleep", lambda s: None)
+        with pytest.raises(board.BoardError, match=r"#7's Owns overlap work in flight: #5 \(ready\) on devkit/cli\.py"):
+            board.claim(7, "second", "7-x")
+        results["second"] = "refused"
+
+    monkeypatch.setattr(board.time, "sleep", sleep_then_race)
+    assert "#5 claimed by first" in board.claim(5, "first", "5-x")
+    assert results == {"second": "refused"}
+    assert board_state.get(7).claim() is None  # the loser withdrew its own claim
+    assert board_state.get(5).claim().agent == "first"
+    edits = [c for c in fake.calls if c[:2] == ("issue", "edit") and "status:in-progress" in c]
+    assert [c[2] for c in edits] == ["5"]  # only the winner moved to in-progress
+
+
+def test_overlap_ok_skips_the_race_recheck(fake, monkeypatch):
+    _per_issue(fake, monkeypatch, [5, 7])
+    fake.comments.append(
+        _claim("h", "first", 1, "t1", at="2026-10-11T00:30:00Z") | {"url": "x/issues/5#issuecomment-1"}
+    )
+    with pytest.raises(board.BoardError, match="#5"):
+        board.claim(7, "second", "7-x")
+    assert "#7 claimed by second" in board.claim(7, "second", "7-y", overlap_ok=True)
+
+
+def test_claimed_first_lets_the_earliest_claim_win_and_breaks_ties_by_number():
+    claim = lambda at: [_claim("h", "a", 1, "t", at=at)]  # noqa: E731
+    me = mk(6, ["status:ready"], OWNS_CLI)
+    issues = [
+        mk(3, ["status:ready"], OWNS_CLI, comments=claim("2026-10-11T01:00:05Z")),  # later: mine wins
+        mk(4, ["status:ready"], OWNS_CLI, comments=claim("2026-10-11T01:00:01Z")),  # same second, lower number: wins
+        mk(8, ["status:ready"], OWNS_CLI, comments=claim("2026-10-11T01:00:01Z")),  # same second, higher number: loses
+        mk(9, ["status:review"], OWNS_CLI),  # in review with no live claim: in flight already
+        mk(10, ["status:ready"], OWNS_CLI),  # unclaimed and ready: not in flight
+        mk(11, ["status:ready"], "## Owns\n- `docs/`\n", comments=claim("2026-10-11T00:00:00Z")),  # disjoint
+        mk(6, ["status:in-progress"], OWNS_CLI, comments=claim("2026-10-11T00:00:00Z")),  # itself
+    ]
+    hits = board_state.claimed_first(me, "2026-10-11T01:00:01Z", issues, board_state.never_overlap())
+    assert [(o.number, s) for o, s in hits] == [(4, ["devkit/cli.py"]), (9, ["devkit/cli.py"])]
+
+
 def test_brief_lists_the_owns_of_items_in_progress_as_hotspots(fake, monkeypatch):
     monkeypatch.setattr(board_brief, "in_flight_files", lambda: {"uv.lock": ["PR #3"], "tests/t.py": ["PR #3"]})
     monkeypatch.setattr(board_brief, "issue_prs", lambda n: [])

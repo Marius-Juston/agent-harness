@@ -179,11 +179,21 @@ def test_never_overlap_reads_the_generated_patterns_of_gitattributes(tmp_path):
         "/gen/** merge=devkit-generated\n"
         "notes/*.md merge=union\n"
         "hand.md -linguist-generated\n"
+        "gen.txt linguist-generated\n"
     )
     exempt = board_state.never_overlap(tmp_path)
-    for path in ("docs/research/INDEX.md", "a/b/x.pb.go", "x.pb.go", "gen/y.py", "uv.lock", "web/package-lock.json"):
+    generated = ("docs/research/INDEX.md", "a/b/x.pb.go", "x.pb.go", "gen/y.py", "uv.lock", "web/package-lock.json")
+    for path in (*generated, "gen.txt", "a/gen.txt"):  # a pattern without a slash matches at any depth
         assert not board.overlap([path], [path], exempt), path
-    for path in ("docs/x.md", "notes/a.md", "hand.md", "docs/research/note.md", "devkit/cli.py"):
+    # one with a slash is anchored at the root
+    for path in (
+        "docs/x.md",
+        "notes/a.md",
+        "hand.md",
+        "docs/research/note.md",
+        "devkit/cli.py",
+        "x/docs/research/INDEX.md",
+    ):
         assert board.overlap([path], [path], exempt), path
 
 

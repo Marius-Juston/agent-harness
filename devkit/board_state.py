@@ -491,6 +491,32 @@ def overlapping(
     return [(o, s) for o in busy if (s := board_issue.shared(mine, board_issue.owns_of(o), exempt))]
 
 
+def claimed_first(
+    i: board_issue.Issue, at: str, issues: list[board_issue.Issue], exempt: list[str]
+) -> list[tuple[board_issue.Issue, list[str]]]:
+    """Each item, `i` aside, whose Owns overlap i's and which was in flight before i's claim at `at`: its earliest live
+    claim is older (a tie goes to the lower number), or it is in progress or in review with no live claim. Two
+    overlapping items claimed in one race window both pass `overlapping`; this lets the earliest claim win (#627)."""
+    mine = board_issue.owns_of(i)
+    out = []
+    for o in issues:
+        claims = o.live_claims()
+        if o.number == i.number or (o.status not in BUSY and not claims):
+            continue
+        if (claims[0].at if claims else "", o.number) < (at, i.number) and (
+            s := board_issue.shared(mine, board_issue.owns_of(o), exempt)
+        ):
+            out.append((o, s))
+    return out
+
+
+def _overlap_error(number: int, hits: list[tuple[board_issue.Issue, list[str]]]) -> board_gh.BoardError:
+    named = "; ".join(f"#{o.number} ({o.status}) on {', '.join(s)}" for o, s in hits)
+    return board_gh.BoardError(
+        f"#{number}'s Owns overlap work in flight: {named}. Wait for it to merge, or claim anyway with --overlap-ok."
+    )
+
+
 def next_items(kind: str | None, count: int) -> str:
     """The top `count` startable items; one whose Owns overlap an item in progress or in review shows `waits overlap
     #N` and comes after every free one (#627), so the head of the list is what can start now."""
@@ -542,11 +568,9 @@ def claim(number: int, agent: str, branch: str, force: bool = False, overlap_ok:
             f"#{number} is claimed by {held[1]} on {held[0]} (branch {held[2]}, {held[3]}); "
             f"idle {issue.hours_idle():.1f} h. Take over only with --force after reading its last comment."
         )
-    if not overlap_ok and board_issue.owns_of(issue) and (hits := overlapping(issue, fetch(), never_overlap())):
-        named = "; ".join(f"#{o.number} ({o.status}) on {', '.join(s)}" for o, s in hits)
-        raise board_gh.BoardError(
-            f"#{number}'s Owns overlap work in flight: {named}. Wait for it to merge, or claim anyway with --overlap-ok."
-        )
+    check = not overlap_ok and bool(board_issue.owns_of(issue))
+    if check and (hits := overlapping(issue, fetch(), never_overlap())):
+        raise _overlap_error(number, hits)
     if held and force:  # clear every live claim, not only the oldest, so the new claim is the earliest
         comment(number, f"{release_tag(issue)}\nTaken over from {held.agent}@{held.host} by {agent}.")
     host, token = socket.gethostname(), IDENTITY
@@ -563,6 +587,10 @@ def claim(number: int, agent: str, branch: str, force: bool = False, overlap_ok:
         raise board_gh.BoardError(
             f"#{number}: lost the claim race to {winner.agent if winner else '?'}; pick another item"
         )
+    # An overlapping item claimed in the same window passed the check above too: the earlier claim keeps its item.
+    if check and (hits := claimed_first(issue, winner.at, fetch(with_comments=True), never_overlap())):
+        comment(number, f"<!-- devkit:release claim={mine} -->\nWithdrawn: {agent}@{host} lost an overlap race.")
+        raise _overlap_error(number, hits)
     set_status(number, "in-progress")
     board_gh.gh("issue", "edit", str(number), "-R", board_gh.repo(), "--add-assignee", "@me")
     return f"#{number} claimed by {agent}@{host} on {branch}"
