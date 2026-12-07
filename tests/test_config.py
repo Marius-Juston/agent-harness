@@ -65,6 +65,13 @@ def test_this_repository_reads_its_own_table():
     assert cfg.surface == ["plugins/harness-ops"] and "template/" in cfg.path_check_skip
 
 
+def test_tester_after_feat_defaults_on_and_takes_only_a_bool():  # #940
+    assert config.Config().tester_after_feat is True
+    assert config.parse({"tester_after_feat": False}).tester_after_feat is False
+    with pytest.raises(config.ConfigError, match="tester_after_feat"):
+        config.parse({"tester_after_feat": "no"})
+
+
 def test_an_empty_surface_fails_unless_declared_optional(monkeypatch, tmp_path):
     monkeypatch.setattr(checks, "root", lambda: tmp_path)
     monkeypatch.setattr(config, "get", lambda: config.Config())

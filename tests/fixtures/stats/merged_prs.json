@@ -1,6 +1,7 @@
 [
  {
   "number": 20,
+  "title": "feat(board): thing (#12)",
   "headRefName": "12-thing",
   "closingIssuesReferences": [
    {
@@ -15,6 +16,7 @@
  },
  {
   "number": 21,
+  "title": "fix: other (#13)",
   "headRefName": "13-other",
   "closingIssuesReferences": [],
   "mergedAt": "2026-10-14T12:00:00Z",

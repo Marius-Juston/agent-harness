@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from devkit import board, config, fixloop, paths
+from devkit import board, config, fixloop, integrate, paths
 from devkit.paths import main_checkout
 
 BIG_RESULT = 8000  # characters
@@ -529,6 +529,26 @@ def review_series(runs: list[Run], merged: list[dict], repo_name: str) -> dict[t
     return {k: [v for _, v in sorted(rs)] for k, rs in sorted(found.items())}
 
 
+def tester_coverage(runs: list[Run], merged: list[dict], items: dict[int, int], repo_name: str) -> tuple[int, int]:
+    """(k, n): of the n merged PRs titled `feat...` (#940), the k a tester run worked on. A run works on the PRs its
+    description, else its first prompt, names: the PR, an issue the PR closes, or a tester item (`items`: item ->
+    PR, from the `tester: #<pr>` titles integrate files)."""
+    feats = {p["number"] for p in merged if integrate.FEAT.match(p.get("title") or "")}
+    by_pr = pr_issues([p for p in merged if p["number"] in feats])
+    tested: set[int] = set()
+    for run in runs:
+        if run.kind.split(":")[-1] != "tester" or _elsewhere(run, repo_name):
+            continue
+        for named in _numbers(run.desc) or _numbers(run.prompt[:400]):
+            n = items.get(named, named)
+            tested |= {n} & feats or {p for p, iss in by_pr.items() if n in iss}
+    return len(tested), len(feats)
+
+
+def tester_line(k: int, n: int) -> str:
+    return f"feat merges with a tester run: {k} of {n}" + (f" ({k / n:.0%})" if n else "")
+
+
 def convergence(series: Iterable[tuple[str, list[str]]]) -> dict[str, dict]:
     """Per role and over all: series, those passing after one review-and-fix round (one round, or two where the second
     passes: Anthropic's measure), mean rounds to the first pass verdict (all rounds when none passed), 5+ round series."""
@@ -706,7 +726,7 @@ def findings_report(r: dict) -> str:
 # `gh pr list --json commits` also asks for every commit's authors and GitHub refuses it past ~50 PRs (500k nodes)
 MERGED_QUERY = """query($owner: String!, $name: String!, $endCursor: String) { repository(owner: $owner, name: $name) {
   pullRequests(states: MERGED, first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor }
-    nodes { number headRefName mergedAt mergeCommit { oid } closingIssuesReferences(first: 20) { nodes { number } }
+    nodes { number title headRefName mergedAt mergeCommit { oid } closingIssuesReferences(first: 20) { nodes { number } }
       commits(first: 100) { nodes { commit { oid } } } } } } }"""
 
 
@@ -750,6 +770,16 @@ def findings_prs(since: str = "", until: str = "") -> list[dict]:
     return prs
 
 
+def tester_items() -> dict[int, int]:
+    """Tester item -> the PR its `tester: #<pr>` title names (#940), open or closed."""
+    args = ("issue", "list", "-R", board.repo(), "--state", "all", "--label", "type:test", "--limit", "1000")
+    try:
+        found = json.loads(board.gh(*args, "--search", "tester: in:title", "--json", "number,title") or "[]")
+    except board.BoardError:
+        return {}  # a repository without the label
+    return {i["number"]: int(m[1]) for i in found if (m := integrate.TESTER_RE.match(i["title"]))}
+
+
 def bug_issues() -> dict[int, dict]:
     out = {}
     for label in ("type:bug", "bug"):
@@ -775,7 +805,8 @@ def run(mode: str, since: str = "", until: str = "", as_json: bool = False) -> s
     if mode == "reviews":
         if as_json:
             return json.dumps([{"pr": p, "role": r, "verdicts": v} for (p, r), v in series.items()], indent=1)
-        return reviews_report(series)
+        k, n = tester_coverage(runs, merged, tester_items(), name)
+        return reviews_report(series) + "\n" + tester_line(k, n)
     reviewed: dict[int, dict[str, int]] = defaultdict(dict)
     for (p, role), v in series.items():
         reviewed[p][role] = len(v)

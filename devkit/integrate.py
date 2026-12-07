@@ -8,9 +8,15 @@ it reports, and what it does with a member that must wait.
 Each check is read through the module that defines it now (`devkit.workflow`), as `devkit/train.py` does (#441).
 """
 
+import re
 from dataclasses import dataclass, field
+from typing import cast
 
-from devkit import board, config, workflow
+from devkit import board, config, consolidation, workflow
+
+FEAT = re.compile(r"feat(\([^)]*\))?!?:")  # a Conventional `feat` title, scoped or breaking
+TESTER_TITLE = "tester: #{pr}"  # `dev autopilot` and `dev agent-stats --reviews` read it back (TESTER_RE)
+TESTER_RE = re.compile(r"tester: #(\d+)$")
 
 
 @dataclass
@@ -127,3 +133,29 @@ def override_log(override: str, overridden: list[str]) -> str:
     """The comment `--override` leaves on a PR just before it merges: the reason and what it lifted."""
     lifted = "\n".join(f"- {t}" for t in overridden) or "- nothing: no unfinished feedback at admission"
     return f"`dev integrate --override`: {override}\n\nOverriding:\n{lifted}"
+
+
+def tester_item(pr: int, info: dict, touched: list[str]) -> str:
+    """#940: after the merge of PR `pr` (`info`, the paths it changed `touched`), a `type:test` item for
+    `harness-ops:tester` when its title is a `feat` and it changes non-test code ([tool.devkit] tester_after_feat):
+    Owns its non-test files, Refs the PR and its issues, so `board next` and `dev autopilot` offer it. The line to
+    print, or "" when none is due. The merge stands whatever this finds: a failure only says what to file by hand."""
+    if not config.get().tester_after_feat or not FEAT.match(info.get("title") or ""):
+        return ""
+    owns = [f for f in touched if not consolidation.is_test(f)]
+    exclude = cast(list[str], config.get().consolidation["exclude"])
+    if not any(consolidation.is_code(f, exclude) for f in owns):
+        return ""
+    closes, own = board.linked(info.get("body") or "", info.get("headRefName") or "")
+    title = TESTER_TITLE.format(pr=pr)
+    context = (
+        f"PR #{pr} ({info.get('title')}) merged new behavior. Run harness-ops:tester on it: adversarial, property and "
+        "regression tests for what it changed (inputs nobody planned for, wrong state, crashes midway)."
+    )
+    done = [f"tests for the behavior PR #{pr} added are merged, and each defect they expose is fixed or filed"]
+    refs = [" ".join(f"#{n}" for n in [pr, *closes, *own])]
+    try:
+        url = board.new(title, "test", "P1", context, done, owns, [], refs, None, related_issues=False)
+    except Exception as exc:  # gh, git, the labels' JSON: no answer of any shape undoes the merge
+        return f"tester item for PR #{pr} not filed ({type(exc).__name__}: {exc}): file `{title}` by hand"
+    return f"tester item: {url.splitlines()[0]}"

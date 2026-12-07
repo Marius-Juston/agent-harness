@@ -1080,6 +1080,8 @@ def _integrate(
     if dry_run:
         print("RESULT: would merge (dry run)")
         return done(0, "would-merge", **update)
+    if tester := admission.tester_item(pr_number, info, at.touched):  # #940; never fails the merge
+        print(tester)
     try:  # issues close only now, after the merge
         moved = board.merged_pr(pr_number, info["body"] or "", info.get("headRefName", ""), info["baseRefName"])
     except board.BoardError as exc:

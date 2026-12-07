@@ -38,6 +38,7 @@ class Member:
     stood: list[str] = field(default_factory=list)  # --local-ci: required contexts Actions never ran on its head
     outcome: str = ""  # set once this member's fate is decided
     overridden: list[str] = field(default_factory=list)  # unfinished feedback --override lifted at admission
+    touched: list[str] = field(default_factory=list)  # the paths it changes against main, at admission
     fields: dict = field(default_factory=dict)
 
 
@@ -153,7 +154,7 @@ def _admit(
     adm = integrate.admit(n, info, override=override, harness_ok=harness_ok, at=at, ignore=ignore, hold_pending=True)
     if not adm.admitted:
         return turned_away(adm)
-    m.overridden = adm.overridden
+    m.overridden, m.touched = adm.overridden, at.touched
     return True
 
 
@@ -360,6 +361,8 @@ def _close_merged(m: Member, names: str, tip: str) -> None:
     except (board.BoardError, RuntimeError, OSError) as exc:
         m.fields |= {"moved": [], "board_error": str(exc)}
         print(f"train: PR #{m.number} landed but the board update failed ({exc}): move its issue by hand")
+    if tester := integrate.tester_item(m.number, m.info, m.touched):  # #940; never fails the merge
+        print(f"train: {tester}")
     try:
         if branch and (others := branches.open_prs_on(branch)) is not None and not [o for o in others if o != m.number]:
             print(branches.drop_branch(branch, [m.head]))
