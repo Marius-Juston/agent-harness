@@ -389,9 +389,21 @@ def owns_of(i: Issue) -> list[str]:
     return [p.strip() for entry in found for p in entry.split(",") if p.strip()]
 
 
-def overlap(a: list[str], b: list[str]) -> bool:
-    """Two Owns lists can touch the same file: an entry of one is a path, glob or prefix the other covers."""
-    return any(owned(x, [y]) or owned(y, [x]) for x in a for y in b)
+# Owns entries no two items conflict on, whatever else they own (#627): a merge relocks a lockfile, never by hand.
+LOCKFILES = ("*.lock", "*-lock.json", "*-lock.yaml")
+
+
+def overlap(a: list[str], b: list[str], exempt: Iterable[str] = LOCKFILES) -> bool:
+    """Two Owns lists can touch the same file: an entry of one is a path, glob or prefix the other covers. An entry
+    `exempt` covers (a lockfile; board_state.never_overlap adds generated files) overlaps nothing."""
+    return bool(shared(a, b, exempt))
+
+
+def shared(a: list[str], b: list[str], exempt: Iterable[str] = LOCKFILES) -> list[str]:
+    """The entries of `a` that overlap an entry of `b`, as `overlap` reads them."""
+    exempt = list(exempt)
+    b = [y for y in b if not owned(y, exempt)]
+    return [x for x in a if not owned(x, exempt) and any(owned(x, [y]) or owned(y, [x]) for y in b)]
 
 
 def gone_owns(owns: list[str], deleted: Iterable[str], after: Iterable[str]) -> list[str]:

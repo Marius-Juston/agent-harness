@@ -15,8 +15,7 @@ def _error(argv: list[str], capsys) -> list[str]:
 
 
 # docs/research/docs-current.md §2.2: the guesses agents made, and the usage line their first error should show
-HISTORICAL = [
-    ("board wave -n 8", "usage: dev board wave [-h] n", "-n: did you mean the positional n?"),
+HISTORICAL = [  # `board wave -n 8` is no longer an error: #627 accepts it (tests/test_board_rank.py)
     ("board show 5", "usage: dev board [-h] {init,", None),
     (
         "worktree --dry-run",
@@ -24,7 +23,11 @@ HISTORICAL = [
         "--dry-run: did you mean dev worktree prune --dry-run?",
     ),
     ("test -k foo", "usage: dev test [-h] [--affected] [--slow] [-n N] [paths ...]", None),
-    ("board claim 5", "usage: dev board claim [-h] --agent AGENT [--branch BRANCH] [--force] number", None),
+    (
+        "board claim 5",
+        "usage: dev board claim [-h] --agent AGENT [--branch BRANCH] [--force] [--overlap-ok] number",
+        None,
+    ),
     ("code refs a b", "usage: dev code refs [-h] symbol", None),
     ("board beat 5 --note x", "usage: dev board beat [-h] number message", None),
     ("board new --priority P1 --title t --type build", "usage: dev board new [-h] --title TITLE", "--prio"),

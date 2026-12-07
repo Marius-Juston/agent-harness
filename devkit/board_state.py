@@ -340,13 +340,14 @@ def link(number: int, blocked_by: list[int | str], parent: int | str | None = No
     return settle(i, deps, blockers, board_issue.parse_ref(parent) if parent else None)
 
 
-def _line(i: board_issue.Issue, done: set[board_issue.Ref]) -> str:
+def _line(i: board_issue.Issue, done: set[board_issue.Ref], overlaps: list[board_issue.Ref] = ()) -> str:
     who = ""
     if c := i.claim():
         who = f" @{c[0]}/{c[1]}"
     stale = " STALE" if i.status == "in-progress" and i.comments and i.hours_idle() > board_issue.STALE_H else ""
     waits = [n for n in i.blockers if n not in done]
     wait = f" waits {','.join(map(board_issue.show, waits))}" if waits else ""
+    wait += f" waits overlap {','.join(map(board_issue.show, overlaps))}" if overlaps else ""
     return f"#{i.number:<4} {i.priority} {i.kind:<8} {i.status:<11}{who}{stale}{wait}  {i.title if len(i.title) <= 90 else i.title[:89] + '…'}"
 
 
@@ -448,28 +449,73 @@ def startable(
     return sorted(ready, key=lambda i: (rank[i.number].priority, -len(rank[i.number].downstream), i.number))
 
 
-def _ranked_lines(rows: list[board_issue.Issue], issues: list[board_issue.Issue], done: set[board_issue.Ref]) -> str:
+def _ranked_lines(
+    rows: list[board_issue.Issue],
+    issues: list[board_issue.Issue],
+    done: set[board_issue.Ref],
+    overlaps: dict[board_issue.Ref, list[board_issue.Ref]] | None = None,
+) -> str:
     rank = ranks(issues)
-    return "\n".join(f"{_line(i, done)}  {reason(rank[i.number])}" for i in rows)
+    return "\n".join(f"{_line(i, done, (overlaps or {}).get(i.number, []))}  {reason(rank[i.number])}" for i in rows)
+
+
+BUSY = ("in-progress", "review")  # an item in either may still change its Owns: a new item overlapping it waits
+# A .gitattributes attribute that marks a path generated: a merge regenerates it, so two items never conflict on it.
+GENERATED_ATTRS = frozenset({"linguist-generated", "linguist-generated=true", "merge=devkit-generated"})
+
+
+def never_overlap(root: Path | None = None) -> list[str]:
+    """Owns entries that overlap nothing (#627): lockfiles, the generated docs directory, and every `.gitattributes`
+    pattern marked generated (`linguist-generated`, `merge=devkit-generated`). A pattern without a slash matches at
+    any depth, as in git."""
+    root = root or paths.root()
+    gen = config.get().generated_dir.rstrip("/")
+    out = [*board_issue.LOCKFILES, gen, f"{gen}/**"]
+    spec = root / ".gitattributes"
+    for line in spec.read_text(errors="replace").splitlines() if spec.exists() else []:
+        pattern, *attrs = line.split() or [""]
+        if not pattern or pattern.startswith("#") or GENERATED_ATTRS.isdisjoint(attrs):
+            continue
+        p = pattern.lstrip("/")
+        out += [p] if "/" in pattern.rstrip("/") else [p, f"*/{p}"]
+    return out
+
+
+def overlapping(
+    i: board_issue.Issue, issues: list[board_issue.Issue], exempt: list[str]
+) -> list[tuple[board_issue.Issue, list[str]]]:
+    """Each item in progress or in review, `i` aside, whose Owns overlap i's, with the entries of i's it overlaps."""
+    mine = board_issue.owns_of(i)
+    busy = [o for o in issues if o.status in BUSY and o.number != i.number]
+    return [(o, s) for o in busy if (s := board_issue.shared(mine, board_issue.owns_of(o), exempt))]
 
 
 def next_items(kind: str | None, count: int) -> str:
+    """The top `count` startable items; one whose Owns overlap an item in progress or in review shows `waits overlap
+    #N` and comes after every free one (#627), so the head of the list is what can start now."""
     issues, closed = fetch_with_closed()
     done = resolved(issues, closed)
-    rows = startable(issues, kind, done)[:count]
-    return _ranked_lines(rows, issues, done) or "nothing startable (check `uv run dev board list`)"
+    exempt = never_overlap()
+    rows = startable(issues, kind, done)
+    waits = {i.number: [o.number for o, _ in overlapping(i, issues, exempt)] for i in rows}
+    rows = sorted(rows, key=lambda i: bool(waits[i.number]))[:count]  # stable: rank order within each group
+    return _ranked_lines(rows, issues, done, waits) or "nothing startable (check `uv run dev board list`)"
 
 
-def wave(issues: list[board_issue.Issue], n: int, done: set[board_issue.Ref]) -> list[board_issue.Issue]:
+def wave(
+    issues: list[board_issue.Issue], n: int, done: set[board_issue.Ref], exempt: list[str] | None = None
+) -> list[board_issue.Issue]:
     """Up to n startable items, in `next` order, whose Owns overlap neither each other nor any item in progress or
-    in review (greedy, after a sibling project's batching wave). An item with no Owns overlaps nothing."""
-    busy = [board_issue.owns_of(i) for i in issues if i.status in ("in-progress", "review")]
+    in review (greedy, after a sibling project's batching wave). An item with no Owns overlaps nothing, nor does an
+    entry `exempt` covers (never_overlap() when None)."""
+    exempt = never_overlap() if exempt is None else exempt
+    busy = [board_issue.owns_of(i) for i in issues if i.status in BUSY]
     chosen: list[board_issue.Issue] = []
     for i in startable(issues, done=done):
         if len(chosen) == n:
             break
         mine = board_issue.owns_of(i)
-        if not any(board_issue.overlap(mine, other) for other in busy):
+        if not any(board_issue.overlap(mine, other, exempt) for other in busy):
             chosen.append(i)
             busy.append(mine)
     return chosen
@@ -483,7 +529,9 @@ def wave_items(n: int) -> str:
     )
 
 
-def claim(number: int, agent: str, branch: str, force: bool = False) -> str:
+def claim(number: int, agent: str, branch: str, force: bool = False, overlap_ok: bool = False) -> str:
+    """Claim `number` for `agent` (see devkit.board for the race). Refused while its Owns overlap an item in progress
+    or in review (#627: two workers on one file conflict at merge), unless `overlap_ok`."""
     issue = get(number)
     if issue.state.upper() == "CLOSED":
         raise board_gh.BoardError(f"#{number} is closed")
@@ -492,6 +540,11 @@ def claim(number: int, agent: str, branch: str, force: bool = False) -> str:
         raise board_gh.BoardError(
             f"#{number} is claimed by {held[1]} on {held[0]} (branch {held[2]}, {held[3]}); "
             f"idle {issue.hours_idle():.1f} h. Take over only with --force after reading its last comment."
+        )
+    if not overlap_ok and board_issue.owns_of(issue) and (hits := overlapping(issue, fetch(), never_overlap())):
+        named = "; ".join(f"#{o.number} ({o.status}) on {', '.join(s)}" for o, s in hits)
+        raise board_gh.BoardError(
+            f"#{number}'s Owns overlap work in flight: {named}. Wait for it to merge, or claim anyway with --overlap-ok."
         )
     if held and force:  # clear every live claim, not only the oldest, so the new claim is the earliest
         comment(number, f"{release_tag(issue)}\nTaken over from {held.agent}@{held.host} by {agent}.")

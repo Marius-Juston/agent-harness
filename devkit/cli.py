@@ -199,7 +199,8 @@ def build() -> Parser:
     x.add_argument("--type", dest="kind", choices=board.TYPES)
     x.add_argument("-n", type=int, default=5)
     x = bs.add_parser("wave", help="up to N startable items whose Owns overlap neither each other nor work in progress")
-    x.add_argument("n", type=int)
+    x.add_argument("count", type=int, nargs="?", metavar="N", help="how many (default 5); `-n N` works too")
+    x.add_argument("-n", type=int, help="how many, as in board next")
     x = bs.add_parser("lint", help="conventions every open item meets (labels, title, DONE WHEN, Owns, links)")
     x.add_argument("--fix", action="store_true", help="make the label edits that follow from each item")
     x = bs.add_parser("new", help="create an item with a measurable DONE WHEN")
@@ -222,6 +223,7 @@ def build() -> Parser:
     x.add_argument("--agent", required=True)
     x.add_argument("--branch", default="")
     x.add_argument("--force", action="store_true", help="take over a stale claim")
+    x.add_argument("--overlap-ok", action="store_true", help="claim although its Owns overlap work in progress")
     x = bs.add_parser("beat", help="heartbeat / milestone comment on an item")
     x.add_argument("number", type=int)
     x.add_argument("message")
@@ -956,7 +958,9 @@ def run_board(a: argparse.Namespace) -> int:
         case "next":
             print(board.next_items(a.kind, a.n))
         case "wave":
-            print(board.wave_items(a.n))
+            if None not in (a.n, a.count) and a.n != a.count:
+                raise board.BoardError(f"board wave: two counts, {a.count} and -n {a.n}; give one")
+            print(board.wave_items(next((k for k in (a.n, a.count) if k is not None), 5)))
         case "lint":
             out, code = board.lint_board(a.fix)
             print(out)
@@ -966,7 +970,7 @@ def run_board(a: argparse.Namespace) -> int:
         case "link":
             print("\n".join(board.link(a.number, a.blocked_by, a.parent)) or "already linked")
         case "claim":
-            print(board.claim(a.number, a.agent, a.branch, a.force))
+            print(board.claim(a.number, a.agent, a.branch, a.force, a.overlap_ok))
         case "beat":
             workflow.heartbeat(a.number, a.message)
             print(f"#{a.number}: heartbeat posted")

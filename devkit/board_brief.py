@@ -52,6 +52,22 @@ def in_flight_files() -> dict[str, list[str]]:
     return files
 
 
+def claimed_owns(number: int) -> dict[str, list[str]]:
+    """The Owns entries of every item in progress or in review but `number` (#627): items dispatched together see
+    each other before either has a PR or a commit. Empty when the board cannot be read (gh fails or answers no JSON):
+    the brief still prints the rest."""
+    out: dict[str, list[str]] = {}
+    try:
+        issues = board_state.fetch()
+    except (board_gh.BoardError, ValueError):
+        return out
+    for o in issues:
+        if o.status in board_state.BUSY and o.number != number:
+            for entry in board_issue.owns_of(o):
+                out.setdefault(entry, []).append(f"#{o.number} {o.status} Owns")
+    return out
+
+
 FEEDBACK_QUERY = """query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $n) {
     author { login } headRefOid
@@ -296,12 +312,14 @@ def brief_of(i: board_issue.Issue, token: Callable[[], str] = data_nonce) -> str
             for c in i.comments[-3:]
         ]
         out.append(Fenced("\n## Last comments", "\n".join(last).splitlines(), more))
-    owns = board_issue.owns_of(i)
+    owns, exempt = board_issue.owns_of(i), board_state.never_overlap()
     busy = in_flight_files()
-    hot = sorted(escaped(f"{f} ({', '.join(w)})") for f, w in busy.items() if board_issue.owned(f, owns))
+    for entry, who in claimed_owns(i.number).items():
+        busy.setdefault(entry, []).extend(who)
+    hot = sorted(escaped(f"{f} ({', '.join(w)})") for f, w in busy.items() if board_issue.overlap([f], owns, exempt))
     if busy:
         out.append("\n## Files other work is changing (hotspots: coordinate, do not edit blindly)")
-        rows = [f"- {h}" for h in hot] or [f"- {len(busy)} files in flight elsewhere, none under this item's Owns"]
+        rows = [f"- {h}" for h in hot] or [f"- {len(busy)} paths in flight elsewhere, none under this item's Owns"]
         out += board_issue.cap(rows, board_issue.SECTION_LINES, "`uv run dev status` and `gh pr list`")
     try:
         for pr in issue_prs(i.number):

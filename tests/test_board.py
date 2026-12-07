@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from devkit import board, board_brief, board_gh, board_issue, board_related, board_state, paths, workflow
+from devkit import board, board_brief, board_gh, board_issue, board_related, board_state, cli, paths, workflow
 
 T0 = "2026-10-11T00:00:00Z"
 
@@ -265,6 +265,7 @@ def test_brief_caps_each_section_at_40_lines(monkeypatch):
     body = f"## Context\n{lines}\n## DONE WHEN\n- [ ] a\n## Owns\n- `devkit/`\n"
     monkeypatch.setattr(board_state, "get", lambda n: mk(n, ["status:ready"], body))
     monkeypatch.setattr(board_brief, "in_flight_files", lambda: {f"devkit/f{k}.py": ["PR #1"] for k in range(90)})
+    monkeypatch.setattr(board_brief, "claimed_owns", lambda n: {})
     monkeypatch.setattr(board_brief, "issue_prs", lambda n: [])
     out = board.brief(4)
     blocks = out.split("\n## ")
@@ -282,6 +283,67 @@ def test_brief_commands_give_the_board_new_form_for_follow_ups(fake, monkeypatch
     [line] = [x for x in commands.splitlines() if "uv run dev board new" in x]
     for flag in ("--type", "--title", "--done", "--owns", "--refs 4"):
         assert flag in line, flag
+
+
+# --- #627: a claim whose Owns overlap work in progress is refused; brief shows claimed items' Owns ---------------
+
+OWNS_CLI = "## DONE WHEN\n- [ ] x\n## Owns\n- `devkit/cli.py`\n- `uv.lock`\n"
+
+
+def _busy(monkeypatch, *issues):
+    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: list(issues))
+
+
+def test_claim_refuses_an_item_whose_owns_overlap_work_in_progress_and_names_it(fake, monkeypatch):
+    monkeypatch.setattr(board_state, "get", lambda n: mk(n, ["status:ready"], OWNS_CLI, list(fake.comments)))
+    _busy(monkeypatch, mk(9, ["status:in-progress"], "## Owns\n- `devkit/`\n"), mk(8, ["status:ready"], OWNS_CLI))
+    with pytest.raises(board.BoardError, match=r"#9 \(in-progress\) on devkit/cli\.py.*--overlap-ok"):
+        board.claim(5, "builder", "5-x")
+    assert not fake.comments  # nothing posted, no status moved
+    assert "claimed by builder" in board.claim(5, "builder", "5-x", overlap_ok=True)
+
+
+def test_claim_ignores_lockfiles_generated_files_ready_items_and_itself(fake, monkeypatch):
+    monkeypatch.setattr(board_state, "get", lambda n: mk(n, ["status:ready"], OWNS_CLI, list(fake.comments)))
+    shared_lock = "## Owns\n- `uv.lock`\n- `docs/generated/`\n"
+    _busy(monkeypatch, mk(9, ["status:review"], shared_lock), mk(8, ["status:ready"], OWNS_CLI))
+    assert "claimed by builder" in board.claim(5, "builder", "5-x")
+    _busy(monkeypatch, mk(6, ["status:in-progress"], OWNS_CLI))  # a --force takeover of itself is no overlap
+    assert "claimed by other" in board.claim(6, "other", "6-x", force=True)
+
+
+def test_claim_cli_passes_overlap_ok(monkeypatch):
+    seen = []
+    monkeypatch.setattr(board_state, "claim", lambda *a: seen.append(a) or "ok")
+    for argv in (["--overlap-ok"], []):
+        cli.run_board(cli.parse(["board", "claim", "5", "--agent", "b", *argv]))
+    assert [a[-1] for a in seen] == [True, False]
+
+
+def test_brief_lists_the_owns_of_items_in_progress_as_hotspots(fake, monkeypatch):
+    monkeypatch.setattr(board_brief, "in_flight_files", lambda: {"uv.lock": ["PR #3"], "tests/t.py": ["PR #3"]})
+    monkeypatch.setattr(board_brief, "issue_prs", lambda n: [])
+    monkeypatch.setattr(board_state, "get", lambda n: mk(n, ["status:ready"], OWNS_CLI))
+    _busy(
+        monkeypatch,
+        mk(9, ["status:in-progress"], "## Owns\n- `devkit/*.py`\n- `uv.lock`\n"),
+        mk(8, ["status:ready"], OWNS_CLI),  # not started: not in flight
+        mk(4, ["status:in-progress"], OWNS_CLI),  # the item itself
+    )
+    hot = board.brief(4).split("(hotspots: coordinate, do not edit blindly)\n")[1].split("\n\n")[0].splitlines()
+    assert hot == ["- devkit/*.py (#9 in-progress Owns)"]  # uv.lock, in #9 and PR #3, is never an overlap
+
+
+@pytest.mark.parametrize("answer", [board.BoardError("gh down"), ""])
+def test_brief_claimed_owns_is_empty_when_the_board_cannot_be_read(monkeypatch, answer):
+    def gh(*a, **k):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(board_gh, "gh", gh)
+    monkeypatch.setattr(board_gh, "repo", lambda: "o/r")
+    assert board_brief.claimed_owns(4) == {}
 
 
 # --- #347: a reviewer's verdict review reaches the author whole --------------------------------------------------
@@ -1277,6 +1339,7 @@ def _fed_brief(title, context, comment, path, review, fix, files):
     board_brief.gh_user.cache_clear()
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(board_brief, "in_flight_files", lambda: {f: ["PR #9"] for f in files})
+        mp.setattr(board_brief, "claimed_owns", lambda n: {f"{f}/owned": ["#8 in-progress Owns"] for f in files})
         mp.setattr(board_brief, "issue_prs", lambda n: [7])
         mp.setattr(board_gh, "gh", gh)
         mp.setattr(board_gh, "repo", lambda: "o/r")

@@ -32,7 +32,7 @@ Each tick: `uv run dev autopilot` merges what integrate takes alone (harness PRs
 ## 3. Pick the next wave
 - `dev board next -n 10`.
 - A build issue whose Refs has no note waits for research.
-- Parallel builders only when `board brief` shows no Owns overlap.
+- Parallel work: `dev board wave -n <k>` (Owns-disjoint).
 - `Consolidation review due` in orient: spawn a `harness-ops:architect`; feature cuts wait for the owner. Only the lead resets it: `dev integrate <pr> --consolidation-review <epic>`.
 - New work: `dev board new` with measurable `--done`, `--owns`, `--blocked-by` if waiting. Split an item whose DONE WHEN needs two measurements. Duplicates: `gh issue close <n> --duplicate-of <m>`.
 
