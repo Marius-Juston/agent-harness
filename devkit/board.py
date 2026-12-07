@@ -12,7 +12,9 @@ Type:           type:research  type:build  type:test  type:infra  type:bug  type
 Claim protocol (safe across machines): post a claim comment with host, agent, branch and this process's random
 IDENTITY, then re-read the thread; the earliest live claim wins and a loser withdraws. A release names the claim it
 withdraws (its comment id), so a loser's withdrawal never clears the winner's claim; a bare release clears all.
-A claim without a heartbeat comment for STALE_H hours shows as STALE and may be taken over with --force.
+A claim without a heartbeat comment for STALE_H hours shows as STALE and may be taken over with --force. A claim
+whose Owns overlap an item in progress or in review is refused without --overlap-ok, and `next` shows such an item as
+`waits overlap #N`: two workers on one file conflict at merge (#627). Lockfiles and generated files never overlap.
 Blockers count as done only when they are known closed issues: a typo, a PR number or an issue outside the fetch
 keeps the item waiting, where a person sees it, instead of letting it start early.
 
@@ -62,6 +64,7 @@ repo = late(board_gh, board_gh.repo)
 deleting_owns = late(board_issue, board_issue.deleting_owns)
 area_globs = late(board_state, board_state.area_globs)
 block = late(board_state, board_state.block)
+claim = late(board_state, board_state.claim)
 closed_numbers = late(board_state, board_state.closed_numbers)
 comment = late(board_state, board_state.comment)
 fetch = late(board_state, board_state.fetch)
@@ -73,6 +76,8 @@ resolved = late(board_state, board_state.resolved)
 set_status = late(board_state, board_state.set_status)
 sync = late(board_state, board_state.sync)
 synced_board = late(board_state, board_state.synced_board)
+wave_items = late(board_state, board_state.wave_items)
+claimed_owns = late(board_brief, board_brief.claimed_owns)
 fix_comments = late(board_brief, board_brief.fix_comments)
 gh_user = late(board_brief, board_brief.gh_user)
 in_flight_files = late(board_brief, board_brief.in_flight_files)

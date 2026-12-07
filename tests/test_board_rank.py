@@ -3,10 +3,11 @@
 Synthetic graphs only; no test calls GitHub.
 """
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from devkit import board, board_state
+from devkit import board, board_state, cli, paths
 
 T0 = "2026-10-11T00:00:00Z"
 
@@ -140,3 +141,74 @@ def test_downstream_is_the_transitive_closure_and_priority_the_min_over_it(issue
 def test_wave_without_owns_is_the_top_n_of_next(issues, n):
     ranked = [x.number for x in board.startable(issues, done=set())]
     assert [i.number for i in board.wave(issues, n, set())] == ranked[:n]
+
+
+# --- #627: never two workers on overlapping Owns ------------------------------------------------------------------
+
+
+def test_next_shows_an_overlapping_ready_item_as_waiting_on_it_after_the_free_ones(monkeypatch):
+    issues = [
+        mk(1, prio="P0", owns=["devkit/cli.py"]),  # the top rank, but #9 in progress owns all of devkit/
+        mk(2, owns=["tests/test_x.py"]),
+        mk(3, owns=["uv.lock", "docs/generated/agent-surface.md"]),  # lockfile and generated: overlap nothing
+        mk(9, status="in-progress", owns=["devkit/", "uv.lock", "docs/generated/"]),
+    ]
+    monkeypatch.setattr(board_state, "fetch_with_closed", lambda *a, **k: (issues, set()))
+    monkeypatch.setattr(board_state, "resolved", lambda issues, closed=None: set())
+    lines = board.next_items(None, 5).splitlines()
+    assert [ln.split()[0] for ln in lines] == ["#2", "#3", "#1"]
+    assert "waits overlap #9" in lines[2] and "waits" not in lines[0] + lines[1]
+    assert [ln.split()[0] for ln in board.next_items(None, 2).splitlines()] == ["#2", "#3"]
+
+
+def test_wave_never_counts_lockfiles_or_generated_files_as_overlap():
+    issues = [
+        mk(1, owns=["uv.lock", "devkit/a.py"]),
+        mk(2, owns=["uv.lock", "docs/generated/agent-surface.md", "docs/research/INDEX.md"]),
+        mk(9, status="review", owns=["docs/generated/", "docs/research/INDEX.md", "sub/uv.lock"]),
+    ]
+    assert [i.number for i in board.wave(issues, 5, set())] == [1, 2]
+
+
+def test_never_overlap_reads_the_generated_patterns_of_gitattributes(tmp_path):
+    (tmp_path / ".gitattributes").write_text(
+        "* text=auto eol=lf\n"
+        "# docs/x.md linguist-generated\n"
+        "docs/research/INDEX.md linguist-generated=true merge=devkit-generated\n"
+        "*.pb.go\tlinguist-generated\n"
+        "/gen/** merge=devkit-generated\n"
+        "notes/*.md merge=union\n"
+        "hand.md -linguist-generated\n"
+    )
+    exempt = board_state.never_overlap(tmp_path)
+    for path in ("docs/research/INDEX.md", "a/b/x.pb.go", "x.pb.go", "gen/y.py", "uv.lock", "web/package-lock.json"):
+        assert not board.overlap([path], [path], exempt), path
+    for path in ("docs/x.md", "notes/a.md", "hand.md", "docs/research/note.md", "devkit/cli.py"):
+        assert board.overlap([path], [path], exempt), path
+
+
+owns_entries = st.lists(st.sampled_from(["devkit/", "devkit/*.py", "devkit/cli.py", "docs/**", "tests/a.py"]))
+
+
+@given(owns_entries, owns_entries, st.lists(st.sampled_from(["uv.lock", "docs/generated/x.md", "web/yarn.lock"])))
+def test_exempt_entries_never_change_whether_two_owns_lists_overlap(a, b, extra):
+    exempt = [*board.LOCKFILES, "docs/generated", "docs/generated/**"]
+    assert board.overlap(a + extra, b + extra, exempt) == board.overlap(a, b, exempt) == board.overlap(b, a, exempt)
+
+
+def test_wave_takes_the_count_as_n_or_positional_like_next(monkeypatch, capsys):
+    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: [mk(k) for k in range(1, 9)])
+    monkeypatch.setattr(board_state, "resolved", lambda issues, closed=None: set())
+    counts = []
+    for argv in (["3"], ["-n", "4"], [], ["2", "-n", "2"]):
+        cli.run_board(cli.parse(["board", "wave", *argv]))
+        counts.append(len(capsys.readouterr().out.splitlines()))
+    assert counts == [3, 4, 5, 2]
+    with pytest.raises(board.BoardError, match="two counts"):
+        cli.run_board(cli.parse(["board", "wave", "2", "-n", "3"]))
+
+
+def test_the_lead_skill_picks_parallel_work_with_board_wave():
+    skill = (paths.root() / "plugins/harness-ops/skills/lead/SKILL.md").read_text()
+    wave_section = skill.split("## 3. Pick the next wave")[1].split("\n## ")[0]
+    assert "`dev board wave -n <k>`" in wave_section
