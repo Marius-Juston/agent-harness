@@ -13,6 +13,13 @@ print(
 )
 print(f"false failures per real-bug failure: {(f_flaky + f_broken) / f_bug:.2f}")
 print(f"share of failing runs not caused by a bug: {(f_flaky + f_broken) / fail:.2f}")
+# The body's counts (#904): Table 2 (106,738 builds, 19,640 Fail), §4.1 (120 of 935 re-run failing builds flaky),
+# §4.2 (25.9% of the 815 deterministic failures were test maintenance), Table 1 (SLOC at the end of the period)
+builds, failed, rerun, flaky_n, test_cost = 106_738, 19_640, 935, 120, 0.259
+print(f"Labuschagne body: Fail share {failed / builds:.3f}; flaky {flaky_n / rerun:.3f} of {rerun} re-run")
+print(f"  not a found bug, of the re-run failing builds: {(flaky_n + (rerun - flaky_n) * test_cost) / rerun:.3f}")
+code, test = 10_479_380, 2_942_473
+print(f"  test/production SLOC {test / code:.3f}; test share of all SLOC {test / (code + test):.3f}")
 tot, never_failed, edges = 5_562_881, 5_082_803, 68_466  # Memon 2017 Table II
 print(f"Google: never failed {never_failed / tot:.3f}; real-edge targets {edges / tot:.4f}")
 print(
