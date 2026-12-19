@@ -4,6 +4,25 @@ Notable changes of each release (a `vX.Y.Z` tag), newest first. A project moves 
 `uvx copier update`; read the entries between its pinned tag and the new one first. v0.1.0 to v0.1.4 predate this
 file: see [their GitHub releases](https://github.com/Marius-Juston/agent-harness/releases).
 
+## v0.1.27 (2026-12-19)
+
+A gate-parity fix release. In one project, `dev check` passed on 5 PRs that `dev integrate --local-ci` then sent
+back for semgrep's bash rule `unquoted-variable-expansion-in-command`, each costing a worker round trip.
+
+### Upgrading a project
+Run `uvx copier update`, then `uv sync && uv run dev setup && uv run dev docs && uv run dev check`. These can need
+attention:
+- **`dev check` runs local-ci's semgrep step.** A new gate stage after zizmor reads the semgrep step from
+  `[tool.devkit] local_ci` (rules commit, semgrep version, `--config` dirs, flags) and scans the files changed since
+  the merge base, keeping `.semgrepignore` and semgrep's default ignores as local-ci does. It scans the whole tree
+  when there is no base, the step or `.semgrepignore` changed, or more than 400 files changed. A pass is cached; an
+  unchanged tree adds about 0.1 s, a scan of a few changed files 8-11 s. The rules tarball is fetched once per rules
+  commit, so the first run needs the network and `uvx`; a failed fetch fails the stage, as local-ci would. Without
+  a semgrep step in `local_ci` the stage does nothing, and under `CI` it is skipped. A committed script that
+  local-ci flags now fails `dev check` with the same rule id. (#952, #953)
+- **`spawn_guard.sh` refuses a blank hook payload before jq.** Under jq 1.6 a blank payload passed without its
+  warning. (#953)
+
 ## v0.1.26 (2026-12-07)
 
 An agent-effectiveness release. An audit of 30 days of transcripts and PRs across six projects found three gaps.
