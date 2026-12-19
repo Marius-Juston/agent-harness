@@ -22,7 +22,9 @@ say_skew() { [[ -z "$skew" ]] || jq -n --arg m "$skew" '{systemMessage: $m}'; ex
 trap 'warn "failed at line $LINENO; allowed without the quota and memory gates"' ERR
 
 input=$(cat)
-jq -e 'type == "object"' <<<"$input" >/dev/null 2>&1 || warn "unreadable hook input; allowed without the gates"
+# jq 1.6 exits 0 under -e on empty input (no output), so blank input is refused before jq sees it
+[[ -n "${input//[[:space:]]/}" ]] && jq -e 'type == "object"' <<<"$input" >/dev/null 2>&1 \
+  || warn "unreadable hook input; allowed without the gates"
 event=$(jq -r '.hook_event_name // "PreToolUse"' <<<"$input")
 root="${CLAUDE_PROJECT_DIR:-$PWD}"
 
