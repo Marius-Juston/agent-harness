@@ -10,7 +10,7 @@ changed, so a finding fails the worker's gate instead of integrate's `--local-ci
   as local-ci's is, so a rule id reads the same in both after the path prefix. Never committed (its licence allows
   internal use only: docs/research/free-security-scanning.md section 2.1).
 - A pass is cached by the scanned files' contents and the step, so an unchanged tree costs no semgrep run.
-- Under CI the stage is skipped: the CI job runs the step itself over the whole tree.
+- Under GitHub Actions the stage is skipped with a warning: the CI job runs the step itself over the whole tree.
 """
 
 import hashlib
@@ -115,16 +115,18 @@ def findings(report: dict) -> list[str]:
 
 
 def rules_dir(spec: Spec, fetch=netsafe.http_get_bytes) -> Path:
-    """The step's rules, unpacked once per commit into the state dir (only the top directories its configs name).
-    RuntimeError when they cannot be fetched."""
-    final = state_dir("semgrep", spec.commit) / RULES_DIR
+    """The step's rules, unpacked once per commit and set of top directories its configs name (only those) into the
+    state dir: a step that names another directory at the same commit gets a copy of its own. RuntimeError when they
+    cannot be fetched."""
+    configs = [PurePosixPath(RULES_VAR.sub("", a).lstrip("/")).parts for a in spec.argv if RULES_VAR.match(a)]
+    tops = None if () in configs else {parts[0] for parts in configs}  # `$rules` itself: every directory
+    dirs = hashlib.sha256(json.dumps(sorted(tops) if tops is not None else None).encode()).hexdigest()[:16]
+    final = state_dir("semgrep", spec.commit, dirs) / RULES_DIR
     if final.is_dir():
         return final
     status, _, body = fetch(spec.url, ua=UA, timeout=120, cap=TARBALL_CAP)
     if status != 200:
         raise RuntimeError(f"semgrep rules not fetched from {spec.url}: {body.decode(errors='replace') or status}")
-    configs = [PurePosixPath(RULES_VAR.sub("", a).lstrip("/")).parts for a in spec.argv if RULES_VAR.match(a)]
-    tops = None if () in configs else {parts[0] for parts in configs}  # `$rules` itself: every directory
     tmp = Path(tempfile.mkdtemp(prefix="rules-", dir=final.parent))
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as tar:
@@ -198,8 +200,8 @@ def check_semgrep(
     if text is None:
         ran.notes.append("local_ci has no semgrep step: nothing to run")
         return ran
-    if os.environ.get("CI"):
-        ran.notes.append("skipped under CI: its own semgrep step scans the whole tree")
+    if os.environ.get("GITHUB_ACTIONS"):
+        ran.warnings.append("not run under GitHub Actions: the CI job's own semgrep step scans the whole tree")
         return ran
     try:
         spec = parse_step(text)

@@ -55,7 +55,7 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(
         semgrep.config, "get", lambda: config.parse(tomllib.loads((r / "pyproject.toml").read_text())["tool"]["devkit"])
     )
-    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     return r
 
 
@@ -219,16 +219,35 @@ def test_rules_that_cannot_be_fetched_or_unpacked_raise_and_leave_nothing(tmp_pa
     with pytest.raises(RuntimeError, match="not unpacked"):
         semgrep.rules_dir(spec, lambda url, **kw: (200, {}, escape))
     assert not (tmp_path / "evil").exists()
-    assert list((tmp_path / "common/devkit/semgrep" / COMMIT).iterdir()) == []
+    left = (tmp_path / "common/devkit/semgrep" / COMMIT).rglob("*")
+    assert [p for p in left if p.is_file() or p.name.startswith(("rules-", semgrep.RULES_DIR))] == []
 
 
 def test_a_config_of_the_whole_rules_directory_unpacks_every_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "common_dir", lambda: tmp_path / "common")
     body = _rules_tarball({"top/bash/r.yaml": "rules: []\n", "top/python/p.yaml": "rules: []\n"})
     for config_arg in ("$rules", "${rules}/"):
-        spec = semgrep.Spec(URL, COMMIT + config_arg, ("uvx", "semgrep@1", "scan", "--config", config_arg))
+        spec = semgrep.Spec(URL, COMMIT, ("uvx", "semgrep@1", "scan", "--config", config_arg))
         rules = semgrep.rules_dir(spec, lambda url, **kw: (200, {}, body))
         assert (rules / "bash/r.yaml").is_file() and (rules / "python/p.yaml").is_file()
+
+
+def test_two_steps_at_one_commit_each_get_every_directory_they_name(tmp_path, monkeypatch):
+    """#953 review round 1: the unpacked rules were keyed by commit alone, so a step adding a --config at the same
+    commit found the narrower copy, and semgrep exited 7 on the missing directory on every later run."""
+    monkeypatch.setattr(paths, "common_dir", lambda: tmp_path / "common")
+    body = _rules_tarball({"top/bash/r.yaml": "", "top/dockerfile/d.yaml": "", "top/python/p.yaml": ""})
+    fetch = lambda url, **kw: (200, {}, body)  # noqa: E731
+
+    def step(*configs):
+        return semgrep.Spec(URL, COMMIT, ("uvx", "semgrep@1", "scan", *[x for c in configs for x in ("--config", c)]))
+
+    narrow = semgrep.rules_dir(step("$rules/bash"), fetch)
+    wide = semgrep.rules_dir(step("$rules/bash", "$rules/dockerfile/x"), fetch)
+    assert (wide / "dockerfile/d.yaml").is_file() and (wide / "bash/r.yaml").is_file()
+    assert not (narrow / "dockerfile").exists() and not (wide / "python").exists()
+    assert semgrep.rules_dir(step("$rules/dockerfile/x", "$rules/bash"), fetch) == wide  # same set, any order
+    assert (semgrep.rules_dir(step("$rules"), fetch) / "python/p.yaml").is_file()
 
 
 # What is scanned.
@@ -289,9 +308,17 @@ def test_no_semgrep_step_runs_nothing_and_passes(project, monkeypatch):
 
 
 def test_under_ci_the_stage_leaves_the_scan_to_cis_own_step(project, monkeypatch):
-    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     ran = semgrep.check_semgrep(None, project)
-    assert ran.ok and "CI" in ran.notes[0]
+    assert ran.ok and "GitHub Actions" in ran.warnings[0] and "1 warning(s)" in ran.line()
+    monkeypatch.delenv("GITHUB_ACTIONS")
+    monkeypatch.setenv("CI", "1")  # a CI variable in a local shell does not skip the scan
+
+    def offline(spec):
+        raise RuntimeError("semgrep rules not fetched")
+
+    ran = semgrep.check_semgrep(None, project, rules=offline)  # reached the fetch: the scan was not skipped
+    assert not ran.ok and "--local-ci` would fail" in ran.problems[0] and not ran.warnings
 
 
 def test_an_unreadable_step_fails_the_stage(project, monkeypatch):
