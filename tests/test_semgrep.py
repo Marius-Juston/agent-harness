@@ -213,6 +213,8 @@ def test_rules_that_cannot_be_fetched_or_unpacked_raise_and_leave_nothing(tmp_pa
     spec = semgrep.Spec(URL, COMMIT, ("uvx", "semgrep@1", "scan", "--config", "$rules/bash"))
     with pytest.raises(RuntimeError, match="not fetched"):
         semgrep.rules_dir(spec, lambda url, **kw: (0, {}, b"offline"))
+    with pytest.raises(RuntimeError, match="not fetched.*404"):
+        semgrep.rules_dir(spec, lambda url, **kw: (404, {}, b""))
     with pytest.raises(RuntimeError, match="not unpacked"):
         semgrep.rules_dir(spec, lambda url, **kw: (200, {}, b"not a tarball"))
     escape = _rules_tarball({"top/bash/../../../evil": "x"})
