@@ -44,7 +44,7 @@ from typing import IO
 from xml.etree import ElementTree
 
 import devkit
-from devkit import arch, checks, config, docs, rules, weaken
+from devkit import arch, checks, config, docs, rules, semgrep, weaken
 from devkit.paths import git, root, state_dir
 from devkit.ran import Ran
 
@@ -883,6 +883,7 @@ def stages(
         lock_check,
         actionlint,
         zizmor,
+        lambda: semgrep.check_semgrep(base),
         lambda: tests_stage(pytest_cmd(["tests"], slow=full), _floors(), base),  # check records the history
     ]
 

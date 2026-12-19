@@ -37,8 +37,8 @@ jobs:
       # Free stand-ins for GitHub secret scanning, dependency alerts and code scanning, which private user-owned
       # repositories do not get: gitleaks over every commit, uv audit (OSV) over uv.lock, Semgrep CE over shell,
       # workflows and Dockerfiles, and a CycloneDX SBOM of uv.lock kept with the run. Network-bound, so CI runs these
-      # rather than `dev check`. A false positive: add its fingerprint to .gitleaksignore, or `--ignore <id>` to the
-      # audit with the reason beside it.
+      # rather than `dev check`, except Semgrep, which `dev check` also runs on changed files (#952). A false
+      # positive: add its fingerprint to .gitleaksignore, or `--ignore <id>` to the audit with the reason beside it.
       - name: secrets in history (gitleaks, pinned in .pre-commit-config.yaml)
         if: ${{ !cancelled() }}
         run: uvx prek@0.5.3 run -c .pre-commit-config.yaml --hook-stage manual gitleaks-history --all-files

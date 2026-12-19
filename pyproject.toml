@@ -122,7 +122,7 @@ uvx semgrep@1.186.0 scan --error --metrics=off --disable-version-check \
   --config "$rules/generic/ci" .
 '''],
     ["uv", "export", "--frozen", "--format", "cyclonedx1.5", "--preview-features", "sbom-export", "--quiet", "--output-file", "sbom.cdx.json"],
-    ["uv", "run", "pytest", "-m", "live", "tests/test_security.py"],
+    ["uv", "run", "pytest", "-m", "live", "tests/test_security.py", "tests/test_semgrep.py"],
 ]
 template = [["scripts/render_check.sh", "{tmpdir}/rendered-project"]]
 plugin = [
