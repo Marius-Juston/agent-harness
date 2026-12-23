@@ -64,6 +64,7 @@ from devkit.paths import git, main_checkout, root, state_dir
 from devkit.prtext import (  # re-exported: plugin scripts and devkit/train.py read these through devkit.workflow
     REUSE_FORMS,  # noqa: F401 - completion_gate.py imports it by name
     SESSION_RULE,
+    SESSION_RULE_UNKNOWN,
     conventional_title,
     expected_title,  # noqa: F401 - devkit/integrate.py reads it by name (tests patch it here)
     reuse_problem,  # noqa: F401 - completion_gate.py imports it by name
@@ -340,8 +341,8 @@ def pr(number: int, summary: str | None, draft: bool, partial: bool = False) -> 
     title = conventional_title(issue)
     commits = git("log", "--format=%B", f"{base}..HEAD") if (base := checks.merge_base()) else ""
     texts = {"PR title": title, "PR body": body, "branch commit messages": commits}
-    if (leaks := session_leaks(**texts)) and repo_public():
-        raise board.BoardError(f"{SESSION_RULE}: the {' and '.join(leaks)} carry one; remove it and rerun")
+    if (leaks := session_leaks(**texts)) and (rule := session_rule()):
+        raise board.BoardError(f"{rule}: the {' and '.join(leaks)} carry one; remove it and rerun")
     git("push", "-u", "origin", branch)
     args = [
         "pr",
@@ -390,14 +391,16 @@ def _also_closed(number: int, body: str, branch: str) -> list[int]:
 REVIEW_LINE = re.compile(rf"^[ \t]*{re.escape(consolidation.REVIEW_TRAILER.rstrip(':'))}[ \t]*:.*\n?", re.I | re.M)
 
 
-def repo_public() -> bool:
-    """Whether GitHub may show this repository to anyone. Fails closed: only a visibility read as PRIVATE or
-    INTERNAL is not public."""
+def session_rule() -> str | None:
+    """Why a session link may not go into this repository's PRs and commits, or None when it may. Fails closed: only a
+    visibility read as PRIVATE or INTERNAL allows it, and one that could not be read is called unknown, not public."""
     try:
         seen = json.loads(board.gh("repo", "view", board.repo(), "--json", "visibility")).get("visibility")
     except (board.BoardError, ValueError, AttributeError):
-        return True
-    return seen not in ("PRIVATE", "INTERNAL")
+        seen = None
+    if seen in ("PRIVATE", "INTERNAL"):
+        return None
+    return SESSION_RULE if seen == "PUBLIC" else SESSION_RULE_UNKNOWN
 
 
 def squash_message(pr_number: int, info: dict, review: int | None = None) -> tuple[str, str]:
@@ -628,8 +631,8 @@ def _merge_if_unchanged(
     if now_main != main:
         return f"main moved during the gate ({main[:10]} -> {now_main[:10]}): rerun integrate"
     subject, body = squash_message(pr_number, info or {}, review)
-    if session_leaks(**{"PR title": subject, "PR body": body}) and repo_public():
-        return f"{SESSION_RULE} in the squash commit: edit the PR title or body, then rerun integrate"
+    if session_leaks(**{"PR title": subject, "PR body": body}) and (rule := session_rule()):
+        return f"{rule} in the squash commit: edit the PR title or body, then rerun integrate"
     if info is not None and (why := title_problem(subject)):  # the title as re-read after the gate
         return f"{why} in the squash commit: edit the PR title, then rerun integrate"
     if info is not None and (why := closes_problem(info)):  # the body as re-read after the gate

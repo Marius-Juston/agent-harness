@@ -866,6 +866,71 @@ def test_integrates_gate_takes_the_next_free_slot_ahead_of_queued_worker_gates(t
     assert order[0] == "integrate" and sorted(order[1:]) == ["worker-1", "worker-2"]
 
 
+def _queue_up(path, names, order, slots=1, priority=()):
+    """One waiting gate per name, each started once the one before it waits; `order` gets the names as they are served."""
+    threads = []
+    for name in names:
+        waiting = threading.Event()
+
+        def gate_run(name=name, waiting=waiting):
+            with gate.gate_lock(path, slots=slots, on_wait=waiting.set, priority=name in priority):
+                order.append(name)
+
+        threads.append(threading.Thread(target=gate_run))
+        threads[-1].start()
+        assert waiting.wait(10)
+    return threads
+
+
+@pytest.mark.parametrize("slots", [1, 3])
+def test_waiting_worker_gates_are_served_in_the_order_they_came_with_integrate_first(tmp_path, slots):
+    """#961: worker gates queued on a plain flock, which serves them in no fixed order. integrate's gate, last to come,
+    still goes ahead of them all (#385)."""
+    path = tmp_path / "gate.lock"
+    busy = [_hold(p) for p in gate.slot_paths(path, slots)]
+    names, order = [f"worker-{i}" for i in range(12)], []
+    threads = _queue_up(path, [*names, "integrate"], order, slots, priority={"integrate"})
+    busy[-1].close()  # one slot frees, so the gates pass through it one after another
+    for t in threads:
+        t.join(20)
+    assert order == ["integrate", *names]
+    assert [p.name for p in (tmp_path / "gate.lock.queue").iterdir()] == ["next"]  # no ticket is left behind
+
+
+def test_a_killed_waiting_gate_gives_back_its_place_and_the_gates_behind_it_keep_theirs(tmp_path):
+    """#961: a gate killed in the middle of the queue lets nobody overtake: the one behind it then waits for the one
+    before it."""
+    path = tmp_path / "gate.lock"
+    busy, order = _hold(path), []
+    first = _queue_up(path, ["first"], order)
+    code = f"from pathlib import Path; from devkit import gate\nwith gate.gate_lock(Path({str(path)!r}), lambda: print('waits', flush=True)): pass"
+    dead = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    assert dead.stdout and dead.stdout.readline() == "waits\n"
+    rest = _queue_up(path, ["second", "third"], order)
+    dead.kill()
+    dead.communicate()
+    time.sleep(0.3)  # "second" now waits for "first"
+    assert order == []
+    busy.close()
+    for t in [*first, *rest]:
+        t.join(20)
+    assert order == ["first", "second", "third"]
+
+
+def test_a_gate_shares_the_slots_with_a_waiting_gate_of_an_older_devkit(tmp_path):
+    """#961: devkit up to v0.1.27 queues on `<path>.wait` alone; while one of its gates holds that, ours waits."""
+    path, order = tmp_path / "gate.lock", []
+    old = _hold(tmp_path / "gate.lock.wait")
+    busy = _hold(path)
+    threads = _queue_up(path, ["new"], order)
+    busy.close()
+    time.sleep(0.3)
+    assert order == []
+    old.close()
+    threads[0].join(20)
+    assert order == ["new"]
+
+
 def test_each_slot_records_its_holder_and_held_is_marked_once_a_slot_is_held(tmp_path):
     """#461: every holder's pid and root is recorded per slot; integrate's deadline starts when its slot is held."""
     path = tmp_path / "gate.lock"

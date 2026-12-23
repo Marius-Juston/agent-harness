@@ -77,7 +77,7 @@ STAGE_SECONDS = re.compile(r"^(FAIL )\s*\d+(?:\.\d+)?s ")  # a stage line's seco
 def scrubbed(text: str) -> str:
     """`text` with each SECRET cut, and each line carrying a session link or a Claude-Session trailer (SESSION_SCRUB)
     replaced, before integrate posts it: a log line is not the worker's to edit once it is on a PR. Session lines go
-    whatever the repository's visibility (`repo_public` fails closed to public anyway). The ANSI escapes go too, and
+    whatever the repository's visibility (`workflow.session_rule` fails closed anyway). The ANSI escapes go too, and
     none hides a token or a trailer from any reading of it (_readings). Each line is then cut to LINE_CAP: after the
     scrub, since a capped line can lose the end a rule needs (a private key's `-----END`) and post the rest (#799)."""
     lines = [REDACTED if any(SESSION_SCRUB.search(r) for r, _ in _readings(ln)) else ln for ln in text.split("\n")]

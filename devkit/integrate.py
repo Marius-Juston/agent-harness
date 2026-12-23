@@ -79,11 +79,9 @@ def admit(
     if reason := workflow.refusal(info):
         return _refused(reason, send=False)
     if (leaks := workflow.session_leaks(**{"PR title": info.get("title"), "PR body": info.get("body")})) and (
-        workflow.repo_public()
+        rule := workflow.session_rule()
     ):
-        return _refused(
-            f"{workflow.SESSION_RULE}: the {' and '.join(leaks)} carry one; edit the PR, then rerun integrate"
-        )
+        return _refused(f"{rule}: the {' and '.join(leaks)} carry one; edit the PR, then rerun integrate")
     if why := workflow.title_problem(info.get("title")):  # works with no Actions; override does not lift it
         return _refused(f"{why}; expected {workflow.expected_title(info)}: edit the PR title, then rerun integrate")
     if why := workflow.closes_problem(info):  # #434: override does not lift it either

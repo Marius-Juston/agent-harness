@@ -115,7 +115,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(workflow, "main_checkout", lambda: clone)
     monkeypatch.setattr(workflow, "state_dir", lambda *p: tmp_path.joinpath("state", *p))
     monkeypatch.setattr(fixloop, "state_dir", lambda *p: tmp_path.joinpath("state", *p))
-    monkeypatch.setattr(workflow, "repo_public", lambda: True)
+    monkeypatch.setattr(workflow, "session_rule", lambda: workflow.SESSION_RULE)
     monkeypatch.setattr(train.handoff, "after_integrate", lambda: "")
     yield w
     paths.root.cache_clear()

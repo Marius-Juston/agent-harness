@@ -1,11 +1,12 @@
 """guard_bash's bound on commands that can wait forever (#381): a poll loop, `tail -f`, `watch`, `wait`, ... runs
-as `timeout <[tool.devkit] wait_bound_s> bash -c '<command>'`. Stdlib only."""
+as `timeout <[tool.devkit] wait_bound_s> bash -c '<command>'`, and one that runs a gate under bounded_wait.py, whose
+clock stands while the gate waits for its slot (#961). Stdlib only."""
 
 import os
 import re
 import shlex
 
-from hooklib.shell import ASSIGN, KEYWORDS, MAX_DEPTH, SHELLS, SKIP_VALUE, base, lex, short_flag
+from hooklib.shell import ASSIGN, KEYWORDS, MAX_DEPTH, SHELLS, SKIP_VALUE, base, lex, short_flag, unwrap
 
 # #381: commands that can wait forever. An agent's poll loop whose file is never written, or whose `pgrep -f` matches
 # its own shell, otherwise outlives the agent as a stale shell. Such a command is rewritten, not refused, to run under
@@ -13,6 +14,8 @@ from hooklib.shell import ASSIGN, KEYWORDS, MAX_DEPTH, SHELLS, SKIP_VALUE, base,
 WAIT_HINT = re.compile(r"\b(?:while|until|tail|watch|sleep|wait|inotifywait|flock|follow|journalctl|logs)\b")
 WAIT_BOUND = 3600  # [tool.devkit] wait_bound_s; devkit/config.py documents it
 BOUND_KEY = re.compile(r"(?m)^\s*wait_bound_s\s*=\s*(\d+)")
+GATES = {"check", "integrate"}  # the `dev` commands whose gate can queue for longer than the bound
+BOUNDED_WAIT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bounded_wait.py")
 FOLLOWERS = {"docker", "podman", "kubectl", "oc", "nerdctl"}  # `<tool> [compose] logs -f`
 STARTERS = {"nohup", "nice", "ionice", "setsid", "stdbuf", "exec", "command", "builtin", "time", "sudo", "doas", "env"}
 SLEEP_ARG = re.compile(r"^(\d+(?:\.\d*)?|\.\d+)([smhd]?)$")
@@ -109,6 +112,24 @@ def unbounded(text: str, bound: int, depth: int = 0) -> tuple[list[str], bool]:
     return found, pgrep_f
 
 
+def runs_gate(text: str, depth: int = 0) -> bool:
+    """Whether a shell command runs `dev check` or `dev integrate`, itself or in code it hands to a shell."""
+    if depth > MAX_DEPTH or "dev" not in text:
+        return False
+    for pipe in lex(text):
+        for c in pipe:
+            argv = unwrap([w.value for w in c.words], [])
+            if not argv:
+                continue
+            if base(argv[0]) == "dev" and GATES & set(argv[1:2]):
+                return True
+            if base(argv[0]) in SHELLS and any(
+                runs_gate(code, depth + 1) for code in [*argv[1:], *(body for body, _ in c.stdin)]
+            ):
+                return True
+    return False
+
+
 def wait_bound(cwd: str) -> int:
     """[tool.devkit] wait_bound_s from the nearest pyproject.toml with a [tool.devkit] table above cwd (the worktree's
     own config), else above $CLAUDE_PROJECT_DIR, else the default.
@@ -140,11 +161,13 @@ def bound_waits(cmd: str, cwd: str) -> tuple[str, str] | None:
     body, tail = cmd.strip(), ""
     if body.endswith("&") and not body.endswith(("&&", "\\&", ">&", "<&")):
         body, tail = body[:-1].rstrip(), " &"  # a backgrounded wait: bound it in the background
-    new = f"timeout {bound} bash -c {shlex.quote(body)}{tail}"
+    gated = runs_gate(body)
+    runner, name = (shlex.quote(BOUNDED_WAIT), "bounded_wait.py") if gated else ("timeout", "timeout")
+    new = f"{runner} {bound} bash -c {shlex.quote(body)}{tail}"
     what = ", ".join(dict.fromkeys(found))
     note = (
-        f"guard-bash: this command can wait forever ({what}), so it runs as `timeout {bound} bash -c '...'` "
+        f"guard-bash: this command can wait forever ({what}), so it runs as `{name} {bound} bash -c '...'` "
         f"([tool.devkit] wait_bound_s). Exit 124 means the bound ran out. Put a shorter `timeout <s>` in front "
-        f"yourself to choose the bound."
+        f"yourself to choose the bound." + (" The time a gate waits for its slot does not count." if gated else "")
     )
     return new, note + (" " + PGREP_F if pgrep_f else "")

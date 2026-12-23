@@ -1573,6 +1573,38 @@ def test_guard_bash_bound_keeps_the_other_tool_input_and_a_trailing_background(h
     }
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "uv run dev check > 'a b.log' 2>&1 & wait",
+        "nohup uv run dev  check >l & until grep -q RESULT l; do sleep 5; done",
+        "uv run dev integrate 7 & wait $!",
+        "cd x && FOO=1 nice -n 19 timeout 9999 .venv/bin/dev check & wait",
+        "bash -c 'uv run dev check; sleep infinity'",
+        "bash <<'EOF'\nuv run dev check & wait\nEOF",
+    ],
+)
+def test_guard_bash_bounds_a_wait_on_a_gate_with_the_clock_that_stands_in_the_queue(hook, tmp_path, cmd):
+    """#961: with plain `timeout`, a check that waited an hour for its slot was ended."""
+    out = _rewritten(hook, cmd, tmp_path)
+    runner, bound, *rest = shlex.split(out["updatedInput"]["command"])
+    assert Path(runner).name == "bounded_wait.py" and os.access(runner, os.X_OK)
+    assert [bound, *rest] == ["3600", "bash", "-c", cmd]
+    assert "`bounded_wait.py 3600 bash" in out["additionalContext"] and "does not count" in out["additionalContext"]
+
+
+def test_guard_bash_leaves_a_check_that_nothing_waits_for_unchanged(hook, tmp_path):
+    assert _bounded(hook, "uv run dev check", tmp_path) is None
+    assert _bounded(hook, "timeout 60 uv run dev check & sleep 5", tmp_path) is None
+    for mention in (
+        "grep 'uv run dev check' f & wait",
+        "dev status & wait",
+        "echo dev check & wait",
+        "tail -f 'dev check'",
+    ):
+        assert _rewritten(hook, mention, tmp_path)["updatedInput"]["command"].startswith("timeout 3600 bash -c ")
+
+
 def test_guard_bash_pgrep_f_poll_gets_the_self_match_note(hook, tmp_path):
     note = _rewritten(hook, "until ! pgrep -f 'uv run dev check'; do sleep 5; done", tmp_path)["additionalContext"]
     assert "pgrep -x" in note and "own command line" in note
