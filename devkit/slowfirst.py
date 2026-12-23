@@ -33,7 +33,7 @@ def durations(lines: Sequence[str]) -> dict[str, float]:
             continue
         for name, result in tests:
             seconds = result[1] if isinstance(result, list) and len(result) == 2 else None
-            if type(seconds) in (int, float) and 0 < seconds < math.inf:
+            if isinstance(seconds, int | float) and seconds is not True and 0 < seconds < math.inf:
                 seen[name].append(seconds)
     return {name: statistics.median(took) for name, took in seen.items()}
 
