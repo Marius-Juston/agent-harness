@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -31,6 +32,41 @@ def _fresh_location_caches():
     yield
     for cached in caches:
         cached.cache_clear()
+
+
+@pytest.fixture(scope="session")
+def _gh_stub(tmp_path_factory) -> tuple[Path, Path]:
+    """(directory holding a `gh` that only notes its arguments and fails, the file it notes them in)."""
+    where = tmp_path_factory.mktemp("no-github")
+    calls, stub = where / "calls", where / "bin/gh"
+    stub.parent.mkdir()
+    stub.write_text(f"#!/bin/sh\necho \"gh $*\" >> '{calls}'\necho 'gh: tests do not reach GitHub' >&2\nexit 1\n")
+    stub.chmod(0o755)
+    return stub.parent, calls
+
+
+@pytest.fixture(autouse=True)
+def _no_github(request, monkeypatch, _gh_stub):
+    """A test that runs the machine's `gh` fails, even when the code under test swallows the error. Nine tests of the
+    default gate read the live board, some with `gh issue list --limit 2000`: every gate spent the account's GraphQL
+    quota, and once it was used up every gate failed on correct code. Patch `board_gh.gh` (or put a fake `gh` first
+    on PATH). `live` tests and those that take `real_gh` are left alone."""
+    if request.node.get_closest_marker("live"):
+        yield
+        return
+    stub, calls = _gh_stub
+    calls.unlink(missing_ok=True)
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ.get('PATH', os.defpath)}")
+    yield
+    if calls.exists():
+        pytest.fail(f"this test ran the machine's gh: {calls.read_text().strip()}", pytrace=False)
+
+
+@pytest.fixture
+def real_gh(monkeypatch, _no_github, _gh_stub) -> None:
+    """The machine's own `gh`, for a test that runs it without the network."""
+    path = os.environ["PATH"].split(os.pathsep)
+    monkeypatch.setenv("PATH", os.pathsep.join(p for p in path if p != str(_gh_stub[0])))
 
 
 @pytest.fixture

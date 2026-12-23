@@ -396,7 +396,7 @@ def test_the_trial_clone_shares_no_file_with_the_graders_repository():
         shutil.rmtree(repo.parent)
 
 
-def test_gh_and_git_find_no_github_login_inside_a_trial(monkeypatch, tmp_path):
+def test_gh_and_git_find_no_github_login_inside_a_trial(real_gh, monkeypatch, tmp_path):
     """#840 end to end: with a fake GH_TOKEN and a fake gh login in the caller's HOME, a command the trial runs finds
     neither, while the caller's own env yields the fake token; the trial can still commit, and Claude Code gets its
     own config directory, whose writes miss the caller's. Outputs are only compared with FAKE_TOKEN, never printed,
