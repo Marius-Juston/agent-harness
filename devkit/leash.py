@@ -13,6 +13,7 @@ import os
 import signal
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import IO
@@ -21,10 +22,11 @@ from devkit.paths import git
 
 POLL_S = 1.0  # how often each asks; the slot must be free well within 10 s of the launcher's end
 SELDOM = 5  # polls between two looks at HEAD, each a git process, with dozens of gates waiting
+GONE_S = 3.0  # how long `run` waits for the killed group to be gone
 STOPPED = 1  # the exit code of a check that stopped itself
 CLOCK_ENV = "DEVKIT_WAIT_CLOCK"  # set by the plugin's bounded_wait.py: the folder of its clock
 
-Ended = Callable[[], str | None]  # why the process has no reason to run any more, or None
+Ended = Callable[..., str | None]  # why the process has no reason to run any more, or None
 
 
 def parent_ended(parent: int | None = None) -> Ended:
@@ -52,7 +54,7 @@ def _name(pid: int, procfs: Path = Path("/proc")) -> str:
 
 def head_moved(repo: Path) -> Ended:
     """Whether HEAD of `repo` is another commit than now. An unreadable HEAD (a busy machine, no commit yet) says
-    nothing."""
+    nothing, but with `last`, before a pass is recorded, it counts as moved."""
 
     def head() -> str:
         try:
@@ -62,9 +64,11 @@ def head_moved(repo: Path) -> Ended:
 
     first = head()
 
-    def ended() -> str | None:
+    def ended(last: bool = False) -> str | None:
         now = head()
-        if not first or not now or now == first:
+        if not first or not now:
+            return "HEAD could not be read, so no pass can be recorded" if last else None
+        if now == first:
             return None
         return f"HEAD moved from {first[:10]} to {now[:10]} since it started, so its result gates nothing"
 
@@ -95,6 +99,10 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str]) -> int:
             if code < 0:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                    for _ in range(int(GONE_S / 0.05)):  # its pytest workers, until init has reaped the last
+                        os.killpg(proc.pid, 0)
+                        time.sleep(0.05)
                 proc.wait()
     finally:
         for s, handler in old.items():

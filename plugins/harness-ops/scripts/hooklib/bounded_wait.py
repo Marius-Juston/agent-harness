@@ -22,12 +22,15 @@ KILL_AFTER_S = 10.0  # from the TERM to the KILL of a command that ignores it
 
 
 def held(folder: str, state: str) -> bool:
-    """Whether a live gate holds `<folder>/<state>`; the kernel drops the lock of a dead one."""
-    with open(os.path.join(folder, state), "a") as f:
-        try:
+    """Whether a live gate holds `<folder>/<state>`; the kernel drops the lock of a dead one. Without the folder (a
+    cleaned /tmp) nobody can say, so the clock runs."""
+    try:
+        with open(os.path.join(folder, state), "a") as f:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
     return False
 
 
@@ -42,7 +45,7 @@ def run(bound: float, cmd: list[str]) -> int:
     for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         if signal.getsignal(s) != signal.SIG_IGN:  # nohup's ignored SIGHUP stays ignored
             signal.signal(s, lambda signum, _frame: signal_group(signum))
-    with tempfile.TemporaryDirectory(prefix="wait-clock-") as folder:
+    with tempfile.TemporaryDirectory(prefix="wait-clock-", ignore_cleanup_errors=True) as folder:
         proc = subprocess.Popen(cmd, env={**os.environ, CLOCK_ENV: folder})
         used, last = 0.0, time.monotonic()
         while used < bound:

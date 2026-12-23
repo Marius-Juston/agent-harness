@@ -327,6 +327,8 @@ SKIP_VALUE = {
 }
 WRAPPERS = {"sudo", "doas", "nice", "ionice", "timeout", "xargs", "stdbuf", "nohup", "exec", "command", "builtin"}
 WRAPPERS |= {"setsid", "chronic", "unbuffer", "flock", "time"}
+BOUNDS = {"timeout", "bounded_wait.py"}  # end their command in time; the second is this plugin's own (waits.py, #961)
+WRAPPERS |= BOUNDS
 UV_RUN_VALUE = {"--with", "-w", "--python", "-p", "--package", "--env-file", "--directory", "--project", "--extra"}
 UV_RUN_VALUE |= {"--group", "--index", "--with-requirements", "--with-editable", "--only-group", "--no-group"}
 
@@ -360,7 +362,7 @@ def unwrap(argv: list[str], assigns: list[str]) -> list[str]:
                     break
                 if a in SKIP_VALUE.get(name, ()) and argv:
                     argv.pop(0)
-            if name == "timeout" and argv:
+            if name in BOUNDS and argv:
                 argv.pop(0)  # the duration
             if name == "flock" and argv:
                 argv.pop(0)  # the lock file
@@ -376,7 +378,9 @@ def unwrap(argv: list[str], assigns: list[str]) -> list[str]:
             i = 1
             while i < len(argv) and argv[i].startswith("-") and argv[i] not in ("-", "-c") and argv[i][:2] != "-m":
                 i += 2 if argv[i] in ("-X", "-W") else 1
-            if i < len(argv) and argv[i] == "-m" and i + 1 < len(argv):
+            if i < len(argv) and base(argv[i]) in BOUNDS:
+                argv = argv[i:]  # python3 .../bounded_wait.py <seconds> <command>
+            elif i < len(argv) and argv[i] == "-m" and i + 1 < len(argv):
                 argv = argv[i + 1 :]
             elif i < len(argv) and argv[i].startswith("-m") and len(argv[i]) > 2:
                 argv = [argv[i][2:], *argv[i + 1 :]]

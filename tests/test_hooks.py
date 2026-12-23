@@ -1532,6 +1532,9 @@ NOT_WAITS = [
 ]
 
 
+BOUNDED_WAIT = HOOKS / "hooklib/bounded_wait.py"
+
+
 def _payload(cmd: str, cwd, **inp) -> dict:
     return {"tool_name": "Bash", "cwd": str(cwd), "tool_input": {"command": cmd, **inp}}
 
@@ -1591,6 +1594,21 @@ def test_guard_bash_bounds_a_wait_on_a_gate_with_the_clock_that_stands_in_the_qu
     assert Path(runner).name == "bounded_wait.py" and os.access(runner, os.X_OK)
     assert [bound, *rest] == ["3600", "bash", "-c", cmd]
     assert "`bounded_wait.py 3600 bash" in out["additionalContext"] and "does not count" in out["additionalContext"]
+
+
+@pytest.mark.parametrize(
+    "runner", ["timeout", str(BOUNDED_WAIT), f"python3 {BOUNDED_WAIT}", f"nice python3 -u {BOUNDED_WAIT}"]
+)
+@pytest.mark.parametrize("cmd", ["git push origin main", "bash -c 'gh pr merge 3'", "pip install x"])
+def test_guard_bash_looks_behind_both_bounds(hook, tmp_path, runner, cmd):
+    """#961 review: the hook names bounded_wait.py to agents, so it must refuse there what it refuses behind timeout."""
+    payload = _payload(f"{runner} 60 {cmd}", tmp_path) | {"agent_type": "harness-ops:builder"}
+    code, out, err = hook("guard_bash.py", payload)
+    assert code == 2 and "Blocked" in err and "guard error" not in err and not out.strip()
+
+
+def test_guard_bash_does_not_bound_a_wait_twice(hook, tmp_path):
+    assert _bounded(hook, f"{BOUNDED_WAIT} 60 tail -f log", tmp_path) is None
 
 
 def test_guard_bash_leaves_a_check_that_nothing_waits_for_unchanged(hook, tmp_path):

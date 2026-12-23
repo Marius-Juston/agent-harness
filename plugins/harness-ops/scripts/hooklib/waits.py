@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 
-from hooklib.shell import ASSIGN, KEYWORDS, MAX_DEPTH, SHELLS, SKIP_VALUE, base, lex, short_flag, unwrap
+from hooklib.shell import ASSIGN, BOUNDS, KEYWORDS, MAX_DEPTH, SHELLS, SKIP_VALUE, base, lex, short_flag, unwrap
 
 # #381: commands that can wait forever. An agent's poll loop whose file is never written, or whose `pgrep -f` matches
 # its own shell, otherwise outlives the agent as a stale shell. Such a command is rewritten, not refused, to run under
@@ -94,7 +94,7 @@ def unbounded(text: str, bound: int, depth: int = 0) -> tuple[list[str], bool]:
                 pgrep_f = True
             if loop and not (argv and base(argv[0]) == "read"):
                 found.append("until/while loop")
-            if not argv or base(argv[0]) == "timeout":
+            if not argv or base(argv[0]) in BOUNDS:
                 continue
             if why := waits_forever(argv, bound):
                 found.append(why)
@@ -168,6 +168,11 @@ def bound_waits(cmd: str, cwd: str) -> tuple[str, str] | None:
     note = (
         f"guard-bash: this command can wait forever ({what}), so it runs as `{name} {bound} bash -c '...'` "
         f"([tool.devkit] wait_bound_s). Exit 124 means the bound ran out. Put a shorter `timeout <s>` in front "
-        f"yourself to choose the bound." + (" The time a gate waits for its slot does not count." if gated else "")
+        f"yourself to choose the bound."
+        + (
+            " The time a gate waits for its slot does not count. A command that ignores the TERM is killed 10 s later."
+            if gated
+            else ""
+        )
     )
     return new, note + (" " + PGREP_F if pgrep_f else "")

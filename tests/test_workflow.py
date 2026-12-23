@@ -885,14 +885,17 @@ def test_a_check_failing_on_the_head_kills_the_gate_running_beside_it(fake_integ
     assert wall < 10 and [g.killed for g in knobs["gates"]] == [True] and not _merged(fake_integrate["events"])
 
 
-def test_a_real_gate_process_is_killed_when_the_checks_beside_it_fail(fake_integrate, monkeypatch, capsys):  # noqa: F811
+def test_a_real_gate_process_is_killed_when_the_checks_beside_it_fail(fake_integrate, monkeypatch, capsys, tmp_path):  # noqa: F811
     """#541: the kill reaches the gate's whole process group, as a timeout's does."""
     knobs = _timed(fake_integrate, monkeypatch)
     monkeypatch.setattr(workflow, "_kill_group", REAL_KILL_GROUP)
     procs = []
 
-    def popen(cmd, **kw):
-        procs.append(REAL_POPEN([sys.executable, "-c", "import time; time.sleep(60)"], **kw))
+    def popen(cmd, **kw):  # a gate that ignores the TERM is killed (#961)
+        up = tmp_path / "up"
+        procs.append(REAL_POPEN(["bash", "-c", 'trap "" TERM; touch "$0"; sleep 60', str(up)], **kw))
+        while not up.exists():
+            REAL_SLEEP(0.01)
         return procs[-1]
 
     monkeypatch.setattr(workflow.subprocess, "Popen", popen)

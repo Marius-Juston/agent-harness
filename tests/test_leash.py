@@ -7,12 +7,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
 import pytest
 
-from devkit import gate, leash
+from devkit import gate, leash, workflow
 from devkit.paths import root
 
 GONE_S = 10  # the issue's bound: launcher ended -> no process left, lock free
@@ -170,6 +171,45 @@ def test_the_gate_and_its_tests_end_with_the_dev_check_that_reran_it(project, st
     assert "RESULT: stopped (the process that started it" in log.read_text()
 
 
+WRITES = """import itertools, os, pathlib
+
+def test_writes():
+    for n in itertools.count():
+        d = pathlib.Path("out", str(n % 50))
+        d.mkdir(parents=True, exist_ok=True)
+        (d / str(n % 1000)).write_text("x")
+        if n == 200:
+            pathlib.Path(os.environ["UP"]).write_text(str(os.getpid()))
+"""
+
+
+def test_a_cancelled_integrate_gate_is_gone_when_bounded_run_returns(project, tmp_path, monkeypatch):
+    """#961 review: the gate has a group of its own, so a KILL to integrate's left it writing into the worktree that
+    integrate removes next: "Directory not empty"."""
+    (project / "tests/test_slow.py").write_text(WRITES)
+    _sh(project, "git", "commit", "-qam", "writes")
+    tree, up, main = tmp_path / "tree", tmp_path / "up", tmp_path / "gate_main.py"
+    _sh(project, "git", "worktree", "add", "-q", "--detach", str(tree))
+    main.write_text(GATE)
+    monkeypatch.delenv(gate.CLEAN_FLAG, raising=False)
+    monkeypatch.setenv("UP", str(up))
+    cancel, codes = threading.Event(), []
+    cmd = [*UV, sys.executable, str(main)]
+    with open(tmp_path / "log", "w") as log:
+        run = threading.Thread(
+            target=lambda: codes.append(workflow.bounded_run(cmd, 280, cancel=cancel, cwd=tree, stdout=log, stderr=log))
+        )
+        run.start()
+        try:
+            _until(lambda: up.exists() and up.read_text(), START_S, (tmp_path / "log").read_text)
+        finally:
+            cancel.set()
+            run.join(60)
+        assert codes == [None] and not _runs(int(up.read_text()))
+        removed = subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=project, check=False)
+    assert removed.returncode == 0 and not tree.exists()
+
+
 @pytest.mark.parametrize("state", ["waiting", "running"])
 def test_a_check_stops_itself_when_head_moves(project, started, state):
     if state == "waiting":
@@ -219,6 +259,7 @@ def test_a_head_that_cannot_be_read_stops_nothing(project, tmp_path):
         "x",
     )
     assert unborn() is None
+    assert moved(last=True) == unborn(last=True) == "HEAD could not be read, so no pass can be recorded"
 
 
 ORPHAN = """import sys
@@ -402,6 +443,13 @@ def test_a_bounded_command_keeps_its_exit_code_and_a_signal_ends_all_of_it():
     assert p.wait(GONE_S) == 128 + signal.SIGTERM
     p.communicate()
     _until(lambda: not _alive(below), GONE_S, lambda: f"left: {_alive(below)}")
+
+
+def test_the_bound_holds_when_its_folder_is_removed():
+    """A cleaned /tmp: nobody can say that a gate waits, so the clock runs, and the command does not go on unbounded."""
+    cmd = [BOUNDED, "3", "bash", "-c", 'rm -r "$DEVKIT_WAIT_CLOCK"; exec sleep 300']
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+    assert (done.returncode, done.stderr) == (124, "")
 
 
 def test_a_command_that_ignores_the_end_of_its_time_is_killed():

@@ -452,8 +452,8 @@ def bounded_run(
     **kwargs: object,
 ) -> int | None:
     """Run `cmd` in a session of its own and return its exit code, or None when it outran `timeout_s`: then the whole
-    process group (uv, the gate, its pytest workers) is killed, since killing only `uv` would leave the gate under it
-    holding the machine's gate lock. With `held`, `timeout_s` counts from when that file appears (the gate holds the
+    process group (uv, `dev check`) is ended, and with it the gate and its pytest workers (_kill_group), since killing
+    only `uv` would leave the gate under it holding the machine's gate lock. With `held`, `timeout_s` counts from when that file appears (the gate holds the
     lock, #385) and the time before it is bounded by `wait_s`. An interrupt, SIGTERM or SIGHUP to this process kills
     the group too, since none of them reaches a separate session (in the main thread only, where Python can handle
     signals). Setting `cancel` (from another thread) kills the group the same way within HELD_POLL_S."""
@@ -491,11 +491,21 @@ def _exit_on_signal(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)  # the shell's exit status for a process ended by that signal
 
 
+KILL_AFTER_S = 5.0  # from the TERM to the KILL
+
+
 def _kill_group(proc: subprocess.Popen) -> None:
-    """The gate that `dev check` re-runs has a group of its own and ends itself about a second later (devkit/leash.py)."""
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait()
+    """End the group of `proc` and wait for it. TERM first: a KILL never reaches the gate under `dev check`, which has a
+    group of its own, but at a TERM `dev check` kills that group before it ends (devkit/leash.py, #961). So the gate no
+    longer writes into the worktree the caller removes next."""
+    try:
+        with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=KILL_AFTER_S)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
 
 
 def gate_issue(info: dict, since: str) -> str:

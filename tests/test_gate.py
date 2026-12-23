@@ -895,25 +895,26 @@ def test_waiting_worker_gates_are_served_in_the_order_they_came_with_integrate_f
     assert [p.name for p in (tmp_path / "gate.lock.queue").iterdir()] == ["next"]  # no ticket is left behind
 
 
-def test_a_newcomer_does_not_overtake_a_waiting_gate_that_has_not_woken_up_yet(tmp_path):
+def test_a_newcomer_does_not_overtake_a_waiting_gate_that_has_not_woken_up_yet(tmp_path, monkeypatch):
     """#961: a freed lock went to whichever gate tried first, so a newcomer beat the waiting one that the kernel had
     only just woken. Here that one (a ticket held by the test) stays asleep, with the slot and the old queue free."""
-    path, order = tmp_path / "gate.lock", []
+    monkeypatch.setattr(gate, "PASSING_S", 0.5)
+    path, order, said = tmp_path / "gate.lock", [], threading.Event()
     with contextlib.ExitStack() as asleep:
         ticket = asleep.enter_context(gate._ticket(path))
-        newcomer = threading.Thread(target=lambda: _pass_through(path, order))
+        newcomer = threading.Thread(target=lambda: _pass_through(path, order, said.set))
         newcomer.start()
         deadline = time.monotonic() + 10
         while len(gate._numbers(ticket.parent)) < 2 and time.monotonic() < deadline:
             time.sleep(0.01)
-        time.sleep(0.3)
+        assert said.wait(10)  # it says that it waits although a slot is free: the gate ahead does not pass through
         assert order == []
     newcomer.join(10)
     assert order == ["newcomer"]
 
 
-def _pass_through(path, order):
-    with gate.gate_lock(path):
+def _pass_through(path, order, say):
+    with gate.gate_lock(path, on_wait=say):
         order.append("newcomer")
 
 
@@ -1130,6 +1131,27 @@ def test_a_head_that_moves_in_the_last_stage_records_no_pass_for_the_new_commit(
     out = capsys.readouterr().out
     assert "RESULT: stopped (HEAD moved from " in out and "passed" not in out
     assert not workflow._gate_passed() and not list((state / "gate").glob("*.json"))
+
+
+def test_a_commit_while_the_pass_is_being_recorded_records_nothing(repo, tmp_path, monkeypatch, capsys):
+    """#961 review: HEAD is asked last, after the tree of the record was read, so a commit in between counts."""
+    _worktrees(repo, tmp_path, {"tests/test_one.py": "def test_one():\n    pass\n"})
+    monkeypatch.chdir(repo)
+    paths.root.cache_clear()
+    state = _shared_state(monkeypatch, tmp_path / "common")
+    monkeypatch.setattr(gate, "clean_bytecode", lambda: True)
+    ran, real = [], gate.tree_key
+
+    def tree_key(*args):
+        if ran:  # the stages are over: this reads the tree the pass is recorded for
+            _sh(repo, "git", "commit", "-q", "--allow-empty", "-m", "late")
+        return real(*args)
+
+    monkeypatch.setattr(gate, "tree_key", tree_key)
+    monkeypatch.setattr(gate, "stages", lambda *a: [lambda: ran.append(1) or Ran("stage", checked=1)])
+    assert gate.check({}, use_cache=False) == gate.leash.STOPPED
+    assert "RESULT: stopped (HEAD moved" in capsys.readouterr().out
+    assert not list((state / "gate").glob("*.json"))
 
 
 def test_the_stages_see_neither_the_launcher_nor_the_clock_of_the_command_around_the_gate(repo, tmp_path, monkeypatch):

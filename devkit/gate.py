@@ -683,6 +683,7 @@ def take_lock_role(env: MutableMapping[str, str]) -> dict:
     return role
 
 
+PASSING_S = 2.0  # how long a queued gate waits for one that passes through to a free slot before it says so
 SLOT_POLL_S = 0.2  # with several slots, how often a waiting gate tries them all again
 
 
@@ -797,9 +798,9 @@ def gate_lock(
             waiting = stack.enter_context(contextlib.ExitStack())
             ticket = waiting.enter_context(_ticket(path))
             for taken in itertools.chain(_ahead(ticket), [turn]):
-                if not _try(taken):
-                    if not _any_free(locks):  # else the gate ahead is only passing through to a free slot
-                        say()
+                # with a slot free, the gates ahead may only be passing through to it
+                if not _try(taken) and not (_any_free(locks) and _soon(taken)):
+                    say()
                     fcntl.flock(taken, fcntl.LOCK_EX)
         while True:
             lock = next((f for f in locks if _try(f)), None)
@@ -860,6 +861,14 @@ def _try(f: IO[str]) -> bool:
     except BlockingIOError:
         return False
     return True
+
+
+def _soon(f: IO[str]) -> bool:
+    """_try for PASSING_S: a longer wait is one to tell about."""
+    end = time.monotonic() + PASSING_S
+    while not (got := _try(f)) and time.monotonic() < end:
+        time.sleep(0.05)
+    return got
 
 
 def _any_free(locks: Sequence[IO[str]]) -> bool:
@@ -1057,13 +1066,14 @@ def _check(
     if failed:
         print(f"RESULT: failed ({failed} stage(s), {took:.0f} s)")
         return 1
-    if why := moved():
-        print(f"RESULT: stopped ({why})")
-        return leash.STOPPED
     # The run may have written ignored importable files (a build dir's generated modules), which changes tree_key:
     # the pass is recorded for the tree it started from and the one it left, so `dev pr` and the next gate, which
     # compute the key afterwards, find it (#485). A run that dirtied the tree records only the key it started from.
-    for record in dict.fromkeys(r for r in (before, pass_record(base, full)) if r):
+    records = dict.fromkeys(r for r in (before, pass_record(base, full)) if r)
+    if why := moved(last=True):  # asked after the records' HEAD was read: a commit in between stops the gate too
+        print(f"RESULT: stopped ({why})")
+        return leash.STOPPED
+    for record in records:
         save_pass(record, took, tests)
     print(f"RESULT: passed ({took:.0f} s)")
     return 0
