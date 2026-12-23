@@ -507,7 +507,7 @@ def pytest_cmd(paths: list[str], slow: bool = False, n: int | None = None) -> li
     n = workers() if n is None else n
     cmd = [sys.executable, "-m", "pytest", *paths]
     if n > 1:
-        cmd += ["-n", str(n)]
+        cmd += ["-n", str(n), "-p", "devkit.slowfirst"]
     if not slow:
         cmd += ["-m", "not slow and not live"]
     if timeout := config.get().test_timeout_s:  # a hung test fails with pytest-timeout's message, not a hung gate
