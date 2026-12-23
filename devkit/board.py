@@ -24,9 +24,10 @@ GraphQL (addBlockedBy, addSubIssue), across repositories too. They are the one s
 links; its sections still count, and `board sync` backfills them as native links, then renders the body. A blocked-by
 link that would close a cycle is refused with the cycle's path. `Refs` stays plain mentions (relates-to).
 
-The code lives in one module per responsibility (#625): board_gh (the `gh` calls, retries and rechecks), board_issue
-(the issue model and body schema), board_related (BM25 for `board new`), board_state (fetch, claims, sync, ranking),
-board_lint and board_brief. This module re-exports their names for callers. The parts call each other through the
+The code lives in one module per responsibility (#625): board_gh (the `gh` calls, retries and rechecks), board_rest
+(the same calls over REST, once the GraphQL quota is used up), board_issue (the issue model and body schema),
+board_related (BM25 for `board new`), board_state (fetch, claims, sync, ranking), board_lint and board_brief. This
+module re-exports their names for callers. The parts call each other through the
 defining module (`board_gh.gh(...)`), so a test patches the defining module (`setattr(board_gh, "gh", f)`) and the
 patch reaches every part. The functions tests replace (GitHub and the board's I/O) are re-exported late-bound
 (`late`), so callers of `board.gh` outside the parts see that patch too. A patch of a name here reaches nothing:
