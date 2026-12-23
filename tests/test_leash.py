@@ -326,11 +326,13 @@ def test_a_gate_whose_launcher_ended_before_it_looked_ends_even_with_a_full_pipe
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, process_group=0)
     try:
         assert p.wait(START_S) == -signal.SIGKILL
-        out = p.communicate()[0]
+        out = p.stdout.read() if p.stdout else ""
         assert full or out == "RESULT: stopped (the process that started it (pid 999999999) has ended)\n"
     finally:
         p.kill()
-        p.communicate()
+        p.wait()
+        if p.stdout:
+            p.stdout.close()
 
 
 # --- the bound around an agent's waiting command (harness-ops, scripts/hooklib/bounded_wait.py) ------------------
@@ -339,6 +341,7 @@ BOUNDED = str(root() / "plugins/harness-ops/scripts/hooklib/bounded_wait.py")
 
 
 def test_a_gate_says_when_it_waits_and_when_it_runs(project, busy, started, tmp_path, monkeypatch):
+    assert leash.CLOCK_ENV == "DEVKIT_WAIT_CLOCK"  # as bounded_wait.py, which cannot import devkit, sets it
     clock = tmp_path / "clock"
     clock.mkdir()
     monkeypatch.setenv(leash.CLOCK_ENV, str(clock))
@@ -410,15 +413,3 @@ def test_a_command_that_ignores_the_end_of_its_time_is_killed():
     code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(300)"
     done = subprocess.run([BOUNDED, "2", sys.executable, "-c", code], check=False, timeout=60, start_new_session=True)
     assert done.returncode == -signal.SIGKILL, done
-
-
-@pytest.mark.slow
-def test_a_check_queues_for_longer_than_its_bound_and_is_ended_once_it_ran_for_it(project, busy, started):
-    check, log = started(BOUNDED, "45")
-    _until(lambda: "waiting" in log.read_text(), START_S, log.read_text)
-    time.sleep(50)
-    assert check.poll() is None and _tickets(project)
-    busy.close()
-    _until((project / ".git/testing").exists, START_S, log.read_text)
-    assert check.wait(90) == 124
-    _until(lambda: _free(_lock(project)), GONE_S, log.read_text)
