@@ -86,6 +86,7 @@ def world(tmp_path, monkeypatch):
     commit(clone, {**release_files("0.1.18"), "CHANGELOG.md": changelog("0.1.18")}, "chore(release): v0.1.18")
     sh(clone, "git", "push", "-q", "origin", "main")
     gh = FakeGitHub(origin, clone)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))  # no quota this machine remembers as used up (#572)
     monkeypatch.setattr(board.subprocess, "run", gh.run)
     monkeypatch.setattr(paths, "root", lambda: clone)
     monkeypatch.setattr(board_gh, "GH_SLEEP", lambda s: None)

@@ -240,13 +240,14 @@ def test_citecheck_github_403_rate_limit_waits_for_its_reset(cite, monkeypatch):
 
 
 @pytest.fixture
-def ghrun(monkeypatch):
+def ghrun(monkeypatch, tmp_path):
     outs: list[subprocess.CompletedProcess] = []
     slept: list[float] = []
 
     def run(argv, **kw):
         return outs.pop(0) if len(outs) > 1 else outs[0]
 
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))  # no quota this machine remembers as used up (#572)
     monkeypatch.setattr(board.subprocess, "run", run)
     monkeypatch.setattr(paths, "root", lambda: Path("."))
     monkeypatch.setattr(board_gh, "GH_SLEEP", slept.append)
