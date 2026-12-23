@@ -159,14 +159,14 @@ def test_a_running_check_whose_uv_is_ended_leaves_no_process_and_no_slot(project
     _until(lambda: not _alive(below) and _free(_lock(project)), GONE_S, lambda: f"left: {_alive(below)}")
 
 
-def test_the_gate_ends_with_the_dev_check_that_reran_it(project, busy, started):
+def test_the_gate_and_its_tests_end_with_the_dev_check_that_reran_it(project, started):
     """No uv: `dev check` itself is killed, and the gate under it is the only one left to notice."""
     outer, log = started()
-    _until(lambda: _tickets(project) and "waiting" in log.read_text(), START_S, log.read_text)
+    _until((project / ".git/testing").exists, START_S, log.read_text)
     below = _below(outer)
-    assert below
+    assert len(below) >= 2  # the gate and its pytest
     outer.kill()
-    _until(lambda: not _alive(below) and not _tickets(project), GONE_S, lambda: f"left: {_alive(below)}")
+    _until(lambda: not _alive(below) and _free(_lock(project)), GONE_S, lambda: f"left: {_alive(below)}")
     assert "RESULT: stopped (the process that started it" in log.read_text()
 
 
