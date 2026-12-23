@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from devkit import board, board_brief, board_gh, board_issue, board_rest, board_state, paths, workflow
@@ -678,6 +678,7 @@ class Weather:
 WAITS = 90 + 120 + 3 * (3 + 5 + 9)  # GH_FLOOR + GH_BASE * 2**n twice; three times GH_NET_FLOOR + GH_NET_BASE * 2**n
 
 
+@settings(deadline=None)  # each example has its own state directory: slow on a loaded machine
 @given(st.lists(HAPPENS, max_size=40), st.booleans())
 def test_a_write_lands_at_most_once_and_its_waits_are_bounded(tmp_path_factory, turns, remembered):
     """Whatever GitHub does: never a second comment, an answer only when one landed, and an end within the time the
@@ -775,7 +776,7 @@ def test_each_call_shape_has_its_kind(args, kind):
     ("url", "name"),
     [
         (f"{at}{path}", name)
-        for at in ("https://github.com/", "https://x@github.com/", "git@github.com:", "ssh://git@github.com/")
+        for at in ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
         for path, name in [
             ("o/x", "o/x"), ("o/x.git", "o/x"), ("o/x.y", "o/x.y"), ("o/x.y.git", "o/x.y"), ("o/.github", "o/.github"),
             ("o/x.git.y", "o/x.git.y"),

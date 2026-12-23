@@ -8,6 +8,7 @@ import ast
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -191,7 +192,7 @@ class GitHub:
     def __init__(self) -> None:
         self.lists, self.ones = lists(), dict(ONES)
         self.reads: list[str] = []
-        self.writes: list[tuple[str, str, dict | None]] = []
+        self.writes: list[tuple[str, str, Any]] = []  # (method, path, body)
         self.missing: set[str] = set()  # DELETE paths that are gone already
 
     def __call__(self, *args: str, input: str | None = None) -> str:
@@ -668,11 +669,11 @@ def selected(text: str) -> dict:
     return tree
 
 
-def names(x: object) -> object:
+def names(x: Any) -> dict:
     """The keys of an answer, nested; a list by its rows' keys together."""
     if isinstance(x, dict):
         return {k: names(v) for k, v in x.items()}
-    out: dict = {}
+    out = {}
     for row in x if isinstance(x, list) else []:
         out |= names(row)
     return out
@@ -815,9 +816,9 @@ def call_sites() -> list[tuple[str, tuple[str, str], set[str], str | None]]:
     out = []
     for path in sorted(DEVKIT.glob("*.py")):
         for tree in ast.walk(ast.parse(path.read_text())):
-            items = (
-                tree.args if isinstance(tree, ast.Call) else tree.elts if isinstance(tree, ast.List | ast.Tuple) else []
-            )
+            if not isinstance(tree, ast.Call | ast.List | ast.Tuple):
+                continue
+            items = tree.args if isinstance(tree, ast.Call) else tree.elts
             words = [x.value if isinstance(x, ast.Constant) and isinstance(x.value, str) else None for x in items]
             if len(words) > 2 and words[0] in {"issue", "pr", "label", "repo", "release"} and words[1] in VERBS:
                 flags = {w for w in words if w and re.fullmatch(r"-R|--[a-z-]+", w)}
