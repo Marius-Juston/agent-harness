@@ -2237,6 +2237,7 @@ def test_brief_shows_fix_before_merge_and_feedback_does_not_repeat_it(monkeypatc
         "threads": [],
     }
     monkeypatch.setattr(board_state, "get", lambda n: issue)
+    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: [issue])
     monkeypatch.setattr(board_brief, "in_flight_files", dict)
     monkeypatch.setattr(board_brief, "issue_prs", lambda n: [7])
     monkeypatch.setattr(board_brief, "pr_feedback", lambda n: fb)

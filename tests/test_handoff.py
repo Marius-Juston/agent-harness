@@ -137,5 +137,6 @@ def test_after_integrate_never_raises(tmp_path, monkeypatch):
         raise RuntimeError("gh crashed")
 
     monkeypatch.setattr(board_state, "fetch", boom)
+    monkeypatch.setattr(board_state, "closed_numbers", boom)
     assert handoff.after_integrate() == "handoff not refreshed: gh crashed"
     assert (tmp_path / "docs/HANDOFF.md").read_text() == OLD

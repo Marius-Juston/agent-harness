@@ -75,6 +75,7 @@ def test_reason_names_inheritance_and_what_it_opens():
 def test_next_prints_a_reason_per_line(monkeypatch):
     issues = [mk(1), mk(2, status="blocked", blockers=[1]), mk(3)]
     monkeypatch.setattr(board_state, "fetch", lambda *a, **k: issues)
+    monkeypatch.setattr(board_state, "closed_numbers", set)
     monkeypatch.setattr(board_state, "resolved", lambda issues, closed=None: set())
     lines = board.next_items(None, 5).splitlines()
     assert len(lines) == 2

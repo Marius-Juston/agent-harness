@@ -232,7 +232,7 @@ def test_gate_stage_is_offline_tolerant(monkeypatch):
     def offline(*a, **k):
         raise board.BoardError("gh issue list: error connecting to api.github.com")
 
-    monkeypatch.setattr(board_state, "fetch", offline)
+    monkeypatch.setattr(board_gh, "gh", offline)  # the open issues, the closed ones and the merged PRs
     ran = board.check_board()
     assert ran.ok and ran.checked == 0 and "not read" in ran.warnings[0]
     monkeypatch.setattr(board_state, "fetch", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("gh")))

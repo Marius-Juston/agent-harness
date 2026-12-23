@@ -1326,6 +1326,7 @@ def _fenced(out: str) -> tuple[str, list[list[str]]]:
 
 
 def _brief(monkeypatch, body, comments, token=None):
+    monkeypatch.setattr(board_state, "fetch", lambda *a, **k: [])
     monkeypatch.setattr(board_brief, "in_flight_files", dict)
     monkeypatch.setattr(board_brief, "issue_prs", lambda n: [])
     issue = mk(56, ["status:ready"], body, comments)
