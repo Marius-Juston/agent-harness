@@ -771,9 +771,10 @@ def gate_lock(
 ) -> Generator[None]:
     """At most `slots` gates per machine (effective_slots: more when slot files on disk show more), one per lock file
     of slot_paths (#461). Opened with "a+" (never truncating) so a waiting gate does not erase a holder's pid.
-    Worker gates are served first come, first served (_Ticket, #961): only the first in the queue tries the slots, and
+    Worker gates are served first come, first served (_ticket, #961): only the first in the queue tries the slots, and
     waits for one (blocking on the one lock file, else trying all every SLOT_POLL_S). It holds `<path>.wait` too, the
-    unordered queue of devkit up to v0.1.27, so a worktree still on that competes with one gate, not with all. flock grants a lock in no fixed order, so a priority gate
+    unordered queue of devkit up to v0.1.27, so a worktree still on that competes with one gate, not with all.
+    flock grants a lock in no fixed order, so a priority gate
     (integrate's) skips that queue and holds a shared lock on `<path>.priority` while it waits, and a worker gate that
     gets a slot meanwhile hands it back and waits until no priority gate does (#385): integrate takes the next free
     slot. By design, worker gates starve while integrate gates arrive back to back: a merge outranks a check.
@@ -813,9 +814,7 @@ def gate_lock(
             fcntl.flock(queue, fcntl.LOCK_UN)
         if turn:
             waiting.close()  # the next queued worker gate's turn
-        fcntl.flock(
-            turn or queue, fcntl.LOCK_UN
-        )  # likewise for a gate on an older devkit; or no longer a priority waiter
+        fcntl.flock(turn or queue, fcntl.LOCK_UN)  # an older devkit's turn; or no longer a priority waiter
         lock.seek(0)
         lock.truncate()
         lock.write(f"{os.getpid()} {root()}\n")
