@@ -232,7 +232,7 @@ def gh(*args: str, input: str | None = None, timeout: float | None = None) -> st
 
 def repo() -> str:
     url = paths.git("remote", "get-url", "origin", check=False)
-    m = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", url)
+    m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
     if not m:
         raise BoardError("no GitHub origin remote: run `uv run dev setup` (or `gh repo create`) first")
     return m.group(1)

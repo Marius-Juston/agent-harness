@@ -317,6 +317,29 @@ def test_each_call_shape_has_its_kind(args, kind):
     assert board.gh_kind(args) == kind
 
 
+@pytest.mark.parametrize(
+    ("url", "name"),
+    [
+        (f"{at}{path}", name)
+        for at in ("https://github.com/", "https://x@github.com/", "git@github.com:", "ssh://git@github.com/")
+        for path, name in [
+            ("o/x", "o/x"), ("o/x.git", "o/x"), ("o/x.y", "o/x.y"), ("o/x.y.git", "o/x.y"), ("o/.github", "o/.github"),
+            ("o/x.git.y", "o/x.git.y"),
+        ]
+    ],
+)  # fmt: skip
+def test_a_repository_name_may_hold_dots(monkeypatch, url, name):
+    monkeypatch.setattr(paths, "git", lambda *a, **k: url)
+    assert board_gh.repo() == name
+
+
+@pytest.mark.parametrize("url", ["", "https://gitlab.com/o/x.git", "https://github.com/o", "git@github.com:o/x/y.git"])
+def test_a_remote_that_is_no_github_repository_is_refused(monkeypatch, url):
+    monkeypatch.setattr(paths, "git", lambda *a, **k: url)
+    with pytest.raises(board.BoardError, match="no GitHub origin remote"):
+        board_gh.repo()
+
+
 KNOWN = {*board.GH_READS, *board.GH_IDEMPOTENT}
 
 
