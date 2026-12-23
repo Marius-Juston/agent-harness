@@ -16,7 +16,7 @@ from devkit import gate, leash
 from devkit.paths import root
 
 GONE_S = 10  # the issue's bound: launcher ended -> no process left, lock free
-START_S = 60  # a cold start on a loaded machine
+START_S = 150  # a cold start on a loaded machine: 15 s at a load of 500 on 256 cores
 
 
 def _sh(cwd, *args):
@@ -228,11 +228,29 @@ def test_a_parent_that_ended_before_the_leash_began_is_noticed():
     assert "pid 999999999" in (leash.parent_ended(999999999)() or "")
 
 
+@pytest.mark.parametrize("listed", [True, False])
+def test_below_finds_children_of_children_with_and_without_linuxs_lists(monkeypatch, listed):
+    """Without the lists (macOS) psutil finds the same processes."""
+    p = subprocess.Popen(["bash", "-c", "bash -c 'sleep 300 & echo up; wait' & wait"], stdout=subprocess.PIPE)
+    try:
+        assert p.stdout and p.stdout.readline() == b"up\n"
+        if not listed:
+            monkeypatch.setattr(leash.Path, "glob", lambda self, pattern: iter(()))
+        found = leash.below(psutil.Process(p.pid))
+        _until(lambda: sorted(q.name() for q in found) == ["bash", "sleep"], GONE_S, lambda: str(found))
+        assert found == set(psutil.Process(p.pid).children(recursive=True))
+    finally:
+        monkeypatch.undo()
+        for q in [*leash.below(psutil.Process(p.pid)), p]:
+            q.kill()
+        p.communicate()
+
+
 def test_the_leash_puts_the_signal_handlers_back_and_leaves_an_ignored_sighup():
     before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)
     try:
         signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as under nohup
-        with leash.leash():
+        with leash.leash(lambda: None):
             assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
             assert signal.getsignal(signal.SIGTERM) != before[0]
         assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN and signal.getsignal(signal.SIGTERM) == before[0]
@@ -288,9 +306,9 @@ def test_a_pipe_nobody_reads_does_not_keep_the_check_alive():
         p.communicate()
 
 
-# --- the bound around an agent's waiting command (plugins/harness-ops/scripts/bounded_wait.py) ------------------
+# --- the bound around an agent's waiting command (harness-ops, scripts/hooklib/bounded_wait.py) ------------------
 
-BOUNDED = str(root() / "plugins/harness-ops/scripts/bounded_wait.py")
+BOUNDED = str(root() / "plugins/harness-ops/scripts/hooklib/bounded_wait.py")
 
 
 def test_a_gate_says_when_it_waits_and_when_it_runs(project, busy, started, tmp_path, monkeypatch):
@@ -364,11 +382,11 @@ def test_a_command_that_ignores_the_end_of_its_time_is_killed():
 
 @pytest.mark.slow
 def test_a_check_queues_for_longer_than_its_bound_and_is_ended_once_it_ran_for_it(project, busy, started):
-    check, log = started(BOUNDED, "15")
+    check, log = started(BOUNDED, "45")
     _until(lambda: "waiting" in log.read_text(), START_S, log.read_text)
-    time.sleep(20)
+    time.sleep(50)
     assert check.poll() is None and _tickets(project)
     busy.close()
     _until((project / ".git/testing").exists, START_S, log.read_text)
-    assert check.wait(40) == 124
+    assert check.wait(90) == 124
     _until(lambda: _free(_lock(project)), GONE_S, log.read_text)

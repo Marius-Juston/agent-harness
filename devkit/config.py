@@ -110,6 +110,7 @@ class Config:
     background_nice: int = 10
     # #381: the bound the guard_bash hook puts on an agent's Bash command that waits without one (an until/while poll
     # loop, `tail -f`, `watch`, `wait`, `gh run watch`, ...): it runs as `timeout <wait_bound_s> bash -c '<command>'`.
+    # A command that runs a gate gets the plugin's bounded_wait.py instead: time in the gate queue does not count (#961).
     # The hook reads this key itself (it cannot import devkit); 0 turns the rewrite off.
     wait_bound_s: int = 3600
     # `dev integrate --local-ci` (#76): a required check that has not queued after this long means Actions cannot run.

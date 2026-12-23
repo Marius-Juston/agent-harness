@@ -117,6 +117,14 @@ def test_every_python_hook_has_a_sample_payload():
     assert {p.name for p in (PLUGIN / "scripts").glob("*.py")} == set(HOOK_PAYLOADS)
 
 
+def test_the_bound_on_a_waiting_command_runs_under_the_minimum_python(min_python):
+    runner = str(PLUGIN / "scripts/hooklib/bounded_wait.py")
+    done = subprocess.run(
+        [min_python, runner, "60", "bash", "-c", "exit 7"], capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 7, done.stderr
+
+
 def test_the_stated_minimum_python_agrees_with_dev_doctor():
     assert MIN_PYTHON == setup.HOOK_PYTHON
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`bounded_wait.py <seconds> <command> ...`: `timeout`, with a clock that stands while a gate of the command queues.
 
-guard_bash puts it before a command that can wait forever and runs `dev check` (hooklib/waits.py). With plain
+guard_bash puts it before a command that can wait forever and runs `dev check` (waits.py). With plain
 `timeout`, a check that waited an hour for a gate slot was ended and began again at the back of the queue (#961).
 The gate says what it does by locks in the folder CLOCK_ENV names (devkit/leash.py): the clock stands only while one
 gate waits and none runs, so a gate that hangs is still ended. Like `timeout`, it leads a process group of its own,

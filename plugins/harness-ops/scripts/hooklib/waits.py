@@ -15,7 +15,7 @@ WAIT_HINT = re.compile(r"\b(?:while|until|tail|watch|sleep|wait|inotifywait|floc
 WAIT_BOUND = 3600  # [tool.devkit] wait_bound_s; devkit/config.py documents it
 BOUND_KEY = re.compile(r"(?m)^\s*wait_bound_s\s*=\s*(\d+)")
 GATES = {"check", "integrate"}  # the `dev` commands whose gate can queue for longer than the bound
-BOUNDED_WAIT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bounded_wait.py")
+BOUNDED_WAIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bounded_wait.py")
 FOLLOWERS = {"docker", "podman", "kubectl", "oc", "nerdctl"}  # `<tool> [compose] logs -f`
 STARTERS = {"nohup", "nice", "ionice", "setsid", "stdbuf", "exec", "command", "builtin", "time", "sudo", "doas", "env"}
 SLEEP_ARG = re.compile(r"^(\d+(?:\.\d*)?|\.\d+)([smhd]?)$")
