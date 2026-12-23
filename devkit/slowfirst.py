@@ -1,6 +1,6 @@
 """Pytest plugin of the gate's parallel runs (gate.pytest_cmd): the slowest tests start first, and idle workers steal.
 
-xdist's default mode hands out chunks in file order, so a slow test late in the order starts when the other workers
+xdist's default mode hands out chunks in the collected order, so a slow test late in it starts when the other workers
 are about to run dry (docs/research/gate-speed.md, section 6). The gate's history holds what each test took:
 the controller reads it once and sends it to every worker, because xdist refuses a run whose workers order the tests
 differently, and another gate may replace the file at any moment. Only the order changes, never what is selected.

@@ -103,16 +103,16 @@ Do these in order. Each keeps "nothing reaches main without passing the full gat
 ## 6. The test stage's own waste: how xdist hands out the tests (#962, 2026-12-23)
 A downstream project's suite has grown to about 6,800 tests with a few that take minutes, so §3's "no test is slow" no longer holds everywhere. VERIFIED from its last 50 recorded gate runs with 16 workers on a machine at load 400-600: the median test stage took 617 s, while the summed test time divided by 16 was 487 s.
 - **Start-up and exit are small.** With the bytecode cache filled, the workers of that suite started their first test after 16 s, and the processes took 6.5 s to end. With an empty cache it was 39-41 s, but the gate's own selection fingerprint starts with the stages before the tests and has filled the cache by then in most runs (those stages took 33-124 s, median 62 s).
-- **The rest is the end of the run.** `pytest_cmd` passed only `-n`, so xdist used `load`, which hands out chunks in file order. A slow test late in the order starts late, quick tests wait behind it in the same worker's queue, and the other workers run dry.
+- **The rest is the end of the run.** `pytest_cmd` passed only `-n`, so xdist used `load`, which hands out chunks in the collected order. pytest-randomly shuffles that order and nothing in it knows durations, so in most runs some slow test starts late, quick tests wait behind it in the same worker's queue, and the other workers run dry.
 - **What xdist offers (SOURCED).** Its `worksteal` mode "should handle tests with significantly differing duration better, and, at the same time, it should provide similar or better reuse of fixtures" ([pytest-xdist: distribution modes](https://pytest-xdist.readthedocs.io/en/stable/distribution.html)). It does not know durations, so a slow test at the end of a block can still start last.
-- *Design:* `devkit/slowfirst.py`, a pytest plugin that `pytest_cmd` loads for parallel runs. It selects `worksteal` unless the project chose a mode, takes each test's median time over the last 10 recorded runs, and gives each slow test, slowest first, to the worker with the least slow work so far. Quick tests keep their order and fill the blocks up. The controller sends the times to the workers, since xdist aborts when workers order the tests differently. Only the order changes: the same tests run under the same limits.
-- **Replay** (VERIFIED, [replay_slowfirst.py](_scratch/gate-speed/scripts/replay_slowfirst.py)): three recorded runs, each test a sleep of a tenth of its recorded time, on 16 real xdist workers, times scaled back. Per-test overhead is scaled up tenfold with them, so both columns are somewhat too long.
+- *Design:* `devkit/slowfirst.py`, a pytest plugin that `pytest_cmd` loads for parallel runs. It selects `worksteal` unless the project chose a mode, takes each test's median time over the last 10 recorded runs, and gives each slow test, slowest first, to the worker with the least slow work so far. Quick tests keep the order they had (shuffled, with pytest-randomly) and fill the blocks up. The controller sends the times to the workers, since xdist aborts when workers order the tests differently. Only the order changes: the same tests run under the same limits.
+- **Replay** (VERIFIED, [replay_slowfirst.py](_scratch/gate-speed/scripts/replay_slowfirst.py)): three recorded runs, each test a sleep of a tenth of its recorded time, on 16 real xdist workers, both modes with the same shuffle, times scaled back. The overhead per test is scaled up tenfold with them, so every time is too long; the last two columns compare best.
 
-| recorded run | even share | last test ends, before | after |
-|---|---|---|---|
-| A | 816 s | 1099 s | 915 s |
-| B | 789 s | 1171 s | 919 s |
-| C | 528 s | 748 s | 679 s |
+| recorded run | even share | last test ends, before | after | first to last worker done, before | after |
+|---|---|---|---|---|---|
+| A | 521 s | 906 s | 704 s | 307 s | 11 s |
+| B | 529 s | 1208 s | 915 s | 584 s | 6 s |
+| C | 433 s | 791 s | 735 s | 101 s | 9 s |
 
 - *Alternatives:* pytest-slow-first (MIT) does the ordering but was last released 2024-01-30 (`reuse check`: HOLD, dormant) and does not deal the slow tests out over workers. pytest-split divides a suite over separate CI jobs, not workers. pytest-order needs an order written by hand.
 - *Limit:* a module fixture that several slow tests share is still built once per worker that runs one of them, as in `load` mode.
