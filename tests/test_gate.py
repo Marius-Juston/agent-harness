@@ -1092,6 +1092,50 @@ def test_the_gate_prints_each_stages_seconds_and_the_ten_slowest_tests_and_recor
     assert run["stages"] == {"ruff lint": 1.5, "tests": 1.5, "lock": 1.5}
 
 
+def test_a_head_that_moves_in_the_last_stage_records_no_pass_for_the_new_commit(repo, tmp_path, monkeypatch, capsys):
+    """#961: the pass is recorded for the tree HEAD names at the end too, which the stages before the commit never saw."""
+    _worktrees(repo, tmp_path, {"tests/test_one.py": "def test_one():\n    pass\n"})
+    monkeypatch.chdir(repo)
+    paths.root.cache_clear()
+    state = _shared_state(monkeypatch, tmp_path / "common")
+    monkeypatch.setattr(gate, "clean_bytecode", lambda: True)
+
+    def commit():
+        (repo / "m.py").write_text("X = 2\n")
+        _sh(repo, "git", "commit", "-qam", "during the gate")
+        return Ran("last stage", checked=1)
+
+    monkeypatch.setattr(gate, "stages", lambda *a: [commit])
+    assert gate.check({}) == gate.leash.STOPPED
+    out = capsys.readouterr().out
+    assert "RESULT: stopped (HEAD moved from " in out and "passed" not in out
+    assert not workflow._gate_passed() and not list((state / "gate").glob("*.json"))
+
+
+def test_a_gate_whose_launcher_ended_before_it_looked_stops(repo, tmp_path, monkeypatch, capsys):
+    """#961: the re-run gate gets its launcher's pid, since a parent that is already gone cannot be asked for. Its
+    stages see neither that nor the clock of the command around it."""
+    monkeypatch.chdir(repo)
+    paths.root.cache_clear()
+    _shared_state(monkeypatch, tmp_path / "common")
+    monkeypatch.setattr(gate, "clean_bytecode", lambda: True)
+    monkeypatch.setattr(gate.leash, "POLL_S", 0.5)
+    monkeypatch.setenv(gate.LAUNCHER_ENV, "999999999")
+    monkeypatch.setenv(gate.leash.CLOCK_ENV, str(tmp_path))
+    seen = []
+
+    def slow():
+        seen.append((os.getenv("DEVKIT_GATE_LAUNCHER"), os.getenv("DEVKIT_WAIT_CLOCK")))
+        time.sleep(60)
+        return Ran("slow", checked=1)
+
+    monkeypatch.setattr(gate, "stages", lambda *a: [slow])
+    with pytest.raises(SystemExit) as stopped:
+        gate.check({}, use_cache=False)
+    assert stopped.value.code == gate.leash.STOPPED and seen in ([], [(None, None)])
+    assert "RESULT: stopped (the process that started it (pid 999999999)" in capsys.readouterr().out
+
+
 def test_a_gate_without_a_test_run_records_no_history_and_prints_no_slowest(repo, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(repo)
     state = _shared_state(monkeypatch, tmp_path / "common")
