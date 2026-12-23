@@ -176,13 +176,13 @@ def _recheck(args: tuple[str, ...], input: str | None) -> Callable[[float], str 
             return found[0] + "\n" if found else args
 
         return pr_created
-    if head in (("issue", "close"), ("pr", "close"), ("pr", "merge")) and len(args) > 2:
+    if head == ("pr", "merge") and len(args) > 2:
 
-        def settled(since: float) -> str | tuple[str, ...]:
-            state = json.loads(gh(args[0], "view", args[2], "-R", where, "--json", "state"))["state"].upper()
-            return "" if state == "MERGED" or (state == "CLOSED" and head != ("pr", "merge")) else args
+        def merged(since: float) -> str | tuple[str, ...]:
+            state = json.loads(gh("pr", "view", args[2], "-R", where, "--json", "state"))["state"]
+            return "" if state == "MERGED" else args
 
-        return settled
+        return merged
     return None
 
 
@@ -232,7 +232,7 @@ def _settle(call: _Call, polls: tuple[float, ...]) -> str | None:
         ) from e
     finally:
         _UNTIL.reset(token)
-        call.recheck_s = max(0.0, end - GH_CLOCK())
+        call.recheck_s = end - GH_CLOCK()
     return None
 
 

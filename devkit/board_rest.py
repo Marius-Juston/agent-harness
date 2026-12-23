@@ -61,7 +61,7 @@ def _each(f: Callable[[dict], dict], rows: list[dict]) -> list[dict]:
         try:
             return list(pool.map(f, rows))
         except BaseException:
-            pool.shutdown(wait=False, cancel_futures=True)
+            pool.shutdown(cancel_futures=True)
             raise
 
 

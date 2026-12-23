@@ -494,6 +494,12 @@ WRITES = {
         [("POST", "repos/o/r/issues/7/assignees", {"assignees": ["octo"]})],
         "https://github.com/o/r/issues/7\n",
     ),
+    "an assignee by name": (
+        ("issue", "edit", "7", *R, "--add-assignee", "ann"),
+        None,
+        [("POST", "repos/o/r/issues/7/assignees", {"assignees": ["ann"]})],
+        "https://github.com/o/r/issues/7\n",
+    ),
     "a closed issue": (
         ("issue", "close", "7", *R, "--reason", "not planned"),
         None,
@@ -697,8 +703,9 @@ def test_the_feedback_of_a_pr_without_inline_comments_is_complete(github):
     pr = json.loads(answer(FEEDBACK, None, github))["data"]["repository"]["pullRequest"]
     assert [c["url"].rpartition("-")[2] for c in pr["comments"]["nodes"]] == [str(i) for i in range(10, 60)]
     assert pr["commits"] == {"nodes": [{"commit": {"committedDate": T2}}]}  # the committer's date, not the author's
-    assert [(r["author"]["login"], r["state"]) for r in pr["reviews"]["nodes"]] == [
-        ("ann", "CHANGES_REQUESTED"), ("octo", "COMMENTED"), ("ann", "COMMENTED")]  # fmt: skip
+    assert [(r["author"]["login"], r["state"], r["body"]) for r in pr["reviews"]["nodes"]] == [
+        ("ann", "CHANGES_REQUESTED", "fix it"), ("octo", "COMMENTED", "Verdict: merge, round 1, aaaaaaa"),
+        ("ann", "COMMENTED", "")]  # fmt: skip
     want = selected(board_brief.FEEDBACK_QUERY)["repository"]["pullRequest"]
     assert pr["reviewThreads"] == {"pageInfo": {"hasNextPage": False}, "nodes": []}
     assert names(pr) | {"reviewThreads": 0} == want | {"reviewThreads": 0}
