@@ -52,7 +52,8 @@ for run in map(int, sys.argv[3:]):
             state = top / ".git/devkit"
             state.mkdir()
             (state / gate.HISTORY_FILE).write_text("".join(json.dumps({"tests": t}) + "\n" for t in before))
-            cmd = [*gate.pytest_cmd(["."], n=WORKERS), "-p", "no:randomly", "-q"]
+            # pytest-randomly shuffles the modules first, as in the gate; both modes get the same shuffle
+            cmd = [*gate.pytest_cmd(["."], n=WORKERS), "-q", f"--randomly-seed={run}"]
             if mode == "load":
                 cmd += ["--dist", "load"]
             out = subprocess.run(cmd, cwd=top, capture_output=True, text=True, check=False)

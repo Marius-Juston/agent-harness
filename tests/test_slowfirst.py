@@ -79,7 +79,7 @@ def test_left_out():
 """
 
 
-def run(folder, *args, history=None, ini=""):
+def run(folder, *args, history=None, ini="", shuffle="no:randomly"):
     """The gate's own command on a 40-test project of 4 workers: (its output, per worker the tests in run order)."""
     subprocess.run(["git", "init", "-q", str(folder)], check=True)
     (folder / "pytest.ini").write_text(f"[pytest]\nmarkers =\n    slow: x\n    live: x\n{ini}")
@@ -88,7 +88,7 @@ def run(folder, *args, history=None, ini=""):
         state = folder / ".git/devkit"
         state.mkdir()
         (state / gate.HISTORY_FILE).write_bytes(history)
-    cmd = [*gate.pytest_cmd(["test_s.py"], n=4), "-p", "no:randomly", "-v", *args]
+    cmd = [*gate.pytest_cmd(["test_s.py"], n=4), "-p", shuffle, "-v", *args]
     done = subprocess.run(cmd, cwd=folder, capture_output=True, text=True, check=False)
     ran = [[int(x) for x in f.read_text().split()] for f in sorted((folder / "ran").iterdir())]
     assert sorted(i for w in ran for i in w) == list(range(40)), done.stdout + done.stderr
@@ -101,8 +101,11 @@ def recorded(**seconds):
     return json.dumps({"at": 1, "tests": tests}).encode() + b"\n"
 
 
-def test_a_real_run_starts_the_slowest_recorded_tests_first_one_per_worker(tmp_path):
-    out, ran = run(tmp_path, history=recorded(t39=90.0, t38=80.0, t37=70.0, t20=60.0, t5=0.01))
+@pytest.mark.parametrize("shuffle", ["no:randomly", "no:cacheprovider"])
+def test_a_real_run_starts_the_slowest_recorded_tests_first_one_per_worker(tmp_path, shuffle):
+    history = recorded(t39=90.0, t38=80.0, t37=70.0, t20=60.0, t5=0.01)
+    out, ran = run(tmp_path, history=history, shuffle=shuffle)
+    assert ("--randomly-seed" in out) == (shuffle != "no:randomly")
     assert "WorkStealingScheduling" in out
     assert {w[0] for w in ran} == {39, 38, 37, 20}
 
