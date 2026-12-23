@@ -252,16 +252,11 @@ def test_a_parent_that_ended_before_it_was_watched_is_noticed():
     assert "pid 999999999" in (leash.parent_ended(999999999)() or "")
 
 
-def test_a_process_is_named_without_proc_too(monkeypatch):
+def test_a_process_is_named_without_proc_too(tmp_path):
     """As on macOS: ps names it."""
-
-    def missing(self):
-        raise FileNotFoundError(self)
-
     name = leash._name(os.getpid())
-    monkeypatch.setattr(leash.Path, "read_text", missing)
-    assert name and leash._name(os.getpid()) == name
-    assert leash._name(999999999) == ""
+    assert name and leash._name(os.getpid(), tmp_path) == name
+    assert leash._name(999999999) == leash._name(999999999, tmp_path) == ""
 
 
 RUN = """import os, sys

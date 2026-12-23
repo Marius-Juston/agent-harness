@@ -568,12 +568,14 @@ def test_check_reruns_itself_under_a_fresh_per_run_bytecode_prefix(monkeypatch):
     monkeypatch.delenv(gate.CLEAN_FLAG, raising=False)
     seen = {}
 
-    def run(cmd, env, **kw):
+    def popen(cmd, env=None, **kw):
+        if cmd[0] == "git":  # root() and friends
+            return REAL_POPEN(cmd, env=env, **kw)
         seen.update(cmd=cmd, prefix=env["PYTHONPYCACHEPREFIX"], flag=env[gate.CLEAN_FLAG])
         seen["existed"] = Path(env["PYTHONPYCACHEPREFIX"]).is_dir() and not any(Path(seen["prefix"]).iterdir())
-        return 3
+        return FinishedGate(3)
 
-    monkeypatch.setattr(gate.leash, "run", run)
+    monkeypatch.setattr(gate.leash.subprocess, "Popen", popen)
     assert gate.check({}) == 3
     assert "from devkit.cli import main" in " ".join(seen["cmd"])
     assert seen["prefix"] == seen["flag"] and seen["existed"]  # a fresh, empty dir ...

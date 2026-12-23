@@ -40,10 +40,10 @@ def launcher_ended() -> Ended:
     return ended if _name(os.getppid()) == "uv" else lambda: None
 
 
-def _name(pid: int) -> str:
+def _name(pid: int, procfs: Path = Path("/proc")) -> str:
     """What the process `pid` is called, or nothing when nobody can say."""
     with contextlib.suppress(OSError):
-        return Path(f"/proc/{pid}/comm").read_text().strip()
+        return (procfs / str(pid) / "comm").read_text().strip()
     with contextlib.suppress(OSError):  # no /proc: macOS, whose ps prints a path
         out = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, check=False)
         return Path(out.stdout.strip()).name
