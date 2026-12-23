@@ -47,7 +47,7 @@ def _gh_stub(tmp_path_factory) -> tuple[Path, Path]:
 
 @pytest.fixture(autouse=True)
 def _no_github(request, monkeypatch, _gh_stub):
-    """A test that runs the machine's `gh` fails, even when the code under test swallows the error. Ten tests of the
+    """A test that runs the machine's `gh` fails, even when the code under test swallows the error. Nine tests of the
     default gate read the live board, some with `gh issue list --limit 2000`: every gate spent the account's GraphQL
     quota, and once it was used up every gate failed on correct code. Patch `board_gh.gh` (or put a fake `gh` first
     on PATH). `live` tests and those that take `real_gh` are left alone."""
