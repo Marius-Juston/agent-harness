@@ -246,7 +246,7 @@ def test_below_finds_children_of_children_with_and_without_linuxs_lists(monkeypa
         p.communicate()
 
 
-def test_the_leash_puts_the_signal_handlers_back_and_leaves_an_ignored_sighup():
+def test_the_leash_puts_the_signal_handlers_back_and_leaves_only_an_ignored_sighup():
     before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)
     try:
         signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as under nohup
@@ -254,7 +254,11 @@ def test_the_leash_puts_the_signal_handlers_back_and_leaves_an_ignored_sighup():
             assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
             assert signal.getsignal(signal.SIGTERM) != before[0]
         assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN and signal.getsignal(signal.SIGTERM) == before[0]
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the leash itself stops the block with a TERM
+        with leash.leash(lambda: None):
+            assert signal.getsignal(signal.SIGTERM) != signal.SIG_IGN
     finally:
+        signal.signal(signal.SIGTERM, before[0])
         signal.signal(signal.SIGHUP, before[1])
 
 

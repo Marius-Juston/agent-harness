@@ -884,7 +884,7 @@ def _queue_up(path, names, order, slots=1, priority=()):
 
 @pytest.mark.parametrize("slots", [1, 3])
 def test_waiting_worker_gates_are_served_in_the_order_they_came_with_integrate_first(tmp_path, slots):
-    """#961: worker gates queued on a plain flock, which serves them in no fixed order. integrate's gate, last to come,
+    """#961: worker gates queued on a plain flock, which promises no order. integrate's gate, last to come,
     still goes ahead of them all (#385)."""
     path = tmp_path / "gate.lock"
     busy = [_hold(p) for p in gate.slot_paths(path, slots)]
@@ -895,6 +895,28 @@ def test_waiting_worker_gates_are_served_in_the_order_they_came_with_integrate_f
         t.join(20)
     assert order == ["integrate", *names]
     assert [p.name for p in (tmp_path / "gate.lock.queue").iterdir()] == ["next"]  # no ticket is left behind
+
+
+def test_a_newcomer_does_not_overtake_a_waiting_gate_that_has_not_woken_up_yet(tmp_path):
+    """#961: a freed lock went to whichever gate tried first, so a newcomer beat the waiting one that the kernel had
+    only just woken. Here that one (a ticket held by the test) stays asleep, with the slot and the old queue free."""
+    path, order = tmp_path / "gate.lock", []
+    with contextlib.ExitStack() as asleep:
+        ticket = asleep.enter_context(gate._ticket(path))
+        newcomer = threading.Thread(target=lambda: _pass_through(path, order))
+        newcomer.start()
+        deadline = time.monotonic() + 10
+        while len(gate._numbers(ticket.parent)) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.3)
+        assert order == []
+    newcomer.join(10)
+    assert order == ["newcomer"]
+
+
+def _pass_through(path, order):
+    with gate.gate_lock(path):
+        order.append("newcomer")
 
 
 def test_a_killed_waiting_gate_gives_back_its_place_and_the_gates_behind_it_keep_theirs(tmp_path):
