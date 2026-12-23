@@ -138,6 +138,11 @@ open); of several labels, the highest priority and the furthest status are kept;
   lock and sizes its test workers to free memory. Researchers and reviewers run no tests and start at once.
 - **Quota.** `uv run dev usage-poll` (detached) records the weekly usage percent, and the spawn hook refuses new
   agents at `[tool.devkit] quota_cap`. At the cap, commit, push the branch and hand off; do not start new work.
+- **GitHub's quota.** `gh issue`, `gh pr` and `gh api graphql` spend GraphQL points: 5,000 an hour per GitHub user,
+  shared by every session on the account. When GitHub refuses a call for it, devkit asks over REST, a budget of its
+  own, and remembers the reset for every process of the machine, so `orient`, `board`, `dev pr` and `integrate` go on.
+  Two things wait for the reset, and say when it is: a PR with review threads (REST cannot tell a resolved one) and
+  `agent-stats`. REST costs more calls (about 100 for 313 open issues), so it is never the first choice.
 - **Concurrency.** `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` bounds spawns. It is per machine: the template renders it
   once as 24 in the gitignored `settings.local.json` under `.claude/` (`env`), which `copier update` never touches;
   change it there. Its `env` beats the shell, so a shell value applies only once you remove it from that file. Never

@@ -85,8 +85,8 @@ count and its source, and agents are denied setting it.
 devkit keeps no state outside these places, all plain files owned by you:
 - `<repository>/.git/devkit/`: per-repository caches, logs and locks (never committed); deleting the repository
   deletes it.
-- `${XDG_STATE_HOME:-~/.local/state}/devkit/`: the rate limits `dev lit` shares across repositories, since an API
-  counts a key or an IP, not a repository.
+- `${XDG_STATE_HOME:-~/.local/state}/devkit/`: the rate limits `dev lit` shares across repositories and the reset of a
+  used-up GitHub quota, since an API counts a key, a user or an IP, not a repository.
 - `~/.config/api-keys.env`: your research API keys, if you stored them.
 - `~/<project>-claude-memory.tgz`: only if you ran `scripts/claude-memory.sh export` without naming a file.
 
