@@ -127,9 +127,10 @@ def _say(reason: str) -> None:
 
 @contextlib.contextmanager
 def leash(ended: Ended, seldom: Ended = lambda: None) -> Generator[None]:
-    """Run the block until it is done or `ended` (`seldom`: asked every SELDOM polls) gives a reason to stop. Then, and on SIGTERM and SIGHUP, kill
-    every process below this one and leave the block with SystemExit, so its locks and temporary files go. In the main
-    thread only, where Python can handle signals; elsewhere the block runs without a leash."""
+    """Run the block until it is done or `ended`, or `seldom` (asked every SELDOM polls), gives a reason to stop. Then,
+    and on SIGTERM and SIGHUP, kill every process below this one and leave the block with SystemExit, so its locks and
+    temporary files go. In the main thread only, where Python can handle signals; elsewhere the block runs without a
+    leash."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
