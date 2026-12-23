@@ -942,7 +942,7 @@ def _floors() -> dict:
 
 
 CLEAN_FLAG = "DEVKIT_GATE_PYCACHE"
-LAUNCHER_ENV = "DEVKIT_GATE_LAUNCHER"  # the pid of the `dev check` that re-runs the gate: the gate ends with it (#961)
+LAUNCHER_ENV = "DEVKIT_GATE_LAUNCHER"  # the pid of the `dev check` that re-ran the gate in a group of its own (#961)
 # Variables that point Python or pytest away from the project's .venv. A sourced ROS sets PYTHONPATH to its own
 # site-packages, which come before the venv's, so pytest loads their entry-point plugins and fails before a test runs.
 # PYTHONOPTIMIZE strips the asserts of the code under test, PYTHONWARNINGS changes the warning filters (#376).
@@ -992,11 +992,10 @@ def check(
             _say_dropped(dropped)
             env[LAUNCHER_ENV] = str(os.getpid())
             cmd = [sys.executable, "-c", "from devkit.cli import main; main()", *sys.argv[1:]]
-            with leash.leash(leash.launcher_ended()):
-                return subprocess.run(cmd, cwd=root(), env=env, check=False).returncode
+            return leash.run(cmd, cwd=root(), env=env)
     launcher = os.environ.pop(LAUNCHER_ENV, "")
     moved = leash.head_moved(root())
-    with leash.leash(leash.parent_ended(int(launcher) if launcher.isdecimal() else None), moved):
+    with leash.watched(int(launcher), moved) if launcher else contextlib.nullcontext():
         return _check(commands, help_rows, full, use_cache, parser, moved)
 
 

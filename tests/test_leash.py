@@ -1,15 +1,15 @@
 """A gate ends with its launcher or when HEAD moves (#961), and leaves no process and no lock behind."""
 
+import contextlib
 import fcntl
 import os
 import shutil
 import signal
 import subprocess
 import sys
-import threading
 import time
+from types import SimpleNamespace
 
-import psutil
 import pytest
 
 from devkit import gate, leash
@@ -46,14 +46,13 @@ def project(tmp_path):
 
 # `dev check` with one stage, a pytest run: the gate, its re-run, its lock and its processes are the real ones. The
 # re-run interpreter is sent back to this file, so that it has the same stage.
-GATE = """import subprocess
-import sys
+GATE = """import sys
 
-from devkit import cli, gate
+from devkit import cli, gate, leash
 
-real = subprocess.run
+real = leash.run
 gate.stages = lambda *a: [lambda: gate._run("tests", [sys.executable, "-m", "pytest", "-q", "tests"])]
-gate.subprocess.run = lambda cmd, **kw: real([sys.executable, __file__] if cmd[1:2] == ["-c"] else cmd, **kw)
+leash.run = lambda cmd, **kw: real([sys.executable, __file__], **kw)
 sys.argv = ["dev", "check", "--no-cache"]
 cli.main()
 """
@@ -76,8 +75,22 @@ def _until(what, seconds, why):
     return got
 
 
-def _alive(processes):
-    return [p for p in processes if p.is_running() and p.status() != psutil.STATUS_ZOMBIE]
+def _below(p):
+    """The pids of the session `p` leads (started with start_new_session), without its own."""
+    out = subprocess.run(["pgrep", "-s", str(p.pid)], capture_output=True, text=True, check=False).stdout
+    return [pid for pid in map(int, out.split()) if pid != p.pid]
+
+
+def _alive(pids):
+    return [pid for pid in pids if _runs(pid)]
+
+
+def _runs(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def _lock(project):
@@ -95,8 +108,10 @@ def _free(path):
 
 
 @pytest.fixture
-def started(project, tmp_path):
-    """Start gates; whatever happens, nothing of them outlives the test."""
+def started(project, tmp_path, monkeypatch):
+    """Start gates; whatever happens, nothing of them outlives the test. Run by a gate, the test must not hand on that
+    gate's mark of a re-run interpreter."""
+    monkeypatch.delenv(gate.CLEAN_FLAG, raising=False)
     gates = []
 
     def start(*launcher):
@@ -106,16 +121,10 @@ def started(project, tmp_path):
 
     yield start
     for g in gates:
-        for p in [p for p in psutil.process_iter() if _session(p) == g.pid]:
-            p.kill()
+        for pid in [*_below(g), g.pid]:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
         g.wait(10)
-
-
-def _session(p):
-    try:
-        return os.getsid(p.pid)
-    except OSError:
-        return None
 
 
 @pytest.fixture
@@ -134,8 +143,8 @@ UV = [shutil.which("uv") or "uv", "run", "--no-project"]
 def test_a_waiting_check_whose_uv_is_ended_leaves_no_process_and_no_place(project, busy, started, sig):
     uv, log = started(*UV)
     _until(lambda: _tickets(project) and "waiting" in log.read_text(), START_S, log.read_text)
-    below = psutil.Process(uv.pid).children(recursive=True)
-    assert len(below) >= 2  # `dev check` and the gate it re-runs
+    below = _below(uv)
+    assert len(below) >= 2, log.read_text()  # `dev check` and the gate it re-runs
     uv.send_signal(sig)
     _until(lambda: not _alive(below) and not _tickets(project), GONE_S, lambda: f"left: {_alive(below)}")
 
@@ -144,7 +153,7 @@ def test_a_waiting_check_whose_uv_is_ended_leaves_no_process_and_no_place(projec
 def test_a_running_check_whose_uv_is_ended_leaves_no_process_and_no_slot(project, started, sig):
     uv, log = started(*UV)
     _until((project / ".git/testing").exists, START_S, log.read_text)
-    below = psutil.Process(uv.pid).children(recursive=True)
+    below = _below(uv)
     assert len(below) >= 3 and not _free(_lock(project))  # pytest too
     uv.send_signal(sig)
     _until(lambda: not _alive(below) and _free(_lock(project)), GONE_S, lambda: f"left: {_alive(below)}")
@@ -154,7 +163,7 @@ def test_the_gate_ends_with_the_dev_check_that_reran_it(project, busy, started):
     """No uv: `dev check` itself is killed, and the gate under it is the only one left to notice."""
     outer, log = started()
     _until(lambda: _tickets(project) and "waiting" in log.read_text(), START_S, log.read_text)
-    below = psutil.Process(outer.pid).children(recursive=True)
+    below = _below(outer)
     assert below
     outer.kill()
     _until(lambda: not _alive(below) and not _tickets(project), GONE_S, lambda: f"left: {_alive(below)}")
@@ -173,7 +182,7 @@ def test_a_check_stops_itself_when_head_moves(project, started, state):
             _until(lambda: _tickets(project) and "waiting" in log.read_text(), START_S, log.read_text)
         else:
             _until((project / ".git/testing").exists, START_S, log.read_text)
-        below = psutil.Process(check.pid).children(recursive=True)
+        below = _below(check)
         old = _sh(project, "git", "rev-parse", "HEAD")
         _sh(project, "git", "commit", "-q", "--allow-empty", "-m", "next")
         new = _sh(project, "git", "rev-parse", "HEAD")
@@ -212,99 +221,113 @@ def test_a_head_that_cannot_be_read_stops_nothing(project, tmp_path):
     assert unborn() is None
 
 
-def test_only_uv_is_watched_as_the_launcher(monkeypatch):
+ORPHAN = """import sys
+from devkit import leash
+ended = leash.launcher_ended()
+print("ready", ended(), flush=True)
+sys.stdin.readline()
+print(bool(ended()), flush=True)
+"""
+
+
+@pytest.mark.parametrize(("name", "watched"), [("uv", True), ("sh", False), ("uvicorn", False)])
+def test_only_uv_is_watched_as_the_launcher(tmp_path, name, watched):
     """A shell that started a detached check may end on purpose; uv never does before its command."""
-    for name, watched in (("uv", True), ("bash", False), ("systemd", False), ("uvicorn", False)):
-        monkeypatch.setattr(leash.psutil.Process, "name", lambda self, name=name: name)
-        monkeypatch.setattr(leash.os, "getppid", lambda: os.getpid())
-        ended = leash.launcher_ended()
-        assert ended() is None
-        monkeypatch.setattr(leash.os, "getppid", lambda: 1)
-        assert bool(ended()) is watched, name
+    launcher, shell = tmp_path / name, shutil.which("bash")
+    assert shell
+    launcher.symlink_to(shell)  # a process is called by the name it was started with
+    cmd = [str(launcher), "-c", '"$@" <&0 & wait', name, sys.executable, "-c", ORPHAN]
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert p.stdin and p.stdout and p.stdout.readline() == "ready None\n"
+    p.kill()
+    p.wait()
+    p.stdin.write("\n")
+    p.stdin.close()
+    assert p.stdout.readline() == f"{watched}\n"
+    p.stdout.close()
 
 
-def test_a_parent_that_ended_before_the_leash_began_is_noticed():
+def test_a_parent_that_ended_before_it_was_watched_is_noticed():
     assert leash.parent_ended(os.getppid())() is None
     assert "pid 999999999" in (leash.parent_ended(999999999)() or "")
 
 
-@pytest.mark.parametrize("listed", [True, False])
-def test_below_finds_children_of_children_with_and_without_linuxs_lists(monkeypatch, listed):
-    """Without the lists (macOS) psutil finds the same processes."""
-    p = subprocess.Popen(["bash", "-c", "bash -c 'sleep 300 & echo up; wait' & wait"], stdout=subprocess.PIPE)
-    try:
-        assert p.stdout and p.stdout.readline() == b"up\n"
-        if not listed:
-            monkeypatch.setattr(leash.Path, "glob", lambda self, pattern: iter(()))
-        found = leash.below(psutil.Process(p.pid))
-        _until(lambda: sorted(q.name() for q in found) == ["bash", "sleep"], GONE_S, lambda: str(found))
-        assert found == set(psutil.Process(p.pid).children(recursive=True))
-    finally:
-        monkeypatch.undo()
-        for q in [*leash.below(psutil.Process(p.pid)), p]:
-            q.kill()
-        p.communicate()
+def test_a_process_is_named_without_proc_too(monkeypatch):
+    """As on macOS: ps names it."""
+
+    def missing(self):
+        raise FileNotFoundError(self)
+
+    name = leash._name(os.getpid())
+    monkeypatch.setattr(leash.Path, "read_text", missing)
+    assert name and leash._name(os.getpid()) == name
+    assert leash._name(999999999) == ""
 
 
-def test_the_leash_puts_the_signal_handlers_back_and_leaves_only_an_ignored_sighup():
-    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)
-    try:
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as under nohup
-        with leash.leash(lambda: None):
-            assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
-            assert signal.getsignal(signal.SIGTERM) != before[0]
-        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN and signal.getsignal(signal.SIGTERM) == before[0]
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the leash itself stops the block with a TERM
-        with leash.leash(lambda: None):
-            assert signal.getsignal(signal.SIGTERM) != signal.SIG_IGN
-    finally:
-        signal.signal(signal.SIGTERM, before[0])
-        signal.signal(signal.SIGHUP, before[1])
-
-
-def test_a_leash_outside_the_main_thread_runs_the_block_without_one(monkeypatch):
-    monkeypatch.setattr(leash, "POLL_S", 0.01)
-    done = []
-
-    def block():
-        with leash.leash(lambda: "stop"):
-            time.sleep(0.1)
-            done.append(True)
-
-    t = threading.Thread(target=block)
-    t.start()
-    t.join(10)
-    assert done == [True]
-
-
-STUBBORN = """import subprocess, sys, time
+RUN = """import os, sys
+from pathlib import Path
 from devkit import leash
-leash.POLL_S, leash.GRACE_S = 0.1, 0.5
-subprocess.Popen(["sleep", "300"])
-print("ready", flush=True)
-with leash.leash(lambda: "enough"):
-    while True:
-        try:
-            time.sleep(300)
-        except SystemExit:
-            pass
+print("exit", leash.run([sys.executable, "-c", sys.argv[1]], cwd=Path("."), env={"PATH": os.getenv("PATH")}))
 """
 
 
-def test_a_main_thread_that_does_not_unwind_is_ended_all_the_same():
-    done = subprocess.run([sys.executable, "-c", STUBBORN], capture_output=True, text=True, timeout=START_S)
-    assert done.returncode == leash.STOPPED and "RESULT: stopped (enough)" in done.stdout
+def test_the_gates_exit_code_is_passed_on_and_a_killed_gate_failed():
+    for code, seen in (("raise SystemExit(3)", 3), ("import os; os.abort()", leash.STOPPED)):
+        done = subprocess.run([sys.executable, "-c", RUN, code], capture_output=True, text=True, check=False)
+        assert done.stdout == f"exit {seen}\n", done.stderr
 
 
-def test_a_pipe_nobody_reads_does_not_keep_the_check_alive():
-    code = (
-        "import os, time\nfrom devkit import leash\nleash.POLL_S = 0.1\nos.set_blocking(1, False)\n"
-        "try:\n    while os.write(1, b'x' * 4096): pass\nexcept BlockingIOError: os.set_blocking(1, True)\n"
-        "with leash.leash(lambda: 'enough'):\n    time.sleep(300)\n"
+def test_what_a_killed_gate_started_ends_with_it():
+    """The gate alone is killed (`kill -9 <pid>`): `dev check` ends what is left of its group."""
+    code = "import os, subprocess; p = subprocess.Popen(['sleep', '300']); print(p.pid, flush=True); os.kill(os.getpid(), 9)"
+    done = subprocess.run(
+        [sys.executable, "-c", RUN, code], capture_output=True, text=True, check=False, timeout=START_S
     )
-    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+    left, said = done.stdout.splitlines()
+    assert said == f"exit {leash.STOPPED}"
+    _until(lambda: not _runs(int(left)), GONE_S, lambda: left)
+
+
+def test_run_puts_the_signal_handlers_back_and_leaves_an_ignored_sighup(tmp_path):
+    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)
+    seen = []
+    ended = SimpleNamespace(
+        asked=lambda: seen.append((signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)))
+    )
     try:
-        assert p.wait(START_S) != 0
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as under nohup
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(leash, "launcher_ended", lambda: ended.asked)
+            assert leash.run([sys.executable, "-c", ""], cwd=tmp_path, env={}) == 0
+        assert seen[0] == (leash._exit_on_signal, signal.SIG_IGN)
+        assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)) == (before[0], signal.SIG_IGN)
+    finally:
+        signal.signal(signal.SIGHUP, before[1])
+
+
+WATCHED = """import os, sys, time
+from devkit import leash
+leash.POLL_S = 0.1
+if len(sys.argv) > 1:  # fill the pipe that nobody reads
+    os.set_blocking(1, False)
+    try:
+        while os.write(1, b"x" * 4096):
+            pass
+    except BlockingIOError:
+        os.set_blocking(1, True)
+with leash.watched(999999999, lambda: None):
+    time.sleep(300)
+"""
+
+
+@pytest.mark.parametrize("full", [[], ["full"]])
+def test_a_gate_whose_launcher_ended_before_it_looked_ends_even_with_a_full_pipe(full):
+    cmd = [sys.executable, "-c", WATCHED, *full]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, process_group=0)
+    try:
+        assert p.wait(START_S) == -signal.SIGKILL
+        out = p.communicate()[0]
+        assert full or out == "RESULT: stopped (the process that started it (pid 999999999) has ended)\n"
     finally:
         p.kill()
         p.communicate()
@@ -369,9 +392,14 @@ def test_the_time_in_the_queue_does_not_count_against_the_bound_and_the_run_does
 
 def test_a_bounded_command_keeps_its_exit_code_and_a_signal_ends_all_of_it():
     assert subprocess.run([BOUNDED, "30", "bash", "-c", "exit 7"], check=False).returncode == 7
-    p = subprocess.Popen([BOUNDED, "60", "bash", "-c", "sleep 300 & echo up; wait"], stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen(
+        [BOUNDED, "60", "bash", "-c", "sleep 300 & echo up; wait"],
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
     assert p.stdout and p.stdout.readline() == "up\n"
-    below = psutil.Process(p.pid).children(recursive=True)
+    below = _below(p)
     p.terminate()
     assert p.wait(GONE_S) == 128 + signal.SIGTERM
     p.communicate()
@@ -381,7 +409,7 @@ def test_a_bounded_command_keeps_its_exit_code_and_a_signal_ends_all_of_it():
 def test_a_command_that_ignores_the_end_of_its_time_is_killed():
     code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(300)"
     done = subprocess.run([BOUNDED, "2", sys.executable, "-c", code], check=False, timeout=60, start_new_session=True)
-    assert done.returncode == -signal.SIGKILL
+    assert done.returncode == -signal.SIGKILL, done
 
 
 @pytest.mark.slow

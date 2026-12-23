@@ -568,16 +568,12 @@ def test_check_reruns_itself_under_a_fresh_per_run_bytecode_prefix(monkeypatch):
     monkeypatch.delenv(gate.CLEAN_FLAG, raising=False)
     seen = {}
 
-    real = subprocess.run
-
-    def run(cmd, env=None, **kw):
-        if cmd[0] == "git":  # root() and friends
-            return real(cmd, env=env, **kw)
+    def run(cmd, env, **kw):
         seen.update(cmd=cmd, prefix=env["PYTHONPYCACHEPREFIX"], flag=env[gate.CLEAN_FLAG])
         seen["existed"] = Path(env["PYTHONPYCACHEPREFIX"]).is_dir() and not any(Path(seen["prefix"]).iterdir())
-        return subprocess.CompletedProcess(cmd, 3)
+        return 3
 
-    monkeypatch.setattr(gate.subprocess, "run", run)
+    monkeypatch.setattr(gate.leash, "run", run)
     assert gate.check({}) == 3
     assert "from devkit.cli import main" in " ".join(seen["cmd"])
     assert seen["prefix"] == seen["flag"] and seen["existed"]  # a fresh, empty dir ...
@@ -1134,28 +1130,23 @@ def test_a_head_that_moves_in_the_last_stage_records_no_pass_for_the_new_commit(
     assert not workflow._gate_passed() and not list((state / "gate").glob("*.json"))
 
 
-def test_a_gate_whose_launcher_ended_before_it_looked_stops(repo, tmp_path, monkeypatch, capsys):
-    """#961: the re-run gate gets its launcher's pid, since a parent that is already gone cannot be asked for. Its
-    stages see neither that nor the clock of the command around it."""
+def test_the_stages_see_neither_the_launcher_nor_the_clock_of_the_command_around_the_gate(repo, tmp_path, monkeypatch):
+    """#961: a nested `dev check` in a test must not take them for its own."""
     monkeypatch.chdir(repo)
     paths.root.cache_clear()
     _shared_state(monkeypatch, tmp_path / "common")
     monkeypatch.setattr(gate, "clean_bytecode", lambda: True)
-    monkeypatch.setattr(gate.leash, "POLL_S", 0.5)
-    monkeypatch.setenv(gate.LAUNCHER_ENV, "999999999")
+    monkeypatch.setenv(gate.LAUNCHER_ENV, str(os.getppid()))
     monkeypatch.setenv(gate.leash.CLOCK_ENV, str(tmp_path))
     seen = []
 
-    def slow():
+    def stage():
         seen.append((os.getenv("DEVKIT_GATE_LAUNCHER"), os.getenv("DEVKIT_WAIT_CLOCK")))
-        time.sleep(60)
-        return Ran("slow", checked=1)
+        return Ran("stage", checked=1)
 
-    monkeypatch.setattr(gate, "stages", lambda *a: [slow])
-    with pytest.raises(SystemExit) as stopped:
-        gate.check({}, use_cache=False)
-    assert stopped.value.code == gate.leash.STOPPED and seen in ([], [(None, None)])
-    assert "RESULT: stopped (the process that started it (pid 999999999)" in capsys.readouterr().out
+    monkeypatch.setattr(gate, "stages", lambda *a: [stage])
+    assert gate.check({}, use_cache=False) == 0
+    assert seen == [(None, None)]
 
 
 def test_a_gate_without_a_test_run_records_no_history_and_prints_no_slowest(repo, tmp_path, monkeypatch, capsys):

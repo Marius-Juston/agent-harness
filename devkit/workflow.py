@@ -491,7 +491,14 @@ def _exit_on_signal(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)  # the shell's exit status for a process ended by that signal
 
 
+KILL_AFTER_S = 5.0  # from the TERM to the KILL
+
+
 def _kill_group(proc: subprocess.Popen) -> None:
+    """TERM first: `dev check` then ends its gate, which has a process group of its own (devkit/leash.py, #961)."""
+    with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=KILL_AFTER_S)
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()
