@@ -22,6 +22,7 @@ from devkit.paths import git
 
 POLL_S = 1.0  # how often each asks; the slot must be free well within 10 s of the launcher's end
 SELDOM = 5  # polls between two looks at HEAD, each a git process, with dozens of gates waiting
+KILL_AFTER_S = 5.0  # from the TERM to the KILL in end_group
 GONE_S = 3.0  # how long `run` waits for the killed group to be gone
 STOPPED = 1  # the exit code of a check that stopped itself
 CLOCK_ENV = "DEVKIT_WAIT_CLOCK"  # set by the plugin's bounded_wait.py: the folder of its clock
@@ -108,6 +109,20 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str]) -> int:
         for s, handler in old.items():
             signal.signal(s, handler)
     return code if code >= 0 else STOPPED
+
+
+def end_group(proc: subprocess.Popen) -> None:
+    """End the process group that `proc`, a `uv run dev check`, leads, and wait for it. TERM first: a KILL never
+    reaches the gate, which has a group of its own, but at a TERM `dev check` kills that one before it ends (run). So
+    the gate no longer writes into the worktree that integrate removes next."""
+    try:
+        with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=KILL_AFTER_S)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
 
 
 def _exit_on_signal(signum: int, _frame: object) -> None:

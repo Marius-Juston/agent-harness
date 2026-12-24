@@ -1140,14 +1140,14 @@ def test_a_commit_while_the_pass_is_being_recorded_records_nothing(repo, tmp_pat
     paths.root.cache_clear()
     state = _shared_state(monkeypatch, tmp_path / "common")
     monkeypatch.setattr(gate, "clean_bytecode", lambda: True)
-    ran, real = [], gate.tree_key
+    ran, real = [], gate.pass_record
 
-    def tree_key(*args):
-        if ran:  # the stages are over: this reads the tree the pass is recorded for
+    def pass_record(*args):
+        if ran:  # the stages are over: this names the tree the pass is recorded for
             _sh(repo, "git", "commit", "-q", "--allow-empty", "-m", "late")
         return real(*args)
 
-    monkeypatch.setattr(gate, "tree_key", tree_key)
+    monkeypatch.setattr(gate, "pass_record", pass_record)
     monkeypatch.setattr(gate, "stages", lambda *a: [lambda: ran.append(1) or Ran("stage", checked=1)])
     assert gate.check({}, use_cache=False) == gate.leash.STOPPED
     assert "RESULT: stopped (HEAD moved" in capsys.readouterr().out

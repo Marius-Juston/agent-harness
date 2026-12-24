@@ -48,6 +48,7 @@ from devkit.fixloop import (  # re-exported: devkit/train.py reads these through
     undisposed_hint,
 )
 from devkit.gate import HELD_ENV, PRIORITY_ENV, effective_slots, free_gb, holders, recorded_pass, slots_setting
+from devkit.leash import end_group as _kill_group
 from devkit.merging import (  # re-exported: devkit/train.py reads these through devkit.workflow
     GENERATED_MERGE,  # noqa: F401 - tests read it here
     _add_worktree,
@@ -489,23 +490,6 @@ def bounded_run(
 
 def _exit_on_signal(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)  # the shell's exit status for a process ended by that signal
-
-
-KILL_AFTER_S = 5.0  # from the TERM to the KILL
-
-
-def _kill_group(proc: subprocess.Popen) -> None:
-    """End the group of `proc` and wait for it. TERM first: a KILL never reaches the gate under `dev check`, which has a
-    group of its own, but at a TERM `dev check` kills that group before it ends (devkit/leash.py, #961). So the gate no
-    longer writes into the worktree the caller removes next."""
-    try:
-        with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
-            os.killpg(proc.pid, signal.SIGTERM)
-            proc.wait(timeout=KILL_AFTER_S)
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
 
 
 def gate_issue(info: dict, since: str) -> str:
