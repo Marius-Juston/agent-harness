@@ -520,17 +520,22 @@ def test_a_body_edited_to_leak_during_the_gate_stops_the_merge(monkeypatch):
     assert not [c for c in calls if c[:2] == ("pr", "merge")]
 
 
-def test_visibility_fails_closed(monkeypatch):
+def test_visibility_fails_closed_and_an_unread_one_is_unknown_not_public(monkeypatch):
+    """#961: with GitHub's GraphQL limit used up, a private repository was reported as public."""
     monkeypatch.setattr(board_gh, "repo", lambda: "o/r")
-    for reply, public in (('{"visibility": "PRIVATE"}', False), ('{"visibility": "PUBLIC"}', True), ("", True)):
+    public, unknown = workflow.SESSION_RULE, workflow.SESSION_RULE_UNKNOWN
+    replies = {"PRIVATE": None, "INTERNAL": None, "PUBLIC": public, "": unknown, "private": unknown}
+    raw = {"": unknown, "[]": unknown, "null": unknown, "{}": unknown, "not json": unknown}
+    for reply, rule in ({json.dumps({"visibility": v}): r for v, r in replies.items()} | raw).items():
         monkeypatch.setattr(board_gh, "gh", lambda *a, reply=reply, **k: reply)
-        assert workflow.repo_public() is public
+        assert workflow.session_rule() == rule, reply
 
     def offline(*a, **k):
-        raise board.BoardError("gh: offline")
+        raise board.BoardError("gh: API rate limit exceeded")
 
     monkeypatch.setattr(board_gh, "gh", offline)
-    assert workflow.repo_public() is True
+    assert workflow.session_rule() == unknown
+    assert "visibility is unknown" in unknown and "repository is public" not in unknown
 
 
 @given(

@@ -261,8 +261,8 @@ def _recheck(members: list[Member], main: str, dry_run: bool) -> str | None:
             m.outcome, m.fields = "stopped", {"reason": "the PR head moved during the gate"}
             return f"PR #{m.number}'s head moved during the gate: rerun the train"
         subject, body = workflow.squash_message(m.number, state)
-        if workflow.session_leaks(**{"PR title": subject, "PR body": body}) and workflow.repo_public():
-            why = [f"{workflow.SESSION_RULE} in the squash commit: edit the PR title or body, then rerun integrate"]
+        if workflow.session_leaks(**{"PR title": subject, "PR body": body}) and (rule := workflow.session_rule()):
+            why = [f"{rule} in the squash commit: edit the PR title or body, then rerun integrate"]
         elif t := workflow.title_problem(subject):
             why = [f"{t} in the squash commit: edit the PR title, then rerun integrate"]
         elif c := workflow.closes_problem(state):

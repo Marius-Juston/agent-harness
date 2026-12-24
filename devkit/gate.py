@@ -19,6 +19,7 @@
 - Each gate's test run appends per-test outcome and duration to a bounded history in the machine's state dir (CI
   uploads it as the test-history artifact), so an audit can find flaky and slow tests across runs; the gate adds its
   stages' seconds to that record and prints the 10 slowest tests after the test stage (#521).
+- A gate ends when its launcher has ended or HEAD has moved since it started (devkit/leash.py, #961).
 - At most gate_slots gates run at once: this machine's `dev gate-slots` override, else [tool.devkit] (#523).
 """
 
@@ -44,7 +45,7 @@ from typing import IO
 from xml.etree import ElementTree
 
 import devkit
-from devkit import arch, checks, config, docs, rules, semgrep, weaken
+from devkit import arch, checks, config, docs, leash, rules, semgrep, weaken
 from devkit.paths import git, root, state_dir
 from devkit.ran import Ran
 
@@ -682,6 +683,7 @@ def take_lock_role(env: MutableMapping[str, str]) -> dict:
     return role
 
 
+PASSING_S = 2.0  # how long a queued gate waits for one that passes through to a free slot before it says so
 SLOT_POLL_S = 0.2  # with several slots, how often a waiting gate tries them all again
 
 
@@ -770,9 +772,10 @@ def gate_lock(
 ) -> Generator[None]:
     """At most `slots` gates per machine (effective_slots: more when slot files on disk show more), one per lock file
     of slot_paths (#461). Opened with "a+" (never truncating) so a waiting gate does not erase a holder's pid.
-    A gate tries every slot without blocking. Worker gates that find none free queue on `<path>.wait` (plain flock, so
-    in no fixed order), and only its holder waits for a slot (blocking on the one lock file, else trying all every
-    SLOT_POLL_S): one worker gate competes for slots at a time. flock grants a lock in no fixed order, so a priority gate
+    Worker gates are served first come, first served (_ticket, #961): only the first in the queue tries the slots, and
+    waits for one (blocking on the one lock file, else trying all every SLOT_POLL_S). It holds `<path>.wait` too, the
+    unordered queue of devkit up to v0.1.27, so a worktree still on that competes with one gate, not with all.
+    flock grants a lock in no fixed order, so a priority gate
     (integrate's) skips that queue and holds a shared lock on `<path>.priority` while it waits, and a worker gate that
     gets a slot meanwhile hands it back and waits until no priority gate does (#385): integrate takes the next free
     slot. By design, worker gates starve while integrate gates arrive back to back: a merge outranks a check.
@@ -791,10 +794,14 @@ def gate_lock(
 
         if priority:
             fcntl.flock(queue, fcntl.LOCK_SH)
-        if turn and not _try(turn):
-            if not _any_free(locks):  # else the queue's holder is only passing through to a free slot
-                say()
-            fcntl.flock(turn, fcntl.LOCK_EX)
+        if turn:
+            waiting = stack.enter_context(contextlib.ExitStack())
+            ticket = waiting.enter_context(_ticket(path))
+            for taken in itertools.chain(_ahead(ticket), [turn]):
+                # with a slot free, the gates ahead may only be passing through to it
+                if not _try(taken) and not (_any_free(locks) and _soon(taken)):
+                    say()
+                    fcntl.flock(taken, fcntl.LOCK_EX)
         while True:
             lock = next((f for f in locks if _try(f)), None)
             if lock is None:
@@ -806,7 +813,9 @@ def gate_lock(
             say()
             fcntl.flock(queue, fcntl.LOCK_EX)  # granted once no priority gate waits
             fcntl.flock(queue, fcntl.LOCK_UN)
-        fcntl.flock(turn or queue, fcntl.LOCK_UN)  # the next queued worker gate's turn; or no longer a priority waiter
+        if turn:
+            waiting.close()  # the next queued worker gate's turn
+        fcntl.flock(turn or queue, fcntl.LOCK_UN)  # an older devkit's turn; or no longer a priority waiter
         lock.seek(0)
         lock.truncate()
         lock.write(f"{os.getpid()} {root()}\n")
@@ -816,12 +825,50 @@ def gate_lock(
         yield
 
 
+@contextlib.contextmanager
+def _ticket(path: Path) -> Generator[Path]:
+    """A place in the queue of `path`: the next number, as a file in `<path>.queue/` that this gate keeps locked. The
+    kernel drops the lock however the gate ends, so a dead gate holds nobody up. Numbers are given and locked under
+    one lock, so whoever has a higher number finds this one taken."""
+    line = path.with_name(path.name + ".queue")
+    line.mkdir(exist_ok=True)
+    with contextlib.ExitStack() as mine:
+        with open(line / "next", "a+") as giving:
+            fcntl.flock(giving, fcntl.LOCK_EX)
+            ticket = line / str(max(_numbers(line), default=0) + 1)
+            fcntl.flock(mine.enter_context(open(ticket, "a+")), fcntl.LOCK_EX)
+        mine.callback(ticket.unlink, missing_ok=True)  # runs before the file closes: gone, then unlocked
+        yield ticket
+
+
+def _numbers(line: Path) -> list[int]:
+    return [int(p.name) for p in line.iterdir() if p.name.isascii() and p.name.isdecimal()]
+
+
+def _ahead(ticket: Path) -> Generator[IO[str]]:
+    """Each ticket before `ticket`, nearest first, to be locked by the caller: granted once its gate has a slot or is
+    dead. Asked again after each, since a gate that ends in the middle of the queue still has others before it."""
+    while before := [n for n in _numbers(ticket.parent) if n < int(ticket.name)]:
+        nearest = ticket.with_name(str(max(before)))
+        with contextlib.suppress(FileNotFoundError), open(nearest, "r+") as f:
+            yield f
+            nearest.unlink(missing_ok=True)  # a killed gate leaves its file
+
+
 def _try(f: IO[str]) -> bool:
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return False
     return True
+
+
+def _soon(f: IO[str]) -> bool:
+    """_try for PASSING_S: a longer wait is one to tell about."""
+    end = time.monotonic() + PASSING_S
+    while not (got := _try(f)) and time.monotonic() < end:
+        time.sleep(0.05)
+    return got
 
 
 def _any_free(locks: Sequence[IO[str]]) -> bool:
@@ -903,6 +950,7 @@ def _floors() -> dict:
 
 
 CLEAN_FLAG = "DEVKIT_GATE_PYCACHE"
+LAUNCHER_ENV = "DEVKIT_GATE_LAUNCHER"  # the pid of the `dev check` that re-ran the gate in a group of its own (#961)
 # Variables that point Python or pytest away from the project's .venv. A sourced ROS sets PYTHONPATH to its own
 # site-packages, which come before the venv's, so pytest loads their entry-point plugins and fails before a test runs.
 # PYTHONOPTIMIZE strips the asserts of the code under test, PYTHONWARNINGS changes the warning filters (#376).
@@ -950,10 +998,28 @@ def check(
         with tempfile.TemporaryDirectory(prefix="gate-pycache-") as prefix:
             env, dropped = rerun_env(os.environ, prefix)
             _say_dropped(dropped)
+            env[LAUNCHER_ENV] = str(os.getpid())
             cmd = [sys.executable, "-c", "from devkit.cli import main; main()", *sys.argv[1:]]
-            return subprocess.run(cmd, cwd=root(), env=env, check=False).returncode
+            return leash.run(cmd, cwd=root(), env=env)
+    launcher = os.environ.pop(LAUNCHER_ENV, "")
+    moved = leash.head_moved(root())
+    with leash.watched(int(launcher), moved) if launcher else contextlib.nullcontext():
+        return _check(commands, help_rows, full, use_cache, parser, moved)
+
+
+def _check(
+    commands: dict[str, set[str]],
+    help_rows: Sequence[tuple[str, str]],
+    full: bool,
+    use_cache: bool,
+    parser: Callable[[], argparse.ArgumentParser] | None,
+    moved: leash.Ended,
+) -> int:
+    """The gate itself, in the re-run interpreter and under its leash. `moved` says whether HEAD has moved since it
+    started: asked once more at the end, since the pass is recorded for the tree HEAD names then."""
     role = take_lock_role(os.environ)  # the re-run above kept them, the stages below must not see them
     issue = os.environ.pop(weaken.ISSUE_ENV, None)  # likewise: a test's nested check must not inherit integrate's
+    clock = os.environ.pop(leash.CLOCK_ENV, None)  # likewise
     for line in identity():
         print(line, flush=True)
     base = checks.merge_base()
@@ -963,12 +1029,15 @@ def check(
         return 0
 
     def waiting() -> None:
+        doing("waiting")
         print("gate: every gate slot on this machine is busy; waiting for one ...", flush=True)
 
     with (
+        leash.clock(clock) as doing,
         gate_lock(state_dir() / "gate.lock", on_wait=waiting, slots=gate_slots(), **role),
         selection_meanwhile(full) as selected,
     ):
+        doing("running")
         start = time.time()
         failed = 0
         seconds: dict[str, float] = {}
@@ -1000,7 +1069,11 @@ def check(
     # The run may have written ignored importable files (a build dir's generated modules), which changes tree_key:
     # the pass is recorded for the tree it started from and the one it left, so `dev pr` and the next gate, which
     # compute the key afterwards, find it (#485). A run that dirtied the tree records only the key it started from.
-    for record in dict.fromkeys(r for r in (before, pass_record(base, full)) if r):
+    records = dict.fromkeys(r for r in (before, pass_record(base, full)) if r)
+    if why := moved(last=True):  # asked after the records' HEAD was read: a commit in between stops the gate too
+        print(f"RESULT: stopped ({why})")
+        return leash.STOPPED
+    for record in records:
         save_pass(record, took, tests)
     print(f"RESULT: passed ({took:.0f} s)")
     return 0

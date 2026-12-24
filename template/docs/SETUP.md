@@ -79,7 +79,9 @@ machine only (`.git/devkit/quota_cap`, no PR), `--clear` drops the override, and
 ## Gate slots
 At most `[tool.devkit] gate_slots` gates run at once on a machine; `! uv run dev gate-slots 4` overrides it on this
 machine only (`.git/devkit/gate_slots`, no PR), `--clear` drops the override, `uv run dev status` shows the effective
-count and its source, and agents are denied setting it.
+count and its source, and agents are denied setting it. Waiting gates are served first come, first served, with
+`dev integrate` ahead of them. A gate ends, and gives back its slot or its place, when the `uv run` that started it has
+ended or when HEAD of its worktree has moved.
 
 ## Removing devkit's local files
 devkit keeps no state outside these places, all plain files owned by you:

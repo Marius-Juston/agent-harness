@@ -146,6 +146,22 @@ def test_dev_pr_refuses_a_session_leak_in_a_public_repo(opened, monkeypatch, bod
     assert opened == [body]
 
 
+def test_dev_pr_calls_the_visibility_unknown_when_github_does_not_answer(opened, monkeypatch):
+    """#961: it still refuses the leak, but does not claim that a private repository is public."""
+    create = board_gh.gh
+
+    def gh(*a, **k):
+        if a[:2] == ("repo", "view"):
+            raise board.BoardError("gh: API rate limit exceeded")
+        return create(*a, **k)
+
+    monkeypatch.setattr(board_gh, "gh", gh)
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"Closes #33\n\nsee https://{prtext.SESSION_URL}_1\n"))
+    with pytest.raises(board.BoardError, match="visibility is unknown") as refused:
+        workflow.pr(33, "-", draft=False)
+    assert "repository is public" not in str(refused.value) and opened == []
+
+
 def test_summary_file_still_works(opened, tmp_path):
     f = tmp_path / "s.md"
     f.write_text("Refs #33\n\nfrom a file\n")
@@ -869,14 +885,17 @@ def test_a_check_failing_on_the_head_kills_the_gate_running_beside_it(fake_integ
     assert wall < 10 and [g.killed for g in knobs["gates"]] == [True] and not _merged(fake_integrate["events"])
 
 
-def test_a_real_gate_process_is_killed_when_the_checks_beside_it_fail(fake_integrate, monkeypatch, capsys):  # noqa: F811
+def test_a_real_gate_process_is_killed_when_the_checks_beside_it_fail(fake_integrate, monkeypatch, capsys, tmp_path):  # noqa: F811
     """#541: the kill reaches the gate's whole process group, as a timeout's does."""
     knobs = _timed(fake_integrate, monkeypatch)
     monkeypatch.setattr(workflow, "_kill_group", REAL_KILL_GROUP)
     procs = []
 
-    def popen(cmd, **kw):
-        procs.append(REAL_POPEN([sys.executable, "-c", "import time; time.sleep(60)"], **kw))
+    def popen(cmd, **kw):  # a gate that ignores the TERM is killed (#961)
+        up = tmp_path / "up"
+        procs.append(REAL_POPEN(["bash", "-c", 'trap "" TERM; touch "$0"; sleep 60', str(up)], **kw))
+        while not up.exists():
+            REAL_SLEEP(0.01)
         return procs[-1]
 
     monkeypatch.setattr(workflow.subprocess, "Popen", popen)
@@ -2361,7 +2380,7 @@ def test_a_title_edited_during_the_gate_is_checked_again_before_the_merge(monkey
     monkeypatch.setattr(board_gh, "gh", lambda *a, **k: calls.append(a) or "")
     monkeypatch.setattr(board_gh, "repo", lambda: "o/r")
     monkeypatch.setattr(workflow, "_remote_shas", lambda n: ("h1", "m1"))
-    monkeypatch.setattr(workflow, "repo_public", lambda: True)
+    monkeypatch.setattr(workflow, "session_rule", lambda: workflow.SESSION_RULE)
     reason = workflow._merge_if_unchanged(7, "h1", "m1", info={"title": "Stop on a moved head", "body": "b"})
     assert reason and "Conventional Commits" in reason and "squash commit" in reason
     assert not [c for c in calls if c[:2] == ("pr", "merge")]

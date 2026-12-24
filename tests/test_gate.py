@@ -568,16 +568,14 @@ def test_check_reruns_itself_under_a_fresh_per_run_bytecode_prefix(monkeypatch):
     monkeypatch.delenv(gate.CLEAN_FLAG, raising=False)
     seen = {}
 
-    real = subprocess.run
-
-    def run(cmd, env=None, **kw):
+    def popen(cmd, env=None, **kw):
         if cmd[0] == "git":  # root() and friends
-            return real(cmd, env=env, **kw)
+            return REAL_POPEN(cmd, env=env, **kw)
         seen.update(cmd=cmd, prefix=env["PYTHONPYCACHEPREFIX"], flag=env[gate.CLEAN_FLAG])
         seen["existed"] = Path(env["PYTHONPYCACHEPREFIX"]).is_dir() and not any(Path(seen["prefix"]).iterdir())
-        return subprocess.CompletedProcess(cmd, 3)
+        return FinishedGate(3)
 
-    monkeypatch.setattr(gate.subprocess, "run", run)
+    monkeypatch.setattr(gate.leash.subprocess, "Popen", popen)
     assert gate.check({}) == 3
     assert "from devkit.cli import main" in " ".join(seen["cmd"])
     assert seen["prefix"] == seen["flag"] and seen["existed"]  # a fresh, empty dir ...
@@ -866,6 +864,94 @@ def test_integrates_gate_takes_the_next_free_slot_ahead_of_queued_worker_gates(t
     assert order[0] == "integrate" and sorted(order[1:]) == ["worker-1", "worker-2"]
 
 
+def _queue_up(path, names, order, slots=1, priority=()):
+    """One waiting gate per name, each started once the one before it waits; `order` gets the names as they are served."""
+    threads = []
+    for name in names:
+        waiting = threading.Event()
+
+        def gate_run(name=name, waiting=waiting):
+            with gate.gate_lock(path, slots=slots, on_wait=waiting.set, priority=name in priority):
+                order.append(name)
+
+        threads.append(threading.Thread(target=gate_run))
+        threads[-1].start()
+        assert waiting.wait(10)
+    return threads
+
+
+@pytest.mark.parametrize("slots", [1, 3])
+def test_waiting_worker_gates_are_served_in_the_order_they_came_with_integrate_first(tmp_path, slots):
+    """#961: worker gates queued on a plain flock, which promises no order. integrate's gate, last to come,
+    still goes ahead of them all (#385)."""
+    path = tmp_path / "gate.lock"
+    busy = [_hold(p) for p in gate.slot_paths(path, slots)]
+    names, order = [f"worker-{i}" for i in range(12)], []
+    threads = _queue_up(path, [*names, "integrate"], order, slots, priority={"integrate"})
+    busy[-1].close()  # one slot frees, so the gates pass through it one after another
+    for t in threads:
+        t.join(20)
+    assert order == ["integrate", *names]
+    assert [p.name for p in (tmp_path / "gate.lock.queue").iterdir()] == ["next"]  # no ticket is left behind
+
+
+def test_a_newcomer_does_not_overtake_a_waiting_gate_that_has_not_woken_up_yet(tmp_path, monkeypatch):
+    """#961: a freed lock went to whichever gate tried first, so a newcomer beat the waiting one that the kernel had
+    only just woken. Here that one (a ticket held by the test) stays asleep, with the slot and the old queue free."""
+    monkeypatch.setattr(gate, "PASSING_S", 0.5)
+    path, order, said = tmp_path / "gate.lock", [], threading.Event()
+    with contextlib.ExitStack() as asleep:
+        ticket = asleep.enter_context(gate._ticket(path))
+        newcomer = threading.Thread(target=lambda: _pass_through(path, order, said.set))
+        newcomer.start()
+        deadline = time.monotonic() + 10
+        while len(gate._numbers(ticket.parent)) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert said.wait(10)  # it says that it waits although a slot is free: the gate ahead does not pass through
+        assert order == []
+    newcomer.join(10)
+    assert order == ["newcomer"]
+
+
+def _pass_through(path, order, say):
+    with gate.gate_lock(path, on_wait=say):
+        order.append("newcomer")
+
+
+def test_a_killed_waiting_gate_gives_back_its_place_and_the_gates_behind_it_keep_theirs(tmp_path):
+    """#961: a gate killed in the middle of the queue lets nobody overtake: the one behind it then waits for the one
+    before it."""
+    path = tmp_path / "gate.lock"
+    busy, order = _hold(path), []
+    first = _queue_up(path, ["first"], order)
+    code = f"from pathlib import Path; from devkit import gate\nwith gate.gate_lock(Path({str(path)!r}), lambda: print('waits', flush=True)): pass"
+    dead = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    assert dead.stdout and dead.stdout.readline() == "waits\n"
+    rest = _queue_up(path, ["second", "third"], order)
+    dead.kill()
+    dead.communicate()
+    time.sleep(0.3)  # "second" now waits for "first"
+    assert order == []
+    busy.close()
+    for t in [*first, *rest]:
+        t.join(20)
+    assert order == ["first", "second", "third"]
+
+
+def test_a_gate_shares_the_slots_with_a_waiting_gate_of_an_older_devkit(tmp_path):
+    """#961: devkit up to v0.1.27 queues on `<path>.wait` alone; while one of its gates holds that, ours waits."""
+    path, order = tmp_path / "gate.lock", []
+    old = _hold(tmp_path / "gate.lock.wait")
+    busy = _hold(path)
+    threads = _queue_up(path, ["new"], order)
+    busy.close()
+    time.sleep(0.3)
+    assert order == []
+    old.close()
+    threads[0].join(20)
+    assert order == ["new"]
+
+
 def test_each_slot_records_its_holder_and_held_is_marked_once_a_slot_is_held(tmp_path):
     """#461: every holder's pid and root is recorded per slot; integrate's deadline starts when its slot is held."""
     path = tmp_path / "gate.lock"
@@ -1025,6 +1111,66 @@ def test_the_gate_prints_each_stages_seconds_and_the_ten_slowest_tests_and_recor
     (run,) = [json.loads(line) for line in (state / gate.HISTORY_FILE).read_text().splitlines()]
     assert run["at"] == 4321 and run["tests"] == tests
     assert run["stages"] == {"ruff lint": 1.5, "tests": 1.5, "lock": 1.5}
+
+
+def test_a_head_that_moves_in_the_last_stage_records_no_pass_for_the_new_commit(repo, tmp_path, monkeypatch, capsys):
+    """#961: the pass is recorded for the tree HEAD names at the end too, which the stages before the commit never saw."""
+    _worktrees(repo, tmp_path, {"tests/test_one.py": "def test_one():\n    pass\n"})
+    monkeypatch.chdir(repo)
+    paths.root.cache_clear()
+    state = _shared_state(monkeypatch, tmp_path / "common")
+    monkeypatch.setattr(gate, "clean_bytecode", lambda: True)
+
+    def commit():
+        (repo / "m.py").write_text("X = 2\n")
+        _sh(repo, "git", "commit", "-qam", "during the gate")
+        return Ran("last stage", checked=1)
+
+    monkeypatch.setattr(gate, "stages", lambda *a: [commit])
+    assert gate.check({}) == gate.leash.STOPPED
+    out = capsys.readouterr().out
+    assert "RESULT: stopped (HEAD moved from " in out and "passed" not in out
+    assert not workflow._gate_passed() and not list((state / "gate").glob("*.json"))
+
+
+def test_a_commit_while_the_pass_is_being_recorded_records_nothing(repo, tmp_path, monkeypatch, capsys):
+    """#961 review: HEAD is asked last, after the tree of the record was read, so a commit in between counts."""
+    _worktrees(repo, tmp_path, {"tests/test_one.py": "def test_one():\n    pass\n"})
+    monkeypatch.chdir(repo)
+    paths.root.cache_clear()
+    state = _shared_state(monkeypatch, tmp_path / "common")
+    monkeypatch.setattr(gate, "clean_bytecode", lambda: True)
+    ran, real = [], gate.pass_record
+
+    def pass_record(*args):
+        if ran:  # the stages are over: this names the tree the pass is recorded for
+            _sh(repo, "git", "commit", "-q", "--allow-empty", "-m", "late")
+        return real(*args)
+
+    monkeypatch.setattr(gate, "pass_record", pass_record)
+    monkeypatch.setattr(gate, "stages", lambda *a: [lambda: ran.append(1) or Ran("stage", checked=1)])
+    assert gate.check({}, use_cache=False) == gate.leash.STOPPED
+    assert "RESULT: stopped (HEAD moved" in capsys.readouterr().out
+    assert not list((state / "gate").glob("*.json"))
+
+
+def test_the_stages_see_neither_the_launcher_nor_the_clock_of_the_command_around_the_gate(repo, tmp_path, monkeypatch):
+    """#961: a nested `dev check` in a test must not take them for its own."""
+    monkeypatch.chdir(repo)
+    paths.root.cache_clear()
+    _shared_state(monkeypatch, tmp_path / "common")
+    monkeypatch.setattr(gate, "clean_bytecode", lambda: True)
+    monkeypatch.setenv(gate.LAUNCHER_ENV, str(os.getppid()))
+    monkeypatch.setenv(gate.leash.CLOCK_ENV, str(tmp_path))
+    seen = []
+
+    def stage():
+        seen.append((os.getenv("DEVKIT_GATE_LAUNCHER"), os.getenv("DEVKIT_WAIT_CLOCK")))
+        return Ran("stage", checked=1)
+
+    monkeypatch.setattr(gate, "stages", lambda *a: [stage])
+    assert gate.check({}, use_cache=False) == 0
+    assert seen == [(None, None)]
 
 
 def test_a_gate_without_a_test_run_records_no_history_and_prints_no_slowest(repo, tmp_path, monkeypatch, capsys):

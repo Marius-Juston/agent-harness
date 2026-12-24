@@ -188,6 +188,10 @@ def check_title(title: str | None) -> int:
 SESSION_URL = "claude.ai/code/" + "session"
 SESSION_LEAK = re.compile(rf"https?://{re.escape(SESSION_URL)}_\w|^[ \t]*Claude-Session[ \t]*:", re.I | re.M)
 SESSION_RULE = f"this repository is public: no {SESSION_URL} URL or Claude-Session trailer"
+SESSION_RULE_UNKNOWN = (
+    f"this repository's visibility is unknown (the GitHub query failed; try again later), and a public one may carry "
+    f"no {SESSION_URL} URL or Claude-Session trailer"
+)
 
 
 def session_leaks(**texts: str | None) -> list[str]:
